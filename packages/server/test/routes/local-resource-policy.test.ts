@@ -26,6 +26,19 @@ import {
 import { stalledDiscovery } from "../support/stalled-discovery.js";
 import { projectForPath } from "./route-fixtures.js";
 
+/** Runs between resolving a path and recording which file it names. */
+let beforeLstat: (() => Promise<void>) | undefined;
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  return {
+    ...fs,
+    lstat: async (name: string) => {
+      await beforeLstat?.();
+      return fs.lstat(name);
+    },
+  };
+});
+
 describe("local resource path policy", () => {
   it("classifies local absolute path syntax by server platform", () => {
     expect(isSupportedAbsoluteLocalPath("/tmp/probe.json", "linux")).toBe(true);
@@ -246,6 +259,37 @@ describe("opening a path while project discovery is stalled", () => {
     expect(scanner.readRetainedProjects).not.toHaveBeenCalled();
     expect(scanner.listProjects).not.toHaveBeenCalled();
   });
+
+  it("opens from the complete list though the saved one cannot be read", async () => {
+    const scanner = stalledDiscovery([]);
+    scanner.readRetainedProjects.mockRejectedValue(new Error("unreadable"));
+    const policy = createLocalResourcePathPolicy({ allowedPaths: [], scanner });
+    scanner.settle([projectForPath(project)]);
+    expect((await policy.resolveAllowedFilePath(file)).ok).toBe(true);
+    const outside = path.join(root, "outside.md");
+    await writeFile(outside, "outside\n");
+    expect(await policy.resolveAllowedFilePath(outside)).toMatchObject({
+      status: 403,
+    });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "records no file for a link that takes a resolved name",
+    async () => {
+      const secret = path.join(root, "secret.md");
+      await writeFile(secret, "secret\n");
+      const policy = createLocalResourcePathPolicy({ allowedPaths: [project] });
+      beforeLstat = async () => {
+        beforeLstat = undefined;
+        await rm(file);
+        await symlink(secret, file);
+      };
+      expect(await policy.resolveAllowedFilePath(file)).toMatchObject({
+        status: 404,
+      });
+      expect(beforeLstat).toBeUndefined();
+    },
+  );
 
   it("applies a setting turned off during the wait", async () => {
     let includeProjects = true;

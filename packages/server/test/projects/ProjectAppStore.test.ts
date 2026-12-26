@@ -47,43 +47,11 @@ describe("retained project app state", () => {
     await restored.close();
   });
 
-  it.each([
-    { found: "while discovery runs", view: {}, waits: false },
-    {
-      found: "once discovery is complete",
-      view: { complete: true, refreshing: false },
-      waits: true,
-    },
-  ])(
-    "files an artifact under the nested project found $found, never an enclosing one",
-    async ({ view, waits }) => {
-      const { store } = await fixture();
-      const outer = projectForPath("/work");
-      const nested = projectForPath("/work/nested");
-      const scanner = stalledDiscovery([outer], view);
-      const { associate } = createArtifactAssociation({
-        scanner: { ...scanner, getProject: async () => null },
-        store,
-      });
-      const responded = associate("/work/nested/page.html");
-      if (!waits) await responded;
-      else expect(await scanner.outcome(responded)).toBe("waits");
-      expect(await store.latestArtifact(outer.id)).toBeNull();
-      // Published later, but filed first.
-      await store.associate(nested.id, "/work/nested/newer.html");
-      const filed = vi.spyOn(store, "associate");
-      scanner.settle([outer, nested]);
-      await responded;
-      await vi.waitFor(() => expect(filed).toHaveBeenCalledTimes(1));
-      const artifact = await filed.mock.results[0]!.value;
-      expect(await store.latestArtifact(outer.id)).toBeNull();
-      expect(await store.artifact(nested.id, artifact.id)).toEqual(artifact);
-    },
-  );
-
-  it("keeps no owner a failed refresh leaves unconfirmed", async () => {
+  it("files an artifact under the nested project found later, never an enclosing one", async () => {
     const { store } = await fixture();
     const outer = projectForPath("/work");
+    const nested = projectForPath("/work/nested");
+    // The saved list looks complete, and still the response does not wait.
     const scanner = stalledDiscovery([outer], {
       complete: true,
       refreshing: false,
@@ -92,28 +60,98 @@ describe("retained project app state", () => {
       scanner: { ...scanner, getProject: async () => null },
       store,
     });
-    const responded = associate("/work/nested/page.html");
-    scanner.settle([outer], [outer]);
-    await responded;
+    await associate("/work/nested/page.html");
     expect(await store.latestArtifact(outer.id)).toBeNull();
+    // Published later, but filed first.
+    await store.associate(nested.id, "/work/nested/newer.html");
+    const filed = vi.spyOn(store, "associate");
+    scanner.settle([outer, nested]);
+    await vi.waitFor(() => expect(filed).toHaveBeenCalledTimes(1));
+    const artifact = await filed.mock.results[0]!.value;
+    expect(await store.latestArtifact(outer.id)).toBeNull();
+    expect(await store.artifact(nested.id, artifact.id)).toEqual(artifact);
   });
 
-  it("stops waiting for an owner on shutdown", async () => {
-    const { store } = await fixture();
+  it("keeps no owner a failed refresh leaves unconfirmed", async () => {
     const outer = projectForPath("/work");
-    const scanner = stalledDiscovery([outer]);
-    const association = createArtifactAssociation({
-      scanner: { ...scanner, getProject: async () => null },
-      store,
+    const filed = Promise.withResolvers<string>();
+    const { associate } = createArtifactAssociation({
+      scanner: {
+        getProject: async () => null,
+        listSettledProjects: vi
+          .fn()
+          .mockResolvedValueOnce({ projects: [outer], complete: false })
+          .mockResolvedValue({ projects: [outer], complete: true }),
+      },
+      store: {
+        associate: vi.fn(async (_projectId: string, path: string) => {
+          filed.resolve(path);
+          return {} as never;
+        }),
+      },
     });
-    await association.associate("/work/page.html");
-    const associated = vi.spyOn(store, "associate");
-    // Resolves although discovery never ends.
-    await association.dispose();
-    scanner.settle([outer]);
-    await association.associate("/work/late.html");
-    await scanner.listSettledProjects();
-    expect(associated).not.toHaveBeenCalled();
+    await associate("/work/unconfirmed.html");
+    await associate("/work/confirmed.html");
+    expect(await filed.promise).toBe("/work/confirmed.html");
+  });
+
+  it.each([{ named: false }, { named: true }])(
+    "stops waiting for a project on shutdown (named: $named)",
+    async ({ named }) => {
+      const outer = projectForPath("/work");
+      const found = Promise.withResolvers<typeof outer>();
+      const store = { associate: vi.fn() };
+      const association = createArtifactAssociation({
+        scanner: {
+          getProject: () => found.promise,
+          listSettledProjects: async () => ({
+            projects: [await found.promise],
+            complete: true,
+          }),
+        },
+        store,
+      });
+      const projectId = named ? outer.id : undefined;
+      const associated = association.associate("/work/page.html", projectId);
+      // Both resolve although the project is not found yet.
+      await association.dispose();
+      await associated;
+      found.resolve(outer);
+      await association.associate("/work/late.html", projectId);
+      await association.dispose();
+      expect(store.associate).not.toHaveBeenCalled();
+    },
+  );
+
+  it("leaves no shutdown listener behind a finished association", async () => {
+    const outer = projectForPath("/work");
+    const added = vi.spyOn(EventTarget.prototype, "addEventListener");
+    const removed = vi.spyOn(EventTarget.prototype, "removeEventListener");
+    const listeners = (spy: typeof added | typeof removed) =>
+      spy.mock.calls
+        .filter(([type]) => type === "abort")
+        .map(([, listener]) => listener);
+    try {
+      const store = { associate: vi.fn() };
+      const { associate } = createArtifactAssociation({
+        scanner: {
+          getProject: async () => outer,
+          listSettledProjects: async () => ({
+            projects: [outer],
+            complete: true,
+          }),
+        },
+        store,
+      });
+      await associate("/work/named.html", outer.id);
+      await associate("/work/found.html");
+      await vi.waitFor(() => expect(store.associate).toHaveBeenCalledTimes(2));
+      expect(listeners(added)).toHaveLength(2);
+      expect(listeners(removed)).toEqual(listeners(added));
+    } finally {
+      added.mockRestore();
+      removed.mockRestore();
+    }
   });
 
   it("keeps the newer artifact latest when an older one is filed after it", async () => {

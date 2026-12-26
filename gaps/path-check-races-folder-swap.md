@@ -2,12 +2,12 @@
 
 `createLocalResourcePathPolicy`
 (`packages/server/src/routes/local-resource-policy.ts`) resolves a path with
-`realpath`, judges that name, then calls `stat` on it in `openLocated`. If a
+`realpath`, judges that name, then calls `lstat` on it in `openLocated`. If a
 folder *above* the file is replaced by a symlink between the two calls, the name
 judged is inside an allowed root, but the device and inode recorded are those of
 a file outside it. `openAdmittedFileSnapshot` compares the opened file with that
-record, so it serves the outside file. A swap after the `stat` is caught, and so
-is a link in the file's own place (`O_NOFOLLOW`).
+record, so it serves the outside file. A swap after the `lstat` is caught, and so
+is a link in the file's own place.
 
 It takes someone who can write inside an allowed folder and win a window of
 microseconds, and gives them, or a reader of what they published, one file YA's

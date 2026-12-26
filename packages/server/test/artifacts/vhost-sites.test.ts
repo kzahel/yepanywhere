@@ -649,6 +649,13 @@ it("checks an existing address again only when more readers would reach it", asy
     directory,
     [
       { name: "own", path },
+      {
+        name: "owned",
+        path,
+        ownerUsername: "alice",
+        projectId: "project",
+        projectRoot: directory,
+      },
       { name: "locked", path, public: true, password: "visitor" },
     ],
     createLocalResourcePathPolicy({ allowedPaths: () => allowedPaths }),
@@ -673,7 +680,16 @@ it("checks an existing address again only when more readers would reach it", asy
     ).status;
   const own = { name: "own", path };
   const locked = { name: "locked", path, public: true };
+  const owned = {
+    name: "owned",
+    path,
+    ownerUsername: "alice",
+    projectId: "project",
+    projectRoot: directory,
+  };
   const widened = [
+    { vhostSites: [{ ...owned, ownerUsername: "bob" }] },
+    { vhostSites: [{ ...owned, projectId: "other" }] },
     { vhostSites: [{ ...own, public: true }, locked] },
     { vhostSites: [own, { ...locked, password: "" }] },
     { vhostPublicRoot: "other.example" },
@@ -683,9 +699,9 @@ it("checks an existing address again only when more readers would reach it", asy
   for (const change of widened) expect(await put(change)).toBe(403);
   expect(artifacts.config.vhostPublicRoot).toBe("example.org");
   // Narrowing, or leaving alone, needs no check.
-  expect(await put({ vhostSites: [own, { ...locked, public: false }] })).toBe(
-    200,
-  );
+  expect(
+    await put({ vhostSites: [own, owned, { ...locked, public: false }] }),
+  ).toBe(200);
 
   allowedPaths = [directory];
   for (const change of widened) expect(await put(change)).toBe(200);

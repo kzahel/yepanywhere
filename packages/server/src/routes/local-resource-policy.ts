@@ -1,5 +1,5 @@
 import type { Stats } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import * as path from "node:path";
 import { normalizeWindowsDrivePathname } from "@yep-anywhere/shared";
 import { isHomeFallbackProject } from "../projects/catalog-projects.js";
@@ -330,7 +330,10 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
           }
         : async (scanner) => {
             const projects = await scanner.listProjects();
-            const view = await scanner.readRetainedProjects?.();
+            // Only qualifies a refusal, so failing to read it refuses nothing.
+            const view = await scanner
+              .readRetainedProjects?.()
+              .catch(() => ({ complete: false, refreshError: undefined }));
             provisional = !!view && (!view.complete || !!view.refreshError);
             return projects;
           },
@@ -363,7 +366,8 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     resolvedPath: string,
   ): Promise<LocalResourceFileResult> {
     try {
-      const stats = await stat(resolvedPath);
+      // A resolved path names no link; one put there since is not followed.
+      const stats = await lstat(resolvedPath);
       if (!stats.isFile()) {
         return { error: "Not a file", ok: false, status: 404 };
       }
@@ -402,7 +406,7 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     let stats: Stats;
     try {
       resolvedPath = await realpath(normalizedPath);
-      stats = await stat(resolvedPath);
+      stats = await lstat(resolvedPath);
     } catch {
       return { error: "Path not found", ok: false, status: 404 };
     }

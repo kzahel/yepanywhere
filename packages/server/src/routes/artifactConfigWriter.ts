@@ -17,8 +17,8 @@ export interface ArtifactConfigWriterOptions {
 
 /**
  * Rows that publish a path the current configuration does not, or to more
- * readers: without a link or password it needed, outside the project it was
- * confined to, or at a public address it did not have.
+ * readers: without a link or password it needed, for another creator or
+ * project, or at a public address it did not have.
  */
 function newlyPublished(config: ArtifactConfig, current: ArtifactConfig) {
   const newAddress =
@@ -31,6 +31,9 @@ function newlyPublished(config: ArtifactConfig, current: ArtifactConfig) {
       newAddress ||
       !site ||
       site.path !== next.path ||
+      // Who may publish the row, and what confines it, were checked for these.
+      site.ownerUsername !== next.ownerUsername ||
+      site.projectId !== next.projectId ||
       site.projectRoot !== next.projectRoot ||
       (next.public &&
         (!site.public || (site.passwordHash && !next.passwordHash)))

@@ -691,8 +691,9 @@ Also refused is a new row named
 A claim or save that publishes a new path, or a new name for one, or opens an
 existing row to more readers, is refused unless they
 [may be served that path](media-rendering-and-routing.md). A row is opened by
-becoming public, losing its password, changing the project it is confined to, or
-gaining a public address, as every row does when the public root changes.
+becoming public, losing its password, changing its creator or the project it is
+confined to, or gaining a public address, as every row does when the public root
+changes.
 That check can wait for discovery without holding up other changes: a claim is
 then applied to the current configuration, and a whole-configuration save is
 refused if another change was saved meanwhile. Other rows are not checked again
