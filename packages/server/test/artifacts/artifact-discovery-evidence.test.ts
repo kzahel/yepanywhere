@@ -1,4 +1,12 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -15,23 +23,43 @@ let page: string;
 let server: ArtifactServer;
 let scanner: ReturnType<typeof stalledDiscovery>;
 
-beforeEach(async () => {
-  root = await realpath(await mkdtemp(join(tmpdir(), "ya-artifact-evidence-")));
-  const project = join(root, "project");
-  await mkdir(project);
-  page = join(project, "page.html");
-  await writeFile(page, "<h1>Page</h1>");
-  scanner = stalledDiscovery([projectForPath(project)]);
-  server = new ArtifactServer(
+/** A server on the state of the one before it, as after a restart. */
+function start() {
+  const site = join(root, "project", "site");
+  return new ArtifactServer(
     {
       port: 4402,
       localOrigin: LOCAL,
       publicOrigin: PUBLIC,
       vhostPublicRoot: "example.org",
-      vhostSites: [{ name: "page", path: page, public: true }],
+      vhostSites: [
+        { name: "page", path: page, public: true },
+        { name: "site", path: site, public: true },
+      ],
     },
-    createLocalResourcePathPolicy({ allowedPaths: [], scanner }),
+    createLocalResourcePathPolicy({
+      allowedPaths: [],
+      // A test may stall discovery again.
+      scanner: {
+        listProjects: () => scanner.listProjects(),
+        listSettledProjects: () => scanner.listSettledProjects(),
+        readRetainedProjects: () => scanner.readRetainedProjects(),
+      },
+    }),
+    { stateDir: join(root, "state") },
   );
+}
+
+beforeEach(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "ya-artifact-evidence-")));
+  const project = join(root, "project");
+  await mkdir(join(project, "site", "docs"), { recursive: true });
+  page = join(project, "site", "page.html");
+  await writeFile(page, "<h1>Page</h1>");
+  await writeFile(join(project, "site", "data.txt"), "data");
+  await writeFile(join(project, "secret.txt"), "secret");
+  scanner = stalledDiscovery([projectForPath(project)]);
+  server = start();
 });
 afterEach(async () => {
   await server.close();
@@ -48,6 +76,7 @@ it("opens the owner's local viewer from a known project", async () => {
   expect(await read(grant.url)).toBe(200);
   expect((await server.linkedSite(page)).files).toHaveLength(1);
   expect(scanner.listProjects).not.toHaveBeenCalled();
+  expect(scanner.listSettledProjects).not.toHaveBeenCalled();
 });
 
 it("keeps public links waiting for settled discovery", async () => {
@@ -71,4 +100,72 @@ it("keeps published addresses waiting, whatever the owner's view found", async (
   scanner.settle([]);
   expect(await response).toBe(404);
   expect(await published).toMatchObject({ ok: false, status: 403 });
+});
+
+it("takes a grant for local only if it was made so, not from the Host header", async () => {
+  const known = projectForPath(join(root, "project"));
+  scanner.settle([known]);
+  const shared = await server.createGrant(page, "public");
+  const own = await server.createGrant(page, "local");
+  expect(new URL(own.url).pathname).not.toBe(new URL(shared.url).pathname);
+  // Neither audience is handed the other's link again.
+  expect((await server.createGrant(page, "public")).url).toBe(shared.url);
+
+  scanner = stalledDiscovery([known]);
+  expect(await read(own.url)).toBe(200);
+  const response = read(shared.url.replace(PUBLIC, LOCAL));
+  expect(await scanner.outcome(response)).toBe("waits");
+  scanner.settle([known], []);
+  expect(await response).toBe(403);
+});
+
+it("treats a grant saved without its audience as public", async () => {
+  const grant = await server.createGrant(page, "local");
+  await server.close();
+  const file = join(root, "state", "grants.json");
+  const saved = await readFile(file, "utf8");
+  expect(saved).toContain('"audience":"local"');
+  await writeFile(file, saved.replace('"audience":"local",', ""));
+  server = start();
+  await server.ready;
+  const response = read(grant.url);
+  expect(await scanner.outcome(response)).toBe("waits");
+  scanner.settle([]);
+  expect(await response).toBe(403);
+});
+
+it.skipIf(process.platform === "win32").each([
+  {
+    served: "an artifact",
+    url: async () =>
+      (await server.createGrant(page, "local")).url
+        .replace(LOCAL, PUBLIC)
+        .replace("page.html", "data.txt"),
+  },
+  {
+    served: "a published folder",
+    url: async () => "https://site.example.org/data.txt",
+  },
+])(
+  "does not serve $served a file repointed outside it during the wait",
+  async ({ url }) => {
+    const project = join(root, "project");
+    const response = read(await url());
+    expect(await scanner.outcome(response)).toBe("waits");
+    await rm(join(project, "site", "data.txt"));
+    // Still inside the allowed project, so only containment refuses it.
+    await symlink(
+      join(project, "secret.txt"),
+      join(project, "site", "data.txt"),
+    );
+    scanner.settle([projectForPath(project)]);
+    expect(await response).toBe(404);
+  },
+);
+
+it("does not redirect to a folder it may not serve", async () => {
+  const response = read("https://site.example.org/docs");
+  expect(await scanner.outcome(response)).toBe("waits");
+  scanner.settle([]);
+  expect(await response).toBe(403);
 });

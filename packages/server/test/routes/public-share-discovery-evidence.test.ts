@@ -3,6 +3,7 @@ import {
   mkdtemp,
   open,
   realpath,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -26,24 +27,31 @@ vi.mock("../../src/utils/projectFileAccess.js", async (original) => ({
   ...(await original<typeof import("../../src/utils/projectFileAccess.js")>()),
   openProjectRelativeFile: async (projectRoot: string, path: string) => {
     const filePath = join(projectRoot, path);
+    await beforeOpen?.();
     const handle = await open(filePath, "r").catch(() => null);
     return handle && { filePath, handle, stats: await handle.stat() };
   },
 }));
 
 let root: string;
+let beforeOpen: (() => Promise<void>) | undefined;
 
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "ya-share-evidence-")));
 });
-afterEach(() => rm(root, { recursive: true, force: true }));
+afterEach(async () => {
+  beforeOpen = undefined;
+  await rm(root, { recursive: true, force: true });
+});
 
 it.each([
-  { confirmed: true, status: 200 },
-  { confirmed: false, status: 404 },
+  { confirmed: true, repointed: false, status: 200 },
+  { confirmed: false, repointed: false, status: 404 },
+  // The name is taken by another file between the check and the read.
+  { confirmed: true, repointed: true, status: 404 },
 ])(
-  "a live file share waits for discovery before following a link into another project (confirmed: $confirmed)",
-  async ({ confirmed, status }) => {
+  "a live file share waits for discovery before following a link into another project (confirmed: $confirmed, repointed: $repointed)",
+  async ({ confirmed, repointed, status }) => {
     const project = join(root, "project");
     const other = join(root, "other");
     const linked = join(other, "linked.md");
@@ -90,7 +98,16 @@ it.each([
       ),
     );
     expect(await scanner.outcome(response)).toBe("waits");
-    scanner.settle(confirmed ? [projectForPath(other)] : []);
+    if (repointed)
+      beforeOpen = async () => {
+        await writeFile(join(root, "secret.md"), "secret\n");
+        await rename(join(root, "secret.md"), linked);
+      };
+    // A failed refresh keeps the project listed without confirming it.
+    scanner.settle(
+      [projectForPath(other)],
+      confirmed ? [projectForPath(other)] : [],
+    );
     expect((await response).status).toBe(status);
     expect(scanner.readRetainedProjects).not.toHaveBeenCalled();
   },

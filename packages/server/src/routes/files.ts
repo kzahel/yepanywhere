@@ -44,9 +44,11 @@ import {
   type LocalResourcePathPolicy,
 } from "./local-resource-policy.js";
 import {
+  type AdmittedFileIdentity,
   createMutableFileCacheMetadata,
   createMutableFileResponse,
   mutableFileCacheHeaders,
+  isSameFile,
   type MutableFileOpener,
   openMutableFileSnapshot,
 } from "./mutable-file-cache.js";
@@ -79,6 +81,11 @@ export interface FilesDeps {
   includeProjects?: () => boolean;
   /** Fail closed unless relative project files can remain descriptor-bound. */
   strictProjectFileAccess?: boolean;
+  /**
+   * With strict access, serve only this file: the one a policy admitted before
+   * the request was opened. A name repointed since is not found.
+   */
+  admittedFile?: AdmittedFileIdentity;
   /** File opener used to bind mutable response metadata and bytes. */
   openFile?: MutableFileOpener;
 }
@@ -495,7 +502,12 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
   ): Promise<Admitted<OpenedFile<FileHandle | Handle>>> => {
     if (deps.strictProjectFileAccess) {
       const opened = await openProjectRelativeFile(projectRoot, relativePath);
-      if (!opened) {
+      const repointed =
+        opened &&
+        deps.admittedFile &&
+        !isSameFile(opened.stats, deps.admittedFile);
+      if (repointed) await opened.handle.close();
+      if (!opened || repointed) {
         return { refusal: c.json({ error: "File not found" }, 404) };
       }
       return {

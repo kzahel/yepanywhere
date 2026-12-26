@@ -118,10 +118,15 @@ export class ProjectAppStore {
       : null;
   }
 
+  /**
+   * `createdAt` is when the artifact was made, if its project was found only
+   * later: an artifact associated since then stays the latest.
+   */
   associate(
     projectId: string,
     path: string,
     sessionId?: string,
+    createdAt = new Date(),
   ): Promise<ProjectArtifactAssociation> {
     return this.change((state) => {
       const project = this.project(state, projectId);
@@ -132,9 +137,13 @@ export class ProjectAppStore {
         id: randomUUID(),
         path,
         sessionId,
-        associatedAt: new Date().toISOString(),
+        associatedAt: createdAt.toISOString(),
         order: state.nextAssociation++,
       });
+      if (previous && previous.associatedAt > artifact.associatedAt) {
+        project.artifactHistory.push(artifact);
+        return structuredClone(artifact);
+      }
       if (previous) project.artifactHistory.push(previous);
       project.latestArtifact = artifact;
       return structuredClone(artifact);

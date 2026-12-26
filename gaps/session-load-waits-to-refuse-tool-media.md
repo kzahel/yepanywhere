@@ -2,10 +2,11 @@
 
 `ToolResultMediaStore.resolvePermittedSourcePath` asks the file-access policy
 about each tool-result image or video named by path. An allowed path answers at
-once, but the policy refuses one only after `ProjectScanner.listProjects`, which
-waits for a running session-catalog reconcile (248 s after one restart). A
-transcript citing media outside every allowed folder and known project therefore
-does not show until then. Grok's own image and video folders are affected too:
+once, and so does a missing one. But the policy refuses an *existing* file
+outside the allow-set only after `ProjectScanner.listProjects`, which waits for a
+running session-catalog reconcile (248 s after one restart). A transcript citing
+such a file, in no allowed folder or known project, therefore does not show until
+then. Grok's own image and video folders are affected too:
 they are consulted only after the policy refuses.
 
 Not fixed with the other waits because the choice is separate. Checking Grok's

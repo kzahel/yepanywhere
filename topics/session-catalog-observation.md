@@ -418,9 +418,10 @@ states when it falls back:
 [file owner](project-path-links.md#new-session-from-a-host-path) and
 [review feed](source-review-to-session.md). The app inventory falls back unless
 the retained list is complete without a refresh error. Callers that must have
-every project wait on purpose: public shares and published addresses, moving
-review storage, complete Sessions, Inbox and Recents requests, and holding
-declared app ports at startup.
+every project wait on purpose: public shares and published addresses (which
+read `listSettledProjects`, without rows only a saved catalog names), filing an
+artifact under its project, moving review storage, complete Sessions, Inbox and
+Recents requests, and holding declared app ports at startup.
 
 At startup, retained reads can return while the first complete discovery joins
 eligible project watchers. Watcher startup remains asynchronous after listen.

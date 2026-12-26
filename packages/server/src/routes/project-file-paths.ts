@@ -42,16 +42,17 @@ export async function resolveFilePath(
   const normalized = normalize(expandHomePath(relativePath));
 
   if (isNormalizedHostPath(normalized)) {
-    const resolved =
-      (await realpath(normalized).catch(() => null)) ?? normalized;
     // When a file-access policy is configured, absolute/`~` paths must fall
     // inside an allowed prefix (projects ∪ uploads ∪ temp ∪ home ∪ custom).
     // Without a policy (tests/embedding) the legacy any-readable-path behavior
     // is preserved.
-    if (pathPolicy && !(await pathPolicy.isAllowedDirectory(resolved))) {
-      return OUTSIDE_ALLOWED_FOLDERS;
+    if (pathPolicy) {
+      return (
+        (await pathPolicy.resolveAllowedPath(normalized)) ??
+        OUTSIDE_ALLOWED_FOLDERS
+      );
     }
-    return resolved;
+    return (await realpath(normalized).catch(() => null)) ?? normalized;
   }
 
   // Reject paths that try to escape (after normalization, should not start with ..)

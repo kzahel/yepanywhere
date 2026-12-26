@@ -21,8 +21,11 @@ import {
   hashVhostPassword,
 } from "../../src/artifacts/vhosts.js";
 import { createArtifactConfigWriter } from "../../src/routes/artifactConfigWriter.js";
+import { createArtifactRoutes } from "../../src/routes/artifacts.js";
 import { createVhostSiteRoutes } from "../../src/routes/vhostSites.js";
 import { createLocalResourcePathPolicy } from "../../src/routes/local-resource-policy.js";
+import { projectForPath } from "../routes/route-fixtures.js";
+import { stalledDiscovery } from "../support/stalled-discovery.js";
 import { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
 
 const cleanup: string[] = [];
@@ -57,7 +60,11 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-async function server(directory: string, vhostSites: unknown[]) {
+async function server(
+  directory: string,
+  vhostSites: unknown[],
+  policy = createLocalResourcePathPolicy({ allowedPaths: [directory] }),
+) {
   const port = await freePort();
   const artifacts = new ArtifactServer(
     validateArtifactConfig({
@@ -66,7 +73,7 @@ async function server(directory: string, vhostSites: unknown[]) {
       vhostPublicRoot: "example.org",
       vhostSites,
     }),
-    createLocalResourcePathPolicy({ allowedPaths: [directory] }),
+    policy,
     { stateDir: join(directory, ".state") },
   );
   servers.push(artifacts);
@@ -558,4 +565,77 @@ it("limits file-address replacement and release to its creator and confines link
       })
     ).status,
   ).toBe(200);
+});
+
+it("saves a configuration only once every new path in it may be served", async () => {
+  const directory = await site();
+  const project = join(directory, "docs");
+  const assets = join(directory, "assets");
+  const gone = { name: "gone", path: join(directory, "gone.html") };
+  const scanner = stalledDiscovery([projectForPath(project)]);
+  const artifacts = await server(
+    directory,
+    [gone],
+    createLocalResourcePathPolicy({ allowedPaths: [assets], scanner }),
+  );
+  const settings = new ServerSettingsService({
+    dataDir: join(directory, ".data"),
+  });
+  await settings.initialize();
+  const writer = createArtifactConfigWriter({
+    server: artifacts,
+    settings,
+    locked: false,
+  });
+  const routes = createArtifactRoutes({
+    server: artifacts,
+    scanner: { getProject: async () => null },
+    settings,
+    locked: false,
+    writer,
+  });
+  const base = structuredClone(artifacts.config);
+  const put = async (...vhostSites: { name: string; path: string }[]) =>
+    (
+      await routes.request("/artifacts/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...base, vhostSites }),
+      })
+    ).status;
+  const published = () =>
+    artifacts.config.vhostSites?.map(({ name, path }) => ({ name, path }));
+
+  const report = { name: "docs", path: project };
+  const overtaken = put(gone, report);
+  expect(await scanner.outcome(overtaken)).toBe("waits");
+  const claimed = Promise.resolve(
+    createVhostSiteRoutes({
+      server: artifacts,
+      scanner: { getProject: async () => null },
+      writer,
+    }).request("/artifacts/vhost-sites", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(report),
+    }),
+  );
+  // The wait holds up no other change, and an address already published keeps
+  // its path without a new check.
+  const app = { name: "app", path: join(assets, "app.css") };
+  expect(await put(gone, app)).toBe(200);
+  expect(published()).toEqual([gone, app]);
+  scanner.settle([projectForPath(project)]);
+  // Neither undoes it: a claim joins it, a whole older configuration cannot.
+  expect(await overtaken).toBe(409);
+  expect((await claimed).status).toBe(200);
+  expect(published()).toEqual([gone, app, report]);
+
+  // Neither a new address nor a new path under an old one is taken unchecked.
+  const outside = join(directory, "secret.txt");
+  expect(await put(gone, { name: "secret", path: outside })).toBe(403);
+  expect(await put({ name: "docs", path: outside })).toBe(403);
+  expect(
+    settings.getSetting("artifactViewer")?.vhostSites?.map((row) => row.path),
+  ).toEqual([gone.path, app.path, report.path]);
 });

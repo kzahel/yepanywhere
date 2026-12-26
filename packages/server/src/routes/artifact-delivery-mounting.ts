@@ -29,12 +29,12 @@ import type { DirtyFileEditorService } from "../services/DirtyFileEditorService.
 import type { ServerSettingsService } from "../services/ServerSettingsService.js";
 import { listSandboxPrivateTempRoots } from "../session-sandbox.js";
 import type { EventBus } from "../watcher/index.js";
+import { createArtifactAssociation } from "./artifact-association.js";
 import { createArtifactFilesRoutes } from "./artifact-files.js";
 import { createArtifactPreviewRoutes } from "./artifact-previews.js";
 import { createArtifactConfigWriter } from "./artifactConfigWriter.js";
 import { createArtifactRoutes } from "./artifacts.js";
 import { createFileEditRoutes } from "./file-edit.js";
-import { findFileOwner, findKnownFileOwners } from "./file-owner.js";
 import { createLocalResourcePathPolicy } from "./local-resource-policy.js";
 import { createProjectAccessRoutes } from "./project-access.js";
 import { createProjectAppRoutes } from "./project-app.js";
@@ -211,15 +211,10 @@ export function mountArtifactDeliveryRoutes(
       settings: options.serverSettingsService,
       locked: options.artifacts !== undefined,
       writer: artifactConfigWriter,
-      onArtifactCreated: async (path, projectId) => {
-        const named = projectId ? await scanner.getProject(projectId) : null;
-        const [owner] = projectId
-          ? [await findFileOwner(path, path, named ? [named] : [], path)]
-          : await findKnownFileOwners(scanner, [
-              { written: path, resolved: path },
-            ]);
-        if (owner) await projectAppStore.associate(owner.projectId, path);
-      },
+      onArtifactCreated: createArtifactAssociation({
+        scanner,
+        store: projectAppStore,
+      }),
     }),
   );
   app.route(

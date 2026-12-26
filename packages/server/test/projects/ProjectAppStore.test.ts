@@ -1,8 +1,11 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProjectAppStore } from "../../src/projects/ProjectAppStore.js";
+import { createArtifactAssociation } from "../../src/routes/artifact-association.js";
+import { projectForPath } from "../routes/route-fixtures.js";
+import { stalledDiscovery } from "../support/stalled-discovery.js";
 
 describe("retained project app state", () => {
   const directories: string[] = [];
@@ -42,6 +45,53 @@ describe("retained project app state", () => {
       await readFile(join(directory, "project-apps.json"), "utf8"),
     ).not.toContain("http");
     await restored.close();
+  });
+
+  it.each([
+    { found: "while discovery runs", view: {}, waits: false },
+    {
+      found: "once discovery is complete",
+      view: { complete: true, refreshing: false },
+      waits: true,
+    },
+  ])(
+    "files an artifact under the nested project found $found, never an enclosing one",
+    async ({ view, waits }) => {
+      const { store } = await fixture();
+      const outer = projectForPath("/work");
+      const nested = projectForPath("/work/nested");
+      const scanner = stalledDiscovery([outer], view);
+      const associate = createArtifactAssociation({
+        scanner: { ...scanner, getProject: async () => null },
+        store,
+      });
+      const responded = associate("/work/nested/page.html");
+      if (!waits) await responded;
+      else expect(await scanner.outcome(responded)).toBe("waits");
+      expect(await store.latestArtifact(outer.id)).toBeNull();
+      // Published later, but filed first.
+      await store.associate(nested.id, "/work/nested/newer.html");
+      const filed = vi.spyOn(store, "associate");
+      scanner.settle([outer, nested]);
+      await responded;
+      await vi.waitFor(() => expect(filed).toHaveBeenCalledTimes(1));
+      const artifact = await filed.mock.results[0]!.value;
+      expect(await store.latestArtifact(outer.id)).toBeNull();
+      expect(await store.artifact(nested.id, artifact.id)).toEqual(artifact);
+    },
+  );
+
+  it("keeps the newer artifact latest when an older one is filed after it", async () => {
+    const { store } = await fixture();
+    const newer = await store.associate("project", "/project/newer.html");
+    const older = await store.associate(
+      "project",
+      "/project/older.html",
+      undefined,
+      new Date(Date.parse(newer.associatedAt) - 1000),
+    );
+    expect(await store.latestArtifact("project")).toEqual(newer);
+    expect(await store.artifact("project", older.id)).toEqual(older);
   });
 
   it("gives concurrent address claims one winner, retains it after restart and does not publish on claim", async () => {

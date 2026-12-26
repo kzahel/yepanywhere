@@ -296,7 +296,10 @@ path prefilled, whatever the link label says.
 
 The owner comes from the projects already known. The lookup waits for complete
 discovery only when none of them owns the file and their list is incomplete, so
-until a nested project is discovered its files go to the enclosing one.
+until a nested project is discovered its files go to the enclosing one. Once a
+lookup of several files has waited, all of them are answered from the complete
+list. An owner that is kept, as when a new artifact is filed under its project,
+always waits for discovery; the artifact's link does not.
 
 A file inside no registered project, a failed lookup, or an older server keeps
 the previous behavior: the linking project with the path exactly as written,

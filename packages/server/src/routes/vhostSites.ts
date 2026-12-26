@@ -193,8 +193,6 @@ export function createVhostSiteRoutes(options: {
       if (file !== projectRoot && !isPathInsideDirectory(file, projectRoot))
         return c.json({ error: "File is outside this project" }, 403);
     }
-    const allowed = await options.server.allowsPath(path);
-    if (!allowed.ok) return c.json({ error: allowed.error }, allowed.status);
     let replaced: ArtifactVhostSite | undefined;
     let saved: ArtifactVhostSiteView | undefined;
     const failed = await options.writer.apply(

@@ -688,6 +688,12 @@ project app reservations cannot be replaced by a file-address claim.
 Also refused is a new row named
 `localhost`, `artifacts`, `relay`, `www`, `ya`, one starting `app-` or
 `sbx-`, or one whose public hostname is YA's own client or artifact host.
+A claim or save that publishes a new path, or a new name for one, is refused
+unless its readers [may be served that path](media-rendering-and-routing.md).
+That check can wait for discovery without holding up other changes: a claim is
+then applied to the current configuration, and a whole-configuration save is
+refused if another change was saved meanwhile. Rows already published are not
+checked again on saving; every read checks them.
 File rows are saved in a separate `vhostSites` list; a save that omits the
 list keeps it, so a client or server predating file rows never drops or
 misreads one. Releasing a row rotates its app-link generation, so a later
@@ -1068,10 +1074,13 @@ once an artifact host has been registered, every YA request carrying it is
 also refused outright. Native named Tauri origins keep their existing rules.
 
 Admission authorizes the selected HTML file's containing directory, subject to
-the current file-access allow-set on every read. On the local origin that check
-may use projects already known while discovery runs; on the public origin, and
-for a published file address, it
-[waits for discovery](media-rendering-and-routing.md). Relative traversal, hidden
+the current file-access allow-set on every read. A link made for the local
+audience and opened on the local origin may use projects already known while
+discovery runs. Any other, and a published file address, uses only
+[projects discovery confirms](media-rendering-and-routing.md). A grant records
+its audience, because the reader chooses the `Host` header; a grant saved before
+that is treated as public, and a link is never reused for the other audience.
+A folder is checked before YA redirects to it. Relative traversal, hidden
 path components, and symlinks escaping that directory are rejected. A random
 256-bit bearer URL permits reads for the configured lifetime or until revocation
 or delivery reconfiguration;

@@ -311,8 +311,8 @@ export function createProjectAppRoutes(deps: {
     const reservedProjects = new Set(reservations.map((row) => row.projectId));
     const inventory: ProjectAppInventory = { projects: [], reservations };
     // Bound filesystem work; opening Settings must not start a service or watcher.
-    // Settings has no later refresh, so only a list with nothing missing may
-    // stand in for complete discovery.
+    // A complete saved list may still lack a project found since, which shows
+    // the next time Settings opens; an incomplete one could omit most.
     const retained = await deps.scanner.readRetainedProjects();
     const projects =
       retained.complete && !retained.refreshError

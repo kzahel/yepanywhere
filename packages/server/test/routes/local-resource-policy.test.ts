@@ -12,7 +12,10 @@ import { toUrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectMetadataService } from "../../src/metadata/ProjectMetadataService.js";
 import { ProjectScanner } from "../../src/projects/scanner.js";
-import { resolveFilePath } from "../../src/routes/project-file-paths.js";
+import {
+  OUTSIDE_ALLOWED_FOLDERS,
+  resolveFilePath,
+} from "../../src/routes/project-file-paths.js";
 import type { Project } from "../../src/supervisor/types.js";
 import {
   isPathInsideDirectory,
@@ -237,9 +240,11 @@ describe("opening a path while project discovery is stalled", () => {
     });
     const opened = settled.resolveAllowedFilePath(file);
     expect(await scanner.outcome(opened)).toBe("waits");
-    scanner.settle([]);
+    // A failed refresh leaves the project listed without confirming it.
+    scanner.settle([projectForPath(project)], []);
     expect(await opened).toMatchObject({ ok: false, status: 403 });
     expect(scanner.readRetainedProjects).not.toHaveBeenCalled();
+    expect(scanner.listProjects).not.toHaveBeenCalled();
   });
 
   it("applies a setting turned off during the wait", async () => {
@@ -268,11 +273,54 @@ describe("opening a path while project discovery is stalled", () => {
         scanner,
       });
       const opened = policy.settled.resolveAllowedFilePath(file);
+      const named = resolveFilePath(root, file, policy);
       expect(await scanner.outcome(opened)).toBe("waits");
       await rm(file);
       await symlink(secret, file);
       scanner.settle([projectForPath(project)]);
       expect(await opened).toMatchObject({ ok: false, status: 403 });
+      expect(await named).toBe(OUTSIDE_ALLOWED_FOLDERS);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "does not open into a folder whose access was removed during the wait",
+    async () => {
+      const shared = path.join(root, "shared");
+      await mkdir(shared);
+      await writeFile(path.join(shared, "secret.md"), "secret\n");
+      let allowedPaths = [shared];
+      const scanner = stalledDiscovery([]);
+      const policy = createLocalResourcePathPolicy({
+        allowedPaths: () => allowedPaths,
+        scanner,
+      });
+      const opened = policy.resolveAllowedFilePath(file);
+      expect(await scanner.outcome(opened)).toBe("waits");
+      allowedPaths = [];
+      await rm(file);
+      await symlink(path.join(shared, "secret.md"), file);
+      scanner.settle([projectForPath(project)]);
+      expect(await opened).toMatchObject({ ok: false, status: 403 });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "names an absolute path by what it is after the wait",
+    async () => {
+      const moved = path.join(project, "moved.md");
+      await writeFile(moved, "moved\n");
+      const scanner = stalledDiscovery([]);
+      const policy = createLocalResourcePathPolicy({
+        allowedPaths: [],
+        scanner,
+      });
+      const named = resolveFilePath(root, file, policy);
+      expect(await scanner.outcome(named)).toBe("waits");
+      await rm(file);
+      await symlink(moved, file);
+      scanner.settle([projectForPath(project)]);
+      expect(await named).toBe(moved);
     },
   );
 

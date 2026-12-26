@@ -17,6 +17,7 @@ import { collectionCatalogAdapters } from "../../src/sessions/catalog-adapters/c
 import { nativeCatalogAdapters } from "../../src/sessions/catalog-adapters/native-catalog-registry.js";
 import { PiSessionCatalogAdapter } from "../../src/sessions/catalog-adapters/pi-catalog-adapter.js";
 import { OpenCodeSessionCatalogAdapter } from "../../src/sessions/catalog-adapters/opencode-catalog-adapter.js";
+import { createLocalResourcePathPolicy } from "../../src/routes/local-resource-policy.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
 import { writeAntigravitySummaries } from "../utils/antigravity-store.js";
@@ -234,4 +235,75 @@ it("point reads share native eligibility and empty-home suppression with collect
   ).toBe(false);
   expect(await scanner.getProject(encodeProjectId(only))).toBeNull();
   expect(await scanner.getProject(encodeProjectId(mixed))).toBeNull();
+});
+
+it("settles on no project only the saved catalog names after a failed refresh", async () => {
+  const { agy, pi, only } = await seed();
+  setup(agy, pi);
+  const file = join(only, "notes.md");
+  await writeFile(file, "notes");
+  const statuses = () => {
+    const policy = createLocalResourcePathPolicy({ allowedPaths: [], scanner });
+    return Promise.all(
+      [policy, policy.settled].map(async (checks) => {
+        const result = await checks.resolveAllowedFilePath(file);
+        return result.ok ? 200 : result.status;
+      }),
+    );
+  };
+  await scanner.listProjects();
+  expect(await statuses()).toEqual([200, 200]);
+
+  // Restart on the saved rows with a live Claude project beside them.
+  await collections.dispose();
+  await scanner.dispose();
+  closeTestDiscoveryDatabases();
+  const live = join(root, "live");
+  const directory = join(root, "claude", claudeCwdProjectDirectory(live));
+  await mkdir(live);
+  await mkdir(directory, { recursive: true });
+  await writeFile(
+    join(directory, `${id}.jsonl`),
+    `${JSON.stringify({
+      type: "user",
+      uuid: "first",
+      sessionId: id,
+      cwd: live,
+      timestamp: "2026-11-03T00:00:00.000Z",
+      message: { role: "user", content: "first turn" },
+    })}\n`,
+  );
+  setup(agy, pi);
+  const scan = vi
+    .spyOn(AntigravitySessionCatalogAdapter.prototype, "scan")
+    .mockRejectedValue(new Error("store unavailable"));
+  const listed = (await scanner.listProjects()).map(({ path }) => path);
+  expect(listed).toContain(only);
+  expect(listed).toContain(live);
+  expect((await scanner.listSettledProjects()).map(({ path }) => path)).toEqual(
+    [live],
+  );
+  expect(await statuses()).toEqual([200, 403]);
+
+  // A successful read confirms the saved rows again.
+  scan.mockRestore();
+  await collections.refresh();
+  expect(await statuses()).toEqual([200, 200]);
+
+  // A store that fails later stops vouching for them.
+  vi.spyOn(
+    AntigravitySessionCatalogAdapter.prototype,
+    "scan",
+  ).mockRejectedValue(new Error("store unavailable"));
+  collections.invalidate();
+  await collections.refresh();
+  expect(await statuses()).toEqual([200, 403]);
+});
+
+it("does not settle on the home folder listed when no project is found", async () => {
+  setup(join(root, "missing-agy"), join(root, "missing-pi"));
+  expect((await scanner.listProjects()).map(({ path }) => path)).toEqual([
+    homedir(),
+  ]);
+  expect(await scanner.listSettledProjects()).toEqual([]);
 });

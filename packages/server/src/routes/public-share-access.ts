@@ -22,6 +22,7 @@ import type { Message } from "../supervisor/types.js";
 import { messageId } from "./session-message-id.js";
 import type { RelayClientStatus } from "../services/RelayClientService.js";
 import type { SettledResourcePathPolicy } from "./local-resource-policy.js";
+import type { AdmittedFileIdentity } from "./mutable-file-cache.js";
 
 export interface RelayConfigForPublicShare {
   url: string;
@@ -83,6 +84,8 @@ export interface PublicSharePublicRoutesDeps {
       lineNumber?: number;
       raw?: boolean;
       projectRoot?: string;
+      /** The file the local file policy admitted; any other is not served. */
+      admittedFile?: AdmittedFileIdentity;
       viewMode?: "full" | "range";
     },
   ) => Promise<Response>;

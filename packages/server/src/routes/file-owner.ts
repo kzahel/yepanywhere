@@ -85,9 +85,11 @@ export async function findFileOwner(
 
 /**
  * `findFileOwner` for several files, each by its written and resolved path,
- * from the projects already known. It waits for complete discovery only for a
- * file they leave unowned while their list is incomplete. A project not
- * discovered yet can therefore leave its file with an enclosing known project.
+ * from the projects already known. It waits for complete discovery only when
+ * they leave a file unowned while their list is incomplete, and then answers
+ * for every file from that one list. Without the wait, a project not discovered
+ * yet can leave its file with an enclosing known project, so the answer is for
+ * showing, not for keeping.
  */
 export async function findKnownFileOwners(
   scanner: Pick<ProjectScanner, "listProjects" | "readRetainedProjects">,
@@ -112,8 +114,7 @@ export async function findKnownFileOwners(
     known.every((owner) => owner !== null)
   )
     return known;
-  const settled = await ownersIn(await scanner.listProjects());
-  return known.map((owner, index) => owner ?? settled[index] ?? null);
+  return ownersIn(await scanner.listProjects());
 }
 
 /**

@@ -1272,15 +1272,31 @@ edit and search:
 - A path in a project YA already knows opens at once. Projects are read afresh
   for each path, so hiding one, excluding projects, or repointing a project's
   folder applies to the next open.
-- YA waits for complete discovery only before refusing a path. The path is then
-  resolved again, so what is judged is what it names after the wait.
+- YA waits for complete discovery only before refusing a path. The allowed
+  folders are then read and the path resolved again, so what is judged and
+  opened is what the path names after the wait.
 - A malformed or missing path is reported as such without waiting.
 
 Readers YA has not authenticated get no such shortcut: a link a public file
-share follows out of its project, an artifact on the public origin, and a
-published file address wait for discovery and never open on a project only the
-saved list names. A configured folder still opens without waiting. In code
-these take the policy's `settled` form.
+share follows out of its project, an artifact link made for the public or opened
+on the public origin, and a published file address wait for discovery. A
+configured folder still opens without waiting. In code these take the policy's
+`settled` form, which differs in three ways:
+
+- **Only confirmed projects count.** It reads
+  `ProjectScanner.listSettledProjects`, not `listProjects`. After a failed
+  catalog refresh the latter still shows projects only the saved catalog names;
+  the former drops them until this process has read those provider stores in
+  full. It also leaves out the home folder listed when no project is found.
+- **Containment is judged after the wait.** The artifact's folder, the published
+  folder and a limited user's project are compared with what the path names then.
+- **The admitted file is the one served.** The opened file must have the device
+  and inode the policy checked, so a name repointed in between is not found.
+
+Sharing a file by its project-relative path takes no such check: the signed-in
+owner names the project, and the share is itself the grant, for reads confined
+to that project's folder. Only an absolute path outside the named project is
+looked up, among confirmed projects, to find the project that owns it.
 
 Two client routing systems decide *which* surface a link opens:
 

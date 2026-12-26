@@ -25,6 +25,11 @@ export interface CatalogProjectsView {
   version: string;
   refreshing?: boolean;
   refreshError?: string;
+  /**
+   * The provider stores were read in full by this process, and no read has
+   * failed since. Absent for rows only a saved catalog vouches for.
+   */
+  verified?: boolean;
 }
 export interface CatalogProjectSource {
   read(refresh?: boolean): Promise<CatalogProjectsView>;
@@ -249,15 +254,21 @@ export function catalogProjectFor(
   }
 }
 
+/** The home folder file discovery lists when it finds no project at all. */
+export function isHomeFallbackProject(project: Project): boolean {
+  return (
+    project.path === homedir() &&
+    project.sessionCount === 0 &&
+    project.lastActivity === null
+  );
+}
+
 /** File discovery's empty home fallback contributes only without native projects. */
 export function catalogFileProject(
   project: Project,
   source?: CatalogProjectSource,
 ): Project | undefined {
-  return source?.peek().projects.length &&
-    project.path === homedir() &&
-    project.sessionCount === 0 &&
-    project.lastActivity === null
+  return source?.peek().projects.length && isHomeFallbackProject(project)
     ? undefined
     : project;
 }

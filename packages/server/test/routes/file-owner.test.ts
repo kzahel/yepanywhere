@@ -16,7 +16,10 @@ import {
   type Principal,
 } from "../../src/auth/principal.js";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
-import { createFileOwnerRoutes } from "../../src/routes/file-owner.js";
+import {
+  createFileOwnerRoutes,
+  findKnownFileOwners,
+} from "../../src/routes/file-owner.js";
 import type { Project } from "../../src/supervisor/types.js";
 import { stalledDiscovery } from "../support/stalled-discovery.js";
 
@@ -167,6 +170,22 @@ describe("file-owner route", () => {
       projectPath: join(base, "outside/new"),
       relativePath: "notes.md",
     });
+  });
+
+  it("answers a batch from one list once it has to wait", async () => {
+    // `a` seems to own its nested project's file until discovery finds it.
+    const scanner = stalledDiscovery([known("a")]);
+    const files = ["a/nested/page.html", "c/source.md"].map((name) => {
+      const path = join(base, name);
+      return { written: path, resolved: path };
+    });
+    const owners = findKnownFileOwners(scanner, files);
+    expect(await scanner.outcome(owners)).toBe("waits");
+    scanner.settle([known("a"), known("a/nested"), known("c")]);
+    expect((await owners).map((owner) => owner?.projectPath)).toEqual([
+      join(base, "a/nested"),
+      join(base, "c"),
+    ]);
   });
 
   it("refuses missing files, disallowed files, and limited users", async () => {

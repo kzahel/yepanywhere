@@ -31,6 +31,7 @@ import type { Message } from "../supervisor/types.js";
 import { canonicalizeManagedAttachmentPath } from "../uploads/attachmentAccess.js";
 import { createFilesRoutes } from "./files.js";
 import type { createLocalResourcePathPolicy } from "./local-resource-policy.js";
+import type { AdmittedFileIdentity } from "./mutable-file-cache.js";
 import { createPublicFileShareRoutes } from "./public-file-shares.js";
 import { createPublicShareManagementFreezeRoutes } from "./public-share-management-freeze.js";
 import { createPublicShareManagementRoutes } from "./public-share-management.js";
@@ -303,6 +304,7 @@ export function mountPublicShareRoutes(
         lineNumber?: number;
         raw?: boolean;
         projectRoot?: string;
+        admittedFile?: AdmittedFileIdentity;
         viewMode?: "full" | "range";
       },
     ): Promise<Response> => {
@@ -341,7 +343,10 @@ export function mountPublicShareRoutes(
               ],
               includeProjects: () => false,
             }
-          : { strictProjectFileAccess: true }),
+          : {
+              strictProjectFileAccess: true,
+              admittedFile: fileOptions.admittedFile,
+            }),
       });
       return await shareFiles.request(`/${projectId}/${route}?${searchParams}`);
     };
@@ -349,7 +354,7 @@ export function mountPublicShareRoutes(
     const publicShareDeps = {
       publicShareService: options.publicShareService,
       listProjectRoots: async () =>
-        (await scanner.listProjects()).map((project) => project.path),
+        (await scanner.listSettledProjects()).map((project) => project.path),
       loadSession: loadPublicShareSession,
       loadCompleteSession: loadCompletePublicShareSession,
       projectDisplayName,

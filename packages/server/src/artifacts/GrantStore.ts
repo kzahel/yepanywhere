@@ -36,6 +36,12 @@ export interface StoredGrant {
   root: string;
   entry: string;
   expiresAt: number;
+  /**
+   * Who the link was made for. Only a `local` one may be read from projects
+   * discovery has not confirmed. Absent on a grant saved before this was
+   * recorded, which is treated as public.
+   */
+  audience?: "local" | "public";
   /** An owning grant deletes its directory when it expires or is revoked. */
   owned: boolean;
   /**
@@ -67,7 +73,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function readGrant(value: unknown): StoredGrant | null {
   if (!isRecord(value)) return null;
-  const { id, token, root, entry, expiresAt, owned } = value;
+  const { id, token, root, entry, expiresAt, owned, audience } = value;
   if (
     typeof id !== "string" ||
     typeof token !== "string" ||
@@ -83,6 +89,7 @@ function readGrant(value: unknown): StoredGrant | null {
     root,
     entry,
     expiresAt,
+    audience: audience === "local" ? "local" : "public",
     owned: owned === true,
     ownedFiles: readFileset((value as Record<string, unknown>).ownedFiles),
   };

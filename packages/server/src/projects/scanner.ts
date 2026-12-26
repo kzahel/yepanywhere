@@ -25,6 +25,7 @@ import {
   joinCatalogProject,
   catalogProjectFor,
   catalogFileProject,
+  isHomeFallbackProject,
 } from "./catalog-projects.js";
 import { claudeCwdProjectDirectory } from "./claude-project-directory.js";
 import type { Dirent } from "node:fs";
@@ -282,6 +283,28 @@ export class ProjectScanner {
       snapshot.projects.map((project) =>
         this.readProject(project, sandboxDirs),
       ),
+    );
+  }
+
+  /**
+   * The projects discovery confirms now, for deciding what a reader YA has not
+   * authenticated may open. `listProjects` is a display list: after a failed
+   * catalog refresh it still shows the saved rows. Here those rows count only
+   * once this process has read the provider stores itself, and the home folder
+   * listed when nothing is found is no project.
+   */
+  async listSettledProjects(): Promise<Pick<Project, "id" | "path">[]> {
+    // The file scan can report a change the catalog must then read, and the
+    // wait for the catalog can outlast the scan.
+    await this.getSnapshot();
+    await this.catalogProjects?.read(true);
+    const base = await this.getSnapshot();
+    const verified = this.catalogProjects?.peek().verified ?? false;
+    const { projects } = verified ? this.joinedSnapshot(base) : base;
+    return projects.filter(
+      (project) =>
+        !isHomeFallbackProject(project) &&
+        !this.isHiddenProjectPath(project.path),
     );
   }
 

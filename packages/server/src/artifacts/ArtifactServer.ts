@@ -15,7 +15,7 @@ import {
   isPathInsideDirectory,
   type LocalResourcePathPolicy,
 } from "../routes/local-resource-policy.js";
-import { openMutableFileSnapshot } from "../routes/mutable-file-cache.js";
+import { openAdmittedFileSnapshot } from "../routes/mutable-file-cache.js";
 import { validateArtifactConfig, type ArtifactConfig } from "./config.js";
 import {
   deletableDirectory,
@@ -284,15 +284,21 @@ export class ArtifactServer {
       }
       if (!isPathInsideDirectory(canonical, grant.root)) return c.notFound();
       const policy = this.policyFor(
-        this.isLocalHost(c.req.header("Host") ?? new URL(c.req.url).host)
+        // The reader chooses the Host header, so it can only narrow what the
+        // grant was made for.
+        grant.audience === "local" &&
+          this.isLocalHost(c.req.header("Host") ?? new URL(c.req.url).host)
           ? "local"
           : "public",
       );
       const allowed = await policy.resolveAllowedFilePath(canonical);
       if (!allowed.ok) return c.text(allowed.error, allowed.status);
+      // The policy may have waited, and answers for what the path names now.
+      canonical = allowed.file.resolvedPath;
+      if (!isPathInsideDirectory(canonical, grant.root)) return c.notFound();
       if (!grant.files.has(canonical) && grant.files.size >= 1024)
         return c.text("Artifact file limit reached", 413);
-      const snapshot = await openMutableFileSnapshot(canonical);
+      const snapshot = await openAdmittedFileSnapshot(allowed.file);
       if (!snapshot) return c.notFound();
       const { handle, stats } = snapshot;
       if (stats.size > MAX_FILE_BYTES) {
@@ -807,7 +813,7 @@ export class ArtifactServer {
     // mint another one each time or the grant cap fills with duplicates.
     const live = wants
       ? undefined
-      : this.reusableGrant(root, entry, now, lifetimeMs);
+      : this.reusableGrant({ root, entry, audience }, now, lifetimeMs);
     if (live) return this.issue(live, origin, true);
     if (this.grants.size >= MAX_GRANTS) {
       const nextExpiry = Math.min(
@@ -830,6 +836,7 @@ export class ArtifactServer {
       token,
       root,
       entry,
+      audience,
       expiresAt: now + lifetimeMs,
       owned: frozen !== null,
       ...(frozen ? { ownedFiles: frozen } : {}),
@@ -842,20 +849,26 @@ export class ArtifactServer {
   }
 
   /**
-   * A live borrowed grant for the same entry file, if one still has at least
+   * A live borrowed grant for the same entry file and audience, so that a
+   * public link never carries a local one's token, if one still has at least
    * half the configured lifetime left and no more than all of it: a viewer
    * opened on it is not cut off soon after, and shortening the expiry setting
    * is not undone by handing out an older, longer-lived link.
    */
   private reusableGrant(
-    root: string,
-    entry: string,
+    wanted: Pick<Grant, "root" | "entry" | "audience">,
     now: number,
     lifetimeMs: number,
   ): Grant | undefined {
     let best: Grant | undefined;
     for (const grant of this.grants.values()) {
-      if (grant.owned || grant.root !== root || grant.entry !== entry) continue;
+      if (
+        grant.owned ||
+        grant.root !== wanted.root ||
+        grant.entry !== wanted.entry ||
+        grant.audience !== wanted.audience
+      )
+        continue;
       if (grant.expiresAt < now + lifetimeMs / 2) continue;
       if (grant.expiresAt > now + lifetimeMs) continue;
       if (!best || grant.expiresAt > best.expiresAt) best = grant;

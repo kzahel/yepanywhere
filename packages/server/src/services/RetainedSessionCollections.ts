@@ -115,6 +115,12 @@ export class RetainedSessionCollections {
    * no generation, so the generation alone would leave it incomplete forever.
    */
   private discovered = false;
+  /**
+   * The stores this process read in full, with no failure since; until then
+   * the published rows are only what an earlier run saved. `refreshError`
+   * cannot say so: a retry clears it before anything has been read again.
+   */
+  private verifiedStoresKey?: string;
   private projectView: CatalogProjectsView = {
     projects: [],
     complete: false,
@@ -277,7 +283,12 @@ export class RetainedSessionCollections {
   peekProjects(): CatalogProjectsView {
     const stores = this.options.projectStores?.() ?? [];
     if (!stores.length)
-      return { projects: [], complete: true, version: "unused" };
+      return {
+        projects: [],
+        complete: true,
+        version: "unused",
+        verified: true,
+      };
     if (this.projectedStoresKey !== JSON.stringify(stores.map(catalogStoreKey)))
       return {
         projects: [],
@@ -288,6 +299,7 @@ export class RetainedSessionCollections {
       };
     return {
       ...this.projectView,
+      verified: this.verifiedStoresKey === this.projectedStoresKey,
       refreshing: Boolean(this.work || this.timer),
       ...(this.refreshError ? { refreshError: this.refreshError } : {}),
     };
@@ -567,9 +579,18 @@ export class RetainedSessionCollections {
     this.changedPaths.clear();
     this.dirty = false;
     this.refreshError = undefined;
+    const storesKey = JSON.stringify(
+      (this.options.projectStores?.() ?? []).map(catalogStoreKey),
+    );
     this.work = this.initialize()
       .then(() => this.reconcile(changedPaths))
+      .then(() => {
+        // A failure makes the next refresh a full one, so a scoped success
+        // never vouches for rows an earlier failure left unread.
+        if (!changedPaths) this.verifiedStoresKey = storesKey;
+      })
       .catch((error: unknown) => {
+        this.verifiedStoresKey = undefined;
         if (this.controller.signal.aborted) return;
         this.latchBreach(error);
         if (this.breach) throw this.breach;

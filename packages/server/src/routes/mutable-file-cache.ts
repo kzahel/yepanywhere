@@ -30,6 +30,36 @@ export async function openMutableFileSnapshot(
   }
 }
 
+/** What tells one file on disk from another that has taken its name. */
+export type AdmittedFileIdentity = Pick<Stats, "dev" | "ino">;
+
+export function isSameFile(
+  left: AdmittedFileIdentity,
+  right: AdmittedFileIdentity,
+): boolean {
+  return left.dev === right.dev && left.ino === right.ino;
+}
+
+/**
+ * Open exactly the file a path policy admitted, or null when that path no
+ * longer names it. The name is not enough: it can be repointed after the check.
+ */
+export async function openAdmittedFileSnapshot(file: {
+  resolvedPath: string;
+  stats: AdmittedFileIdentity;
+}): Promise<MutableFileSnapshot | null> {
+  let snapshot: MutableFileSnapshot | null;
+  try {
+    snapshot = await openMutableFileSnapshot(file.resolvedPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  if (!snapshot || isSameFile(snapshot.stats, file.stats)) return snapshot;
+  await snapshot.handle.close();
+  return null;
+}
+
 export interface MutableFileCacheMetadata {
   etag: string;
   lastModified: string;

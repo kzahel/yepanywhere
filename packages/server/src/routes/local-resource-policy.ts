@@ -4,9 +4,12 @@ import * as path from "node:path";
 import { normalizeWindowsDrivePathname } from "@yep-anywhere/shared";
 import type { ProjectScanner } from "../projects/scanner.js";
 
-/** Without a retained read, every check waits for complete discovery. */
+/**
+ * Without a retained read, every check waits for complete discovery; without a
+ * settled read, `settled` checks admit no project.
+ */
 type LocalResourceScanner = Pick<ProjectScanner, "listProjects"> &
-  Partial<Pick<ProjectScanner, "readRetainedProjects">>;
+  Partial<Pick<ProjectScanner, "listSettledProjects" | "readRetainedProjects">>;
 
 interface LocalResourcePolicyDeps {
   /**
@@ -287,8 +290,9 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
    * What `locate` finds, once an allowed root contains it.
    *
    * `retained` accepts on a project already known, and waits for complete
-   * discovery only before refusing. `settled` never takes a retained project as
-   * evidence. Both take a configured folder without reading projects at all.
+   * discovery only before refusing. `settled` takes only projects discovery
+   * confirms, never one a saved list alone names. Both take a configured folder
+   * without reading projects at all.
    */
   async function admit<T extends { ok: true }>(
     discovery: ProjectDiscoveryEvidence,
@@ -307,9 +311,15 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     }
     if (!projectsIncluded()) return NOT_ALLOWED;
 
-    const roots = await getAllowedPaths();
-    // Discovery can take minutes, long enough for a link to be repointed:
-    // judge, and return, what the path names now.
+    const projectRoots = await getProjectAllowedPaths(
+      discovery === "settled"
+        ? async (scanner) => (await scanner.listSettledProjects?.()) ?? []
+        : (scanner) => scanner.listProjects(),
+    );
+    // Discovery can take minutes, long enough for a setting to change or a
+    // link to be repointed: judge by the folders allowed now, and return what
+    // the path names now.
+    const roots = [...projectRoots, ...(await getConfiguredAllowedPaths())];
     const current = await locate();
     if (!current.ok) return current;
     return roots.some((root) => contains(current, root))
@@ -395,6 +405,21 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     root: string,
   ) => directory === root || isPathInsideDirectory(directory, root);
 
+  async function resolveExistingOrNamed(
+    discovery: ProjectDiscoveryEvidence,
+    requestedPath: string,
+  ): Promise<string | null> {
+    const admitted = await admit(
+      discovery,
+      async () => ({
+        directory: await realpathOrOriginal(requestedPath),
+        ok: true as const,
+      }),
+      containsDirectory,
+    );
+    return admitted.ok ? admitted.directory : null;
+  }
+
   /** The checks that open a path, deciding from one kind of evidence. */
   function openingChecks<const D extends ProjectDiscoveryEvidence>(
     discovery: D,
@@ -426,10 +451,16 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
           containsDirectory,
         );
       },
-      /** Whether an already resolved path is an allowed prefix or inside one. */
+      /** Whether a folder is an allowed prefix or lies inside one. */
       async isAllowedDirectory(directory: string): Promise<boolean> {
-        const located = async () => ({ directory, ok: true }) as const;
-        return (await admit(discovery, located, containsDirectory)).ok;
+        return (await resolveExistingOrNamed(discovery, directory)) !== null;
+      },
+      /**
+       * The canonical path of an allowed file or folder, prefixes included, or
+       * null. A path that does not exist is judged, and returned, as written.
+       */
+      resolveAllowedPath(requestedPath: string): Promise<string | null> {
+        return resolveExistingOrNamed(discovery, requestedPath);
       },
     };
   }
@@ -482,6 +513,7 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     },
     discovery: known.discovery,
     isAllowedDirectory: known.isAllowedDirectory,
+    resolveAllowedPath: known.resolveAllowedPath,
     resolveAllowedDirectory: known.resolveAllowedDirectory,
     resolveAllowedFilePath: known.resolveAllowedFilePath,
     /** The same checks for an unauthenticated reader. */
