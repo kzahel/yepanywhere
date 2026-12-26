@@ -1,8 +1,9 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { splitProjectBossNote, toUrlProjectId } from "@yep-anywhere/shared";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { readAntigravityAskQuestions } from "../../src/sessions/antigravity-ask-questions.js";
 import { SUPERUSER } from "../../src/auth/principal.js";
 import { CoreApiError } from "../../src/core-api/errors.js";
 import { CoreApi } from "../../src/core-api/service.js";
@@ -40,7 +41,7 @@ let enabled: boolean;
 let humanTurns: number;
 let applyEffort: () => Promise<void>;
 
-beforeEach(async () => {
+async function startBoss(name: "claude" | "codex" | "antigravity" = "claude") {
   dir = await mkdtemp(join(tmpdir(), "project-boss-process-"));
   metadata = createTestSessionMetadataService(dir);
   await metadata.initialize();
@@ -58,7 +59,7 @@ beforeEach(async () => {
     projectPath: "/work/app",
     projectId: project,
     sessionId: "boss",
-    provider: "claude",
+    provider: name,
     queue,
     setEffortFn: () => applyEffort(),
     setModelFn: async () => {},
@@ -101,7 +102,7 @@ beforeEach(async () => {
     core: () =>
       ({
         read: async () => ({
-          provider: "claude",
+          provider: name,
           projectId: project,
           updatedAt: new Date().toISOString(),
         }),
@@ -132,7 +133,7 @@ beforeEach(async () => {
   boss.queueMessage({ text: "work on this" }, { allowSteer: false });
   expect(await read()).toBe("work on this");
   expect(boss.state.type).toBe("in-turn");
-});
+}
 
 afterEach(async () => {
   bosses.dispose();
@@ -169,7 +170,54 @@ async function bossEndsTurn() {
   await quiet(0);
 }
 
+it.each(["antigravity", "codex", "claude"] as const)(
+  "wakes a live %s boss after a late completion despite a cold-start ban",
+  async (name) => {
+    await startBoss(name);
+    await bossEndsTurn();
+    await metadata.updateMetadata("boss", { autoResumeDisabled: true });
+    workerEndsTurn();
+    await quiet(12_000); // The ordinary digest is already scheduled.
+    const id = "c0ffee00-0000-4000-8000-000000000210";
+    const logs = join(dir, "brain", id, ".system_generated", "logs");
+    const scope = join(dir, "conversations");
+    await mkdir(logs, { recursive: true });
+    await mkdir(scope);
+    const record = {
+      step_index: 42,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: new Date().toISOString(),
+      content: "[YA-DONE scope=all]\nSummary: Verified build-boot.\n[/YA-DONE]",
+    };
+    await writeFile(
+      join(logs, "transcript_full.jsonl"),
+      JSON.stringify(record) + "\n",
+    );
+    const asyncQuestions = await readAntigravityAskQuestions(scope, id);
+    expect(asyncQuestions?.latestDone?.scope).toBe("all");
+    bosses.observe({
+      type: "session-updated",
+      sessionId: "worker",
+      projectId: project,
+      asyncQuestions,
+      timestamp: "",
+    });
+    await quiet(4999);
+    expect(boss.state.type).toBe("idle");
+    await quiet(1);
+    expect(boss.state.type).toBe("in-turn");
+    expect(splitProjectBossNote(await read()).note).toContain(
+      "Verified build-boot.",
+    );
+    expect(humanTurns).toBe(0);
+    expect(metadata.getMetadata("boss")?.autoResumeDisabled).toBe(true);
+  },
+);
+
 it("uses provider content before catalog discovery, never the v0 startup fallback", async () => {
+  await startBoss();
   const worker = async () => (await bosses.roster()).members[0];
   expect((await worker())?.updatedAt).toBeUndefined();
   workerContentTime = new Date(Date.now() - 60000);
@@ -177,6 +225,7 @@ it("uses provider content before catalog discovery, never the v0 startup fallbac
 });
 
 it("flushes one real news message before expiry without keeping an empty session warm", async () => {
+  await startBoss();
   expiry = Date.now() + 5 * MINUTE;
   workerEndsTurn();
   await bossEndsTurn();
@@ -192,6 +241,7 @@ it("flushes one real news message before expiry without keeping an empty session
 });
 
 it("does not queue cache news behind a model change past expiry", async () => {
+  await startBoss();
   expiry = Date.now() + 5 * MINUTE;
   workerEndsTurn();
   await bossEndsTurn();
@@ -219,6 +269,7 @@ it("does not queue cache news behind a model change past expiry", async () => {
 });
 
 it("keeps the urgent deadline when a warm batch loses admission mid-flight", async () => {
+  await startBoss();
   workerEndsTurn();
   await bossEndsTurn();
   expiry = Date.now() + 2 * MINUTE;
@@ -253,6 +304,7 @@ it("keeps the urgent deadline when a warm batch loses admission mid-flight", asy
 });
 
 it("lets the user's queued message bring the news when the turn ends", async () => {
+  await startBoss();
   workerEndsTurn();
   await quiet(40 * MINUTE);
   expect(boss.getDeferredQueueSummary()).toEqual([]);
@@ -271,6 +323,7 @@ it("lets the user's queued message bring the news when the turn ends", async () 
 });
 
 it("sends its own message to a boss at rest, which is no word from the user", async () => {
+  await startBoss();
   workerEndsTurn();
   await quiet(40 * MINUTE);
   await bossEndsTurn();
@@ -282,6 +335,7 @@ it("sends its own message to a boss at rest, which is no word from the user", as
 });
 
 it("stays out of a turn that starts while it is let in", async () => {
+  await startBoss();
   await bossEndsTurn();
   workerEndsTurn();
   const prime = boss.primeSupportedCommandsForMessage.bind(boss);
@@ -303,6 +357,7 @@ it("stays out of a turn that starts while it is let in", async () => {
 });
 
 it("resumes a stopped boss only while its news is still wanted", async () => {
+  await startBoss();
   await bossEndsTurn();
   running = false;
   const asked: Array<() => void> = [];
@@ -319,6 +374,7 @@ it("resumes a stopped boss only while its news is still wanted", async () => {
 });
 
 it("tells of additions again when their note is lost unread", async () => {
+  await startBoss();
   await bossEndsTurn();
   const sent: string[] = [];
   boss.subscribe((event) => {
@@ -336,6 +392,7 @@ it("tells of additions again when their note is lost unread", async () => {
 });
 
 it("counts a read of a session only when the boss gets an answer", async () => {
+  await startBoss();
   let fail = true;
   const core = new CoreApi("test", {
     projects: async () => ({ items: [] }),

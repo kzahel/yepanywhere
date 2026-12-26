@@ -569,6 +569,15 @@ export class ProjectBossService {
     this.wakes.schedule(bossId);
   }
 
+  /** A deliberate turn ends the pause but keeps the ban on cold starts.
+   * Recheck at admission in case the live process has since gone away. */
+  private canWake(bossId: string): boolean {
+    const metadata = this.deps.metadata.getMetadata(bossId);
+    return this.deps.liveState(bossId) !== undefined
+      ? !metadata?.automationPausedUntilUserTurn
+      : isAutomaticSessionResumeAllowed(metadata);
+  }
+
   /** When a boss is next to hear from YA without the user writing. */
   private dueAt(bossId: string): number | undefined {
     // Behind an unread note this is asked again once that one is settled.
@@ -581,11 +590,7 @@ export class ProjectBossService {
       start || joined?.length ? this.joinedDue.get(bossId) : undefined;
     const due = joinedDue === undefined ? [] : [joinedDue];
     let expiry: number | undefined;
-    // One the user killed or marked done waits for the user's next message.
-    if (
-      start !== "first" &&
-      isAutomaticSessionResumeAllowed(this.deps.metadata.getMetadata(bossId))
-    ) {
+    if (start !== "first" && this.canWake(bossId)) {
       const {
         askAfterMinutes = DEFAULT_PROJECT_BOSS_ASK_MINUTES,
         doneAfterMinutes = DEFAULT_PROJECT_BOSS_DONE_MINUTES,

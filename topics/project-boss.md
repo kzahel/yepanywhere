@@ -150,9 +150,10 @@ receipt says was used.
 - **YA's own message waits for the boss to be at rest.** It is not queued behind
   a working boss, so a message the user has queued is read first and brings the
   news. It is an automatic turn, not a word from the user: it does not end a
-  pause that lasts until the user writes, and a boss the user killed or marked
-  done gets its news only with the user's next message. Additions, which the
-  user makes, are still told.
+  pause that lasts until the user writes. After Kill or Done, automatic news
+  waits for a deliberate prompt. Once the boss is running again it can receive
+  wakes while idle. Kill still prevents YA from restarting it for news if its
+  process later exits. Additions, which the user makes, are still told.
 - **News is dropped when it is no longer news:** an approval once answered, and
   either kind once the boss has read that session through the API and got an
   answer. Each session has one report, its latest, due from its first ending the

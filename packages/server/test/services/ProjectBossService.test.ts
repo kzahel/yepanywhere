@@ -993,6 +993,30 @@ it("does not report what the boss has read for itself, or a turn that goes on", 
   expect(delivered).toEqual([]);
 });
 
+it("resumes live questions and news after deliberate continuation, never cold starts a killed boss", async () => {
+  await bossOfTwo();
+  await disableSessionAutoResume({ sessionMetadataService: metadata }, "boss");
+  bossState = "idle";
+  ask("a", "make");
+  await quiet(6 * MINUTE);
+  expect(delivered).toHaveLength(0);
+  await metadata.updateMetadata("boss", {
+    automationPausedUntilUserTurn: false,
+  });
+  await quiet(1);
+  expect(delivered).toHaveLength(1);
+  expect(readWake().note).toContain("Bash: make");
+  turn("b");
+  await quiet(30 * MINUTE);
+  expect(delivered).toHaveLength(2);
+  expect(readWake(1).note).toContain("ended a turn");
+  turn("b");
+  bossState = undefined;
+  await quiet(31 * MINUTE);
+  expect(delivered).toHaveLength(2);
+  expect(send("boss", "next")).toContain("ended a turn");
+});
+
 it("waits for the user's message where the user chose never", async () => {
   await bossOfTwo();
   settings = { enabled: true, askAfterMinutes: null, newsAfterMinutes: null };
