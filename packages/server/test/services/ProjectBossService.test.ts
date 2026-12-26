@@ -503,6 +503,8 @@ it("tells a boss only what works for its session", async () => {
   expect(works).toContain(`ya-v0 new --project ${project}`);
   expect(works).not.toMatch(/\{\{|AGENT_YA|\/v0\//);
   expect(works).toContain("follow-up with `User representative: `");
+  expect(works).toContain("after any /new-task header");
+  expect(works).toContain("Omit it for follow-ups and minor tweaks");
   expect(works).toContain("ya-v0 title ID");
   expect(works).toContain("Where `hasCustomTitle` is true");
 

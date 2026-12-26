@@ -111,7 +111,7 @@ export function bossApiInstructions(
       "- `ya-v0 send ID --detach`, with the text on standard input, sends a follow-up. A working session gets it when its turn ends, and one that is not running is started for it.",
       ...(messagePrefix
         ? [
-            `- Start the text of every follow-up with \`${messagePrefix} \`, because the session cannot otherwise tell your words from the user's. If it asks back, answer from what the user told you, or ask the user.`,
+            `- Start the text of every follow-up with \`${messagePrefix} \` (after any /new-task header), because the session cannot otherwise tell your words from the user's. If it asks back, answer from what the user told you, or ask the user.`,
           ]
         : []),
       "- `ya-v0 respond ID REQUEST --allow` or `--deny` answers an approval. Do it only where what the user told you already settles it, and say that you did. Questions cannot be answered this way.",

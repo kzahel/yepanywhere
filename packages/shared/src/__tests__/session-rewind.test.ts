@@ -7,8 +7,47 @@ import {
   formatDurationSeconds,
   parseClearloopArguments,
   parseDurationSeconds,
+  parseTaskBoundary,
   parseTurnIndexArgument,
 } from "../session-rewind.js";
+
+describe("task headers", () => {
+  it("parses only the first line, before any sender prefix", () => {
+    const body = "User representative: Fix this\n  keep indentation";
+    expect(parseTaskBoundary(`/new-task\r\n${body}`)).toEqual({
+      body,
+      action: "compact",
+      turn: 0,
+      above: { tokens: 150000 },
+    });
+    expect(parseTaskBoundary("/new-task clear 60%\nx")).toMatchObject({
+      action: "clear",
+      above: { percent: 60 },
+    });
+    expect(parseTaskBoundary("/clear 2\n  x")).toMatchObject({
+      turn: 2,
+      body: "  x",
+    });
+    expect(parseTaskBoundary("/clear\nx")).toMatchObject({
+      turn: 0,
+      above: { tokens: 0 },
+    });
+    for (const text of [
+      "/clear",
+      "/clear 2",
+      "/clearloop 2: hi",
+      "Discuss /new-task\nexample",
+    ])
+      expect(parseTaskBoundary(text)).toBeUndefined();
+    for (const text of [
+      "/new-task",
+      "/new-task 101%\nx",
+      "/new-task wrong\nx",
+      "/clear nope\nx",
+    ])
+      expect(parseTaskBoundary(text)).toHaveProperty("error");
+  });
+});
 
 describe("session-rewind durations", () => {
   it("parses s/m/h suffixes and bare seconds", () => {

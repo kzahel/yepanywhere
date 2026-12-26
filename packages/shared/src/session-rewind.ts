@@ -40,6 +40,64 @@ export function formatDurationSeconds(seconds: number): string {
 
 export type SessionRewindReason = "clear" | "clearloop";
 
+/** Only the first line is a command. Bare /clear remains a composer action. */
+export function hasTaskBoundary(text: string): boolean {
+  return (
+    /^\/new-task(?:\s|$)/.test(text) ||
+    (/^\/clear(?:\s|$)/.test(text) && /\n\s*\S/.test(text))
+  );
+}
+
+export type TaskBoundary = {
+  body: string;
+  action: "compact" | "clear";
+  turn: number;
+  above: { tokens: number } | { percent: number };
+};
+
+export function parseTaskBoundary(
+  text: string,
+): TaskBoundary | { error: string } | undefined {
+  if (!hasTaskBoundary(text)) return;
+  const newline = text.indexOf("\n");
+  const body = newline < 0 ? "" : text.slice(newline + 1);
+  if (!body.trim()) return { error: "Put the new task on the next line." };
+  const [command, ...args] = text.slice(0, newline).trim().split(/\s+/);
+  if (command === "/clear") {
+    const turn = parseTurnIndexArgument(args.join(" "), { allowEmpty: true });
+    return turn === null
+      ? {
+          error:
+            "Expected /clear [turn] followed by a prompt on the next line.",
+        }
+      : { body, action: "clear", turn, above: { tokens: 0 } };
+  }
+  const action =
+    args[0] === "clear" || args[0] === "compact" ? args.shift() : "compact";
+  const threshold = args[0] ?? "150k";
+  const match = /^(\d+)(k|%)?$/i.exec(threshold);
+  const amount =
+    threshold === "always"
+      ? 0
+      : Number(match?.[1]) * (match?.[2]?.toLowerCase() === "k" ? 1000 : 1);
+  const percent = match?.[2] === "%";
+  if (
+    args.length > 1 ||
+    !Number.isSafeInteger(amount) ||
+    (percent && amount > 100)
+  )
+    return {
+      error:
+        "Expected /new-task [compact|clear] [150k|60%|always] followed by a prompt on the next line.",
+    };
+  return {
+    body,
+    action: action === "clear" ? "clear" : "compact",
+    turn: 0,
+    above: percent && amount ? { percent: amount } : { tokens: amount },
+  };
+}
+
 /**
  * One in-place rewind of a session. The dropped tail stays in the provider
  * transcript as a dead branch; this record is what lets the reader show it as
