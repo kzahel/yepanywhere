@@ -87,6 +87,7 @@ export interface ProjectBossServiceDeps {
   refreshConversations(sessionIds: readonly string[]): void;
   /** Live state in words, or undefined while the session has no process. */
   liveState(sessionId: string): string | undefined;
+  lastContentTime?(sessionId: string): Date | null | undefined;
   promptCacheExpiresAt?(sessionId: string): number | undefined;
   /** The approval or question its process waits on. */
   pendingRequest(sessionId: string): InputRequest | null | undefined;
@@ -295,6 +296,14 @@ export class ProjectBossService {
       : { title };
   }
 
+  private workerUpdatedAt(sessionId: string): string | undefined {
+    const saved = this.facts.get(sessionId)?.updatedAt;
+    const content = this.deps.lastContentTime?.(sessionId);
+    return content && content.getTime() > (Date.parse(saved ?? "") || 0)
+      ? content.toISOString()
+      : saved;
+  }
+
   async roster(): Promise<ProjectBossRoster> {
     if (this.enabled) await this.recordCreated();
     this.lastRead = Math.max(this.lastRead + 1, Date.now());
@@ -315,7 +324,7 @@ export class ProjectBossService {
           projectId,
           sessionId,
           sessionProjectId: this.facts.get(sessionId)?.projectId,
-          updatedAt: this.facts.get(sessionId)?.updatedAt,
+          updatedAt: this.workerUpdatedAt(sessionId),
           ...this.rosterTitle(sessionId),
           ...(this.isDone(sessionId) && { done: true as const }),
           ...(this.isUntold(bosses.get(projectId), sessionId) && {

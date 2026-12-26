@@ -213,8 +213,8 @@ reported its commands; a session's first message goes out before that, so there
   When the worker's project differs from the roster's project, its short
   project name sits beside its model badge, using the sidebar's project
   code name when enabled. The worker link opens its own project. Age tracks
-  session updates and provider messages. Reattaching an idle process on
-  server reload leaves its age alone.
+  session updates and provider content. Reattaching an idle process on
+  server reload or refreshing its available commands leaves its age alone.
   **Boss of** counts active, idle and done workers. A task report leaves
   the worker available. Neither a report nor an idle timeout marks it Done.
   **Terminate** in the worker row or `/done` in its composer sets

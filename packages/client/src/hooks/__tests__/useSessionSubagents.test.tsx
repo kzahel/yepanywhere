@@ -319,6 +319,8 @@ describe("useSessionSubagents", () => {
             ...liveness("idle", undefined),
             lastStateChangeAt: at(-1000),
             lastProviderMessageAt: id === "codex" ? at(-4000) : null,
+            lastRawProviderEventSource:
+              id === "codex" ? "codex:notification:skills/changed" : null,
           },
         }),
       ),
@@ -334,7 +336,7 @@ describe("useSessionSubagents", () => {
     expect(Object.fromEntries(rows.map((r) => [r.id, r.updatedAt]))).toEqual({
       claude: at(-600000),
       agy: at(-60000),
-      codex: at(-4000),
+      codex: at(-600000),
       stopped: at(-600000),
     });
   });

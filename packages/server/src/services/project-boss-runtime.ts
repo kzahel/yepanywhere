@@ -107,7 +107,10 @@ export function createProjectBossService(
       };
       return {
         projectId: session.projectId as UrlProjectId,
-        updatedAt: session.updatedAt,
+        // Before catalog discovery, v0 supplies process startup as updatedAt.
+        updatedAt: session.backingStore?.nativeSessionId
+          ? session.updatedAt
+          : undefined,
         provider: session.provider ?? undefined,
         title: session.title ?? undefined,
         transcript: session.backingStore?.path ?? undefined,
@@ -187,6 +190,8 @@ export function createProjectBossService(
     describe,
     refreshConversations: (ids) => deps.conversationFiles().refreshSoon(ids),
     promptCacheExpiresAt: (id) => deps.supervisor().promptCacheExpiresAt(id),
+    lastContentTime: (id) =>
+      deps.supervisor().getProcessForSession(id)?.lastProviderContentTime,
     liveState(sessionId) {
       const process = deps.supervisor().getProcessForSession(sessionId);
       return process && !process.isTerminated

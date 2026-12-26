@@ -34,6 +34,7 @@ let provider: ReturnType<typeof createControllableIterator>;
 let steered: UserMessage[];
 /** Whether the server has the boss's process, and what a resume does. */
 let running: boolean;
+let workerContentTime: Date | null;
 let resume: (message: UserMessage, authorize: () => void) => Promise<unknown>;
 let enabled: boolean;
 let humanTurns: number;
@@ -46,6 +47,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   steered = [];
   running = true;
+  workerContentTime = null;
   expiry = undefined;
   enabled = true;
   humanTurns = 0;
@@ -78,7 +80,15 @@ beforeEach(async () => {
       ({
         promptCacheExpiresAt: () => expiry,
         getProcessForSession: (id: string) =>
-          running && id === "boss" ? boss : undefined,
+          id === "worker" && workerContentTime
+            ? {
+                lastProviderContentTime: workerContentTime,
+                state: { type: "idle" },
+                getDeferredQueueSummary: () => [],
+              }
+            : running && id === "boss"
+              ? boss
+              : undefined,
         resumeSession: (
           _id: string,
           _path: string,
@@ -90,7 +100,11 @@ beforeEach(async () => {
       }) as never,
     core: () =>
       ({
-        read: async () => ({ provider: "claude", projectId: project }),
+        read: async () => ({
+          provider: "claude",
+          projectId: project,
+          updatedAt: new Date().toISOString(),
+        }),
       }) as never,
     conversationFiles: () =>
       ({ pathOf: () => undefined, refreshSoon: () => {} }) as never,
@@ -154,6 +168,13 @@ async function bossEndsTurn() {
   provider.push({ type: "result", session_id: "boss" } as SDKMessage);
   await quiet(0);
 }
+
+it("uses provider content before catalog discovery, never the v0 startup fallback", async () => {
+  const worker = async () => (await bosses.roster()).members[0];
+  expect((await worker())?.updatedAt).toBeUndefined();
+  workerContentTime = new Date(Date.now() - 60000);
+  expect((await worker())?.updatedAt).toBe(workerContentTime.toISOString());
+});
 
 it("flushes one real news message before expiry without keeping an empty session warm", async () => {
   expiry = Date.now() + 5 * MINUTE;

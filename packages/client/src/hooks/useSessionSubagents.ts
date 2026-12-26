@@ -188,23 +188,21 @@ function createdSubagent(
 
   // Reattaching idle workers resets both process clocks. Neither a restart
   // nor discovering a creator relationship is conversation activity.
-  const activityTimes = [
-    record?.updatedAt,
-    member?.updatedAt,
-    liveness?.lastProviderMessageAt ?? undefined,
-  ];
-  if (!underBoss)
-    activityTimes.push(
-      liveness?.lastStateChangeAt ?? undefined,
-      process?.startedAt,
-      relationship?.updatedAt,
-    );
-  const updatedAt =
-    activityTimes.reduce<string | undefined>(
-      (latest, candidate) =>
-        timestamp(candidate) > timestamp(latest) ? candidate : latest,
-      undefined,
-    ) ?? relationship?.updatedAt;
+  // The roster uses provider content time. Raw liveness also ticks on
+  // configuration and command updates while a worker sits idle.
+  const activityTimes = underBoss
+    ? [record?.updatedAt, member?.updatedAt]
+    : [
+        record?.updatedAt,
+        liveness?.lastStateChangeAt ?? undefined,
+        liveness?.lastProviderMessageAt ?? undefined,
+        process?.startedAt,
+      ];
+  const updatedAt = activityTimes.reduce<string | undefined>(
+    (latest, candidate) =>
+      timestamp(candidate) > timestamp(latest) ? candidate : latest,
+    underBoss ? undefined : relationship?.updatedAt,
+  );
   return {
     kind: "created_session",
     projectId,
