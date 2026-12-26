@@ -82,8 +82,14 @@ function SessionRails(props: ComposerRailsProps) {
         ownsProcess={Boolean(processId)}
         runningChildren={runningChildren}
       />
-      {nativeGroups && <ComposerSubagentsBar groups={nativeGroups} />}
+      {nativeGroups && (
+        <ComposerSubagentsBar
+          sessionId={props.sessionId}
+          groups={nativeGroups}
+        />
+      )}
       <ComposerSubagentsBar
+        sessionId={props.sessionId}
         groups={groups}
         isBoss={isBoss}
         footer={

@@ -1,6 +1,8 @@
 import { memo, type ReactNode, useId, useState } from "react";
 import { Link, useHref } from "react-router-dom";
 import { useMinuteNow } from "../hooks/useRelativeNow";
+import { useClearedSubagents } from "../hooks/useClearedSubagents";
+import { useClientSummarySourceKey } from "../lib/clientSummarySourceKey";
 import { useI18n } from "../i18n";
 import { formatBriefAge } from "../lib/sessionAge";
 import {
@@ -20,7 +22,8 @@ import {
 import { SessionProviderPhaseMark } from "./SessionProviderPhase";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { Badge } from "./ui/Badge";
-import { ButtonBase } from "./ui/Button";
+import { ButtonBase, IconButton } from "./ui/Button";
+import { XIcon } from "./QueuedMessageActions";
 import { WorkerSessionMenu, WorkerSessionMenus } from "./WorkerSessionMenu";
 
 interface SubagentsBarProps {
@@ -33,10 +36,21 @@ interface SubagentsBarProps {
 
 /** The session's subagents above the composer, collapsed to one row. */
 export const ComposerSubagentsBar = memo(function ComposerSubagentsBar({
-  groups,
+  sessionId,
+  ...props
+}: SubagentsBarProps & { sessionId: string }) {
+  const source = useClientSummarySourceKey();
+  const storageKey = `yepanywhere:cleared-rail:${JSON.stringify([source, sessionId, !!props.isBoss])}`;
+  return <SessionRail key={storageKey} storageKey={storageKey} {...props} />;
+});
+
+function SessionRail({
+  storageKey,
+  groups: all,
   isBoss = false,
   footer,
-}: SubagentsBarProps) {
+}: SubagentsBarProps & { storageKey: string }) {
+  const { groups, clear } = useClearedSubagents(storageKey, all, isBoss);
   if (
     !groups.active.length &&
     !groups.inactive.length &&
@@ -45,9 +59,14 @@ export const ComposerSubagentsBar = memo(function ComposerSubagentsBar({
   )
     return null;
   return (
-    <SubagentsDisclosure groups={groups} isBoss={isBoss} footer={footer} />
+    <SubagentsDisclosure
+      groups={groups}
+      isBoss={isBoss}
+      footer={footer}
+      clear={clear}
+    />
   );
-});
+}
 
 function Chevron({ expanded }: { expanded: boolean }) {
   return (
@@ -69,7 +88,12 @@ function Chevron({ expanded }: { expanded: boolean }) {
   );
 }
 
-function SubagentsDisclosure({ groups, isBoss, footer }: SubagentsBarProps) {
+function SubagentsDisclosure({
+  groups,
+  isBoss,
+  footer,
+  clear,
+}: SubagentsBarProps & { clear?: () => void }) {
   const { active, inactive, done, approvalCount, unreadInactiveCount } = groups;
   const { t } = useI18n();
   useMinuteNow();
@@ -90,60 +114,76 @@ function SubagentsDisclosure({ groups, isBoss, footer }: SubagentsBarProps) {
   const settledLabel = countText(settledSubagentCounts(groups));
   return (
     <div className={styles.bar} data-boss={isBoss || undefined}>
-      <ButtonBase
-        className={
-          running ? styles.summary : `${styles.summary} ${styles.quiet}`
-        }
-        aria-expanded={expanded}
-        aria-controls={detailsId}
-        onClick={() => setExpanded((open) => !open)}
-      >
-        <span className={styles.mark} aria-hidden="true">
-          {approvalCount > 0 ? (
-            <span className={styles.attentionDot} />
-          ) : running ? (
-            <ThinkingIndicator />
-          ) : (
-            <span className={styles.quietRing} />
-          )}
-        </span>
-        <span className={styles.lead}>{label}</span>
-        <Badge
-          className={styles.summaryBadge}
-          tone={running ? "warning" : "neutral"}
-          size="small"
+      <div className={styles.header}>
+        <ButtonBase
+          className={
+            running ? styles.summary : `${styles.summary} ${styles.quiet}`
+          }
+          aria-expanded={expanded}
+          aria-controls={detailsId}
+          onClick={() => setExpanded((open) => !open)}
         >
-          {single ? (
-            <>
-              {single.kind === "created_session" && single.provider && (
-                <span>{getProvider(single.provider).displayName} ·</span>
-              )}
-              <span className={styles.truncate} title={title}>
-                {title}
+          <span className={styles.mark} aria-hidden="true">
+            {approvalCount > 0 ? (
+              <span className={styles.attentionDot} />
+            ) : running ? (
+              <ThinkingIndicator />
+            ) : (
+              <span className={styles.quietRing} />
+            )}
+          </span>
+          <span className={styles.lead}>{label}</span>
+          <Badge
+            className={styles.summaryBadge}
+            tone={running ? "warning" : "neutral"}
+            size="small"
+          >
+            {single ? (
+              <>
+                {single.kind === "created_session" && single.provider && (
+                  <span>{getProvider(single.provider).displayName} ·</span>
+                )}
+                <span className={styles.truncate} title={title}>
+                  {title}
+                </span>
+                <Age updatedAt={single.updatedAt} prefix />
+              </>
+            ) : (
+              <span className={styles.truncate}>
+                {total
+                  ? countText(subagentHeaderCounts(groups, isBoss))
+                  : t("projectBossRailEmpty")}
               </span>
-              <Age updatedAt={single.updatedAt} prefix />
-            </>
-          ) : (
-            <span className={styles.truncate}>
-              {total
-                ? countText(subagentHeaderCounts(groups, isBoss))
-                : t("projectBossRailEmpty")}
-            </span>
-          )}
-        </Badge>
-        {singleStatus && <SpokenStatus>{singleStatus}</SpokenStatus>}
-        {approvalCount > 0 && (
-          <Badge tone="info" size="small">
-            {t(
-              approvalCount === 1
-                ? "composerSubagentsApproval"
-                : "composerSubagentsApprovals",
-              { count: approvalCount },
             )}
           </Badge>
+          {singleStatus && <SpokenStatus>{singleStatus}</SpokenStatus>}
+          {approvalCount > 0 && (
+            <Badge tone="info" size="small">
+              {t(
+                approvalCount === 1
+                  ? "composerSubagentsApproval"
+                  : "composerSubagentsApprovals",
+                { count: approvalCount },
+              )}
+            </Badge>
+          )}
+          <Chevron expanded={expanded} />
+        </ButtonBase>
+        {clear && (
+          <IconButton
+            label={t(isBoss ? "composerClearDone" : "composerClearFinished")}
+            tooltip={t(
+              isBoss ? "composerClearDoneHint" : "composerClearFinishedHint",
+            )}
+            size="small"
+            subdued
+            touchTarget="large"
+            onClick={clear}
+          >
+            <XIcon size={16} />
+          </IconButton>
         )}
-        <Chevron expanded={expanded} />
-      </ButtonBase>
+      </div>
       <div
         id={detailsId}
         className={styles.details}

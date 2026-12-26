@@ -71,7 +71,10 @@ function renderRail(...rows: SessionSubagent[]) {
   return render(
     <MemoryRouter basename="/app" initialEntries={["/app/"]}>
       <I18nProvider>
-        <ComposerSubagentsBar groups={groupSessionSubagents(rows)} />
+        <ComposerSubagentsBar
+          sessionId="parent"
+          groups={groupSessionSubagents(rows)}
+        />
       </I18nProvider>
     </MemoryRouter>,
   );
@@ -87,9 +90,80 @@ afterEach(() => {
 });
 
 describe("ComposerSubagentsBar", () => {
+  it("clears only settled rows across remounts and shows new and revived children", () => {
+    const rail = (rows: SessionSubagent[], sessionId = "clear-test") => (
+      <MemoryRouter>
+        <I18nProvider>
+          <ComposerSubagentsBar
+            sessionId={sessionId}
+            groups={groupSessionSubagents(rows)}
+          />
+        </I18nProvider>
+      </MemoryRouter>
+    );
+    const first = render(rail([native, v0]));
+    const summary = screen.getByRole("button", { name: /^Subagents/ });
+    fireEvent.click(summary);
+    fireEvent.click(screen.getByRole("button", { name: "Clear finished" }));
+    expect(summary.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      screen.getByText("Review cache race", { selector: "a span[title]" }),
+    ).toBeTruthy();
+    first.unmount();
+    const next = render(rail([native]));
+    expect(screen.queryByRole("button")).toBeNull();
+    next.rerender(rail([native], "another"));
+    expect(screen.getByRole("button", { name: "Clear finished" })).toBeTruthy();
+    next.rerender(rail([native, { ...native, id: "new", status: "failed" }]));
+    expect(
+      screen.getByRole("button", { name: "Subagents 1 failed" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear finished" }));
+    expect(screen.queryByRole("button")).toBeNull();
+    next.rerender(rail([{ ...native, status: "running" }]));
+    expect(
+      screen.getByRole("button", { name: /^Subagent Survey/ }),
+    ).toBeTruthy();
+    next.rerender(rail([native]));
+    expect(screen.getByRole("button", { name: "Clear finished" })).toBeTruthy();
+  });
+  it("clears the entire Done section without releasing or hiding active and idle members", () => {
+    const rows = [
+      v0,
+      { ...v0, id: "idle", status: "idle" as const },
+      ...["a", "b"].map((id) => ({ ...v0, id, status: "done" as const })),
+    ];
+    const rail = (
+      <MemoryRouter>
+        <I18nProvider>
+          <ComposerSubagentsBar
+            sessionId="clear-boss"
+            isBoss
+            groups={groupSessionSubagents(rows)}
+          />
+        </I18nProvider>
+      </MemoryRouter>
+    );
+    const first = render(rail);
+    const summary = screen.getByRole("button", { name: /^Boss of/ });
+    fireEvent.click(summary);
+    fireEvent.click(screen.getByRole("button", { name: "Done (2)" }));
+    actions.end.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Clear done" }));
+    expect(actions.end).not.toHaveBeenCalled();
+    expect(summary.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.queryByText("Done (2)")).toBeNull();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    first.unmount();
+    render(rail);
+    expect(
+      screen.getByRole("button", { name: "Boss of 1 active · 1 idle" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clear done" })).toBeNull();
+  });
   it("edits a worker through a portaled menu without following the row link", async () => {
     renderRail(v0, native);
-    fireEvent.click(screen.getByRole("button"));
+    fireEvent.click(screen.getByRole("button", { name: /^Subagents/ }));
     expect(actions.read).not.toHaveBeenCalled();
     const trigger = screen.getByRole("button", { name: "Session options" });
     expect(trigger.closest("a")).toBeNull();
@@ -251,7 +325,7 @@ describe("ComposerSubagentsBar", () => {
       render(
         <MemoryRouter>
           <I18nProvider>
-            <ComposerSubagentsBar groups={groups} isBoss />
+            <ComposerSubagentsBar sessionId="parent" groups={groups} isBoss />
           </I18nProvider>
         </MemoryRouter>,
       );
