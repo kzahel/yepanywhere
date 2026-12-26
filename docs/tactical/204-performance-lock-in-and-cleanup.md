@@ -380,7 +380,7 @@ profile](../../topics/performance-regression-suite.md#layer-2-nightly-profile)
 describes them. The headless and browser jobs, the Node and Bun parity check
 and the macOS focused-watch check have passed on a development Mac. The
 headless job also passed in a 4-CPU Linux container on the workflow's Node
-version, in 2 min 21 s after the build. Building it found one amplification,
+version, in 3 min 20 s after the build. Building it found one amplification,
 fixed with a Layer-1 test: retained lists treated every OpenCode row as
 unsettled and resolved each again on every read.
 
