@@ -308,12 +308,11 @@ Status: **done 2026-12-24** (11B, 11A Tier 1, and 11A Tier 2 `app.ts` & `session
 
 Record friction encountered during this burndown and fix it durably as we go:
 
-- **Fresh worktrees aren't registered in `/v0/servers/self/projects` (gap filed
-  2026-12-24, `gaps/v0-create-session-worktree-target.md`):**
-  `createSession` requires an existing project id, so workers launch with
-  `cwd = /Users/kgraehl/code/yepanywhere` and must explicitly `cd` into their
-  sibling worktree on every shell command. Recorded as a gap to allow v0
-  `createSession` to target a verified git worktree of an authorized project.
+- **Fresh worktrees aren't registered in `/v0/servers/self/projects` (fixed
+  2026-12-26):** `createSession` required an existing project id, so workers
+  launched with `cwd = /Users/kgraehl/code/yepanywhere` and had to `cd` into
+  their sibling worktree on every shell command. They now start there with
+  [`worktreePath`](../../topics/http-api-v0.md#run-in-a-git-worktree).
 - **Worktree bootstrap (`node_modules` + unbuilt `@yep-anywhere/shared`) (fixed
   2026-12-24, `7b85bd977` / `0ccb8ffe2`):** added `pnpm worktree:open <slug>`
   (and `--remove <slug>`) to create the sibling worktree, install offline deps,

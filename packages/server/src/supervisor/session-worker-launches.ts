@@ -342,9 +342,7 @@ export async function processWorkerLaunchQueue(
             !request.creationFence
               ? request.onRetryableFailure
               : request.onFailed;
-          if (error instanceof ProviderMemoryCapacityError)
-            await failureCallback?.(reason, error);
-          else await failureCallback?.(reason);
+          await failureCallback?.(reason, error);
         }
       } catch (callbackError) {
         getLogger().warn(

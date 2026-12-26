@@ -4899,6 +4899,7 @@ describe("Supervisor", () => {
         expect(getAvailableModels).toHaveBeenCalledTimes(2);
         expect(onFailed).toHaveBeenCalledWith(
           'Claude Gateway no longer advertises model "gateway-model"',
+          expect.objectContaining({ outcome: "startup-unavailable" }),
         );
       });
       expect(startSession).toHaveBeenCalledTimes(1);

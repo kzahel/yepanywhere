@@ -32,6 +32,7 @@ import {
 import {
   filedProjectId,
   folderProjectId,
+  sessionWorktreePath,
 } from "../metadata/session-working-project.js";
 
 /** The injected provider, or every registered one, narrowed to those enabled. */
@@ -85,12 +86,19 @@ export function productionApiSources(deps: {
   ownedSessions?: () => readonly import("./contracts.js").ApiSession[];
   hiddenProjects: NonNullable<CoreApiSources["hiddenProjects"]>;
 }): CoreApiSources {
-  const summary = (row: Readonly<SessionCatalogRow>): ApiSession => {
+  const summary = (
+    row: Readonly<SessionCatalogRow> & { worktreePath?: string },
+  ): ApiSession => {
     const metadata = deps.metadata?.getMetadata(row.sessionId);
     const process = deps.supervisor?.getProcessForSession(row.sessionId);
     return {
       id: row.sessionId,
       projectId: filedProjectId(deps.metadata, metadata, row.projectId),
+      worktreePath: sessionWorktreePath(
+        deps.metadata,
+        metadata,
+        folderProjectId(row),
+      ),
       provider: metadata?.provider ?? row.provider ?? row.catalogFamily,
       title: metadata?.customTitle ?? row.title ?? null,
       // An Antigravity row has a title only once `agy` has generated one.

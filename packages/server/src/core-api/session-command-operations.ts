@@ -29,6 +29,10 @@ import {
   type ControlOperation,
 } from "./session-control-contracts.js";
 import type { CoreApiSources } from "./sources.js";
+import {
+  assertWorktreeTarget,
+  resolveWorktreeTarget,
+} from "./worktree-target.js";
 
 /** One caller's command and the dispatcher checks it runs under. */
 export interface SessionCommandRequest {
@@ -36,7 +40,11 @@ export interface SessionCommandRequest {
   readonly input: ApiReadInput;
   readonly sources: Pick<
     CoreApiSources,
-    "launchDefaults" | "projects" | "providers" | "selection"
+    | "launchDefaults"
+    | "mayFoldWorktree"
+    | "projects"
+    | "providers"
+    | "selection"
   >;
   /**
    * The command owner, or a refusal. Authority can be revoked during any
@@ -255,6 +263,14 @@ export async function createSession(request: SessionCommandRequest) {
       "Provider is not configured on this server",
       400,
     );
+  const worktreePath =
+    body.data.worktreePath === undefined
+      ? undefined
+      : await resolveWorktreeTarget(
+          project.path,
+          body.data.worktreePath,
+          sources.mayFoldWorktree,
+        );
   input.signal?.throwIfAborted();
   assertPeerOperation(caller, "createSession");
   const attachments = body.data.attachmentIds
@@ -269,10 +285,16 @@ export async function createSession(request: SessionCommandRequest) {
   input.authorizeCommand?.(project.id);
   return commands.create(
     project,
-    body.data,
+    { ...body.data, worktreePath },
     input.launch,
     authenticated,
     async () => {
+      if (worktreePath !== undefined)
+        await assertWorktreeTarget(
+          project.path,
+          worktreePath,
+          sources.mayFoldWorktree,
+        );
       request.access();
       assertPeerOperation(caller, "createSession");
       input.authorizeCommand?.(project.id);

@@ -42,6 +42,14 @@ export const createSessionRequest = z
       .describe(
         "Existing authorized project id from this server's projects collection. The server owns its path.",
       ),
+    worktreePath: z
+      .string()
+      .min(1)
+      .max(4096)
+      .optional()
+      .describe(
+        "Run in this existing linked Git worktree of the project instead of the project's own folder, including on resume. Absolute path on the target server; for a project below the repository root, the same subfolder in the worktree. The session stays listed under projectId. Create the worktree first. Any other path returns 400 invalid_request. Requires the target's createSessionWorktree capability.",
+      ),
     provider: launchProvider.describe(
       "Enabled native provider. Only Claude, Codex and Antigravity support router fields; other providers always launch directly.",
     ),

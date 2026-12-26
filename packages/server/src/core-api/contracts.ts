@@ -52,7 +52,7 @@ import {
   updateSessionMetadataBody,
 } from "./session-metadata-contracts.js";
 
-export const API_REVISION = "2026-12-26.1";
+export const API_REVISION = "2026-12-26.2";
 const paginationQuery = z.object({
   cursor: z
     .string()
@@ -206,6 +206,12 @@ export const sessionSchema = z.object({
       "Canonical YA session id. Provider-native resume handles are not separate API session ids.",
     ),
   projectId: z.string().describe("Project id in this server's catalog."),
+  worktreePath: z
+    .string()
+    .optional()
+    .describe(
+      "Folder the session runs in, when that is a linked Git worktree of its project. Kept after the worktree is removed. Omitted otherwise, while initial creation reports launching, and by older servers.",
+    ),
   provider: z.string(),
   title: z.string().nullable(),
   hasCustomTitle: z
@@ -353,6 +359,10 @@ const capabilitiesSchema = z.object({
     .boolean()
     .optional()
     .describe("Require true before passing the label query to sessions."),
+  createSessionWorktree: z
+    .boolean()
+    .optional()
+    .describe("Require true before sending worktreePath to createSession."),
   sessionBossFilter: z
     .boolean()
     .optional()
@@ -790,7 +800,7 @@ export const operationDocumentation: Record<
   createSession: {
     summary: "Create a native session with retry identity",
     description:
-      'Requires explicit default-off session-command enablement and operator authority; launch credentials also require management=true and a bound owning session. POST JSON {projectId,prompt,provider?,model?,attachmentIds?,thinking?,permissionMode?,serviceTier?,routing?,routerId?,routerPoolId?,routerAccountId?,routerPolicy?,routerSessionSize?,title?,labels?,inboxVisibility?}. An older server refuses title with 400 invalid_request and starts nothing. Check sessionLabels on the target capabilities endpoint before sending labels or inboxVisibility. Labels are trimmed, lowercased, deduplicated and limited to 16 unique slugs. Inbox visibility is default, active-only or attention-only. Supply a unique 8–128 character Idempotency-Key header. Example: {"projectId":"<projectId>","provider":"codex","prompt":"Review the change and report findings","routing":"direct","thinking":"on:high","permissionMode":"default"}. Returns 202 with a receipt before native launch completes. Reuse the identical request/key after response loss; conflicting payloads return 409. Receipts and retry keys last for the server process: after a YA restart the receipt id returns 404 and the same key is a new request, so check existing sessions before retrying. Never resend an uncertain request with a new key unless intentionally accepting duplicate work. Requires an existing project and an enabled provider. model takes an exact id or a short name: opus or sol starts the vendor\'s own harness when provider is omitted, unless the operator saved another meaning. With neither provider nor model, the operator\'s saved defaults apply. A boss session also gets defaults for whatever else it leaves out. The receipt\'s launch states the resulting provider, model, thinking and permissionMode. Use selection to discover model ids and thinking controls. AAR router fields are only for claude, codex and antigravity. Providers such as pi, claude-gateway and codex-oss always launch directly and never inherit a caller\'s router binding. Set routing to "direct" on an AAR provider to skip router inheritance and use its direct login on the target server. Direct cannot be combined with router fields. An explicit pool or account requires a model from its catalog. An explicit routerId pins that router. Without it, launch uses the only connected router, or the one connected router that offers the pool (or bare account); a selection offered by several routers fails asking for routerId, and an account id resolves only when every connected router is reachable. With neither choice, a local routed caller on the same provider inherits its router, pool or account, and model when omitted. A mismatch between AAR providers needs an explicit choice. Native admission owns capacity; no checkout/delegation policy is added.',
+      'Requires explicit default-off session-command enablement and operator authority; launch credentials also require management=true and a bound owning session. POST JSON {projectId,prompt,worktreePath?,provider?,model?,attachmentIds?,thinking?,permissionMode?,serviceTier?,routing?,routerId?,routerPoolId?,routerAccountId?,routerPolicy?,routerSessionSize?,title?,labels?,inboxVisibility?}. An older server refuses title with 400 invalid_request and starts nothing. Check sessionLabels on the target capabilities endpoint before sending labels or inboxVisibility. Labels are trimmed, lowercased, deduplicated and limited to 16 unique slugs. Inbox visibility is default, active-only or attention-only. Supply a unique 8–128 character Idempotency-Key header. Example: {"projectId":"<projectId>","provider":"codex","prompt":"Review the change and report findings","routing":"direct","thinking":"on:high","permissionMode":"default"}. Returns 202 with a receipt before native launch completes. Reuse the identical request/key after response loss; conflicting payloads return 409. Receipts and retry keys last for the server process: after a YA restart the receipt id returns 404 and the same key is a new request, so check existing sessions before retrying. Never resend an uncertain request with a new key unless intentionally accepting duplicate work. Requires an existing project and an enabled provider. worktreePath runs the session in an existing linked Git worktree of the project; check createSessionWorktree on the target capabilities endpoint first. A path that is not one returns 400 invalid_request, and a worktree removed or replaced before a queued launch fails the receipt with worktree_unavailable. model takes an exact id or a short name: opus or sol starts the vendor\'s own harness when provider is omitted, unless the operator saved another meaning. With neither provider nor model, the operator\'s saved defaults apply. A boss session also gets defaults for whatever else it leaves out. The receipt\'s launch states the resulting provider, model, thinking and permissionMode. Use selection to discover model ids and thinking controls. AAR router fields are only for claude, codex and antigravity. Providers such as pi, claude-gateway and codex-oss always launch directly and never inherit a caller\'s router binding. Set routing to "direct" on an AAR provider to skip router inheritance and use its direct login on the target server. Direct cannot be combined with router fields. An explicit pool or account requires a model from its catalog. An explicit routerId pins that router. Without it, launch uses the only connected router, or the one connected router that offers the pool (or bare account); a selection offered by several routers fails asking for routerId, and an account id resolves only when every connected router is reachable. With neither choice, a local routed caller on the same provider inherits its router, pool or account, and model when omitted. A mismatch between AAR providers needs an explicit choice. Native admission owns capacity; no checkout/delegation policy is added.',
     example: "/v0/servers/{serverId}/sessions",
   },
   receipt: {

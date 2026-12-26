@@ -3,6 +3,7 @@ import type { SessionMetadataService } from "../metadata/SessionMetadataService.
 import type { Process } from "../supervisor/Process.js";
 import {
   filedProjectId,
+  sessionWorktreePath,
   type WorktreeFiling,
 } from "../metadata/session-working-project.js";
 
@@ -56,6 +57,11 @@ export function ownedApiSessions(
       return {
         id: process.sessionId,
         projectId: filedProjectId(metadataService, metadata, process.projectId),
+        worktreePath: sessionWorktreePath(
+          metadataService,
+          metadata,
+          process.launchProjectId,
+        ),
         provider: process.provider,
         title: metadata?.customTitle ?? info.sessionTitle,
         hasCustomTitle: Boolean(metadata?.customTitle),

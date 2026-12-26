@@ -6,6 +6,7 @@ import { localPeerHost } from "../peer-api/connection-contracts.js";
 import type { PeerAccessManager } from "../peer-api/manager.js";
 import type { ProjectAppStore } from "../projects/ProjectAppStore.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
+import type { WorktreeFoldPolicy } from "../projects/project-worktree-links.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { TaskRewind } from "../routes/task-boundary.js";
 import type { RetainedItemsDeps } from "../routes/global-sessions-deps.js";
@@ -57,6 +58,7 @@ interface LocalAgentApiDeps {
   agentAuthRouter: AgentAuthRouter;
   supervisor: Supervisor;
   scanner: ProjectScanner;
+  mayFoldWorktree: WorktreeFoldPolicy;
   retainedCollections: RetainedSessionCollections;
   retainedQueryDeps: RetainedItemsDeps;
   conversationSubscriptions: ConversationSubscriptions;
@@ -85,6 +87,7 @@ export function createLocalAgentApi(
     agentAuthRouter,
     supervisor,
     scanner,
+    mayFoldWorktree,
     retainedCollections,
     retainedQueryDeps,
     conversationSubscriptions,
@@ -102,7 +105,7 @@ export function createLocalAgentApi(
   const apiCommands = createProductionApiCommands(
     publicServerId,
     apiReceipts,
-    { ...options, agentAuthRouter, taskRewind },
+    { ...options, agentAuthRouter, taskRewind, mayFoldWorktree },
     supervisor,
     {
       dataDir: effectiveDataDir,
@@ -140,6 +143,7 @@ export function createLocalAgentApi(
               )),
         ).length,
     commands: apiCommands,
+    mayFoldWorktree,
     ...extraSources,
     ...productionApiSources({
       supervisor,

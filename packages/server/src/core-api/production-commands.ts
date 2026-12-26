@@ -16,6 +16,7 @@ import {
 import { getLogger } from "../logging/logger.js";
 import { ApiAttachmentUploads } from "./attachment-uploads.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
+import type { WorktreeFoldPolicy } from "../projects/project-worktree-links.js";
 
 export function createProductionApiCommands(
   publicServerId: string,
@@ -27,6 +28,7 @@ export function createProductionApiCommands(
     serverSettingsService?: ServerSettingsService;
     sessionMetadataService?: SessionMetadataService;
     sessionQueuePersistenceService?: SessionQueuePersistenceService;
+    mayFoldWorktree: WorktreeFoldPolicy;
   },
   supervisor: Supervisor,
   attachments: {
@@ -59,6 +61,13 @@ export function createProductionApiCommands(
         stat(path).then(
           (entry) => entry.isDirectory(),
           () => false,
+        ),
+      mayFoldWorktree: options.mayFoldWorktree,
+      recordWorktree: async (worktreePath, ownerPath) =>
+        options.sessionMetadataService?.worktreeLinks.record(
+          worktreePath,
+          ownerPath,
+          options.mayFoldWorktree,
         ),
       globalInstructions: () =>
         effectiveGlobalInstructions(options.serverSettingsService),

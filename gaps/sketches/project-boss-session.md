@@ -37,8 +37,9 @@ In proposed order:
    [`ya-v0 roster`](../../topics/http-api-v0.md), and reads what one session is
    about in its [conversation file](../../topics/http-api-v0.md#session-scope).
 
-Workers that edit in parallel need
-[a worktree target at creation](../v0-create-session-worktree-target.md).
+Workers that edit in parallel can each start in
+[their own worktree](../../topics/http-api-v0.md#run-in-a-git-worktree) with
+`ya-v0 new --worktree <path>`. The boss makes the worktree itself.
 
 ## Gathering sessions already in flight
 

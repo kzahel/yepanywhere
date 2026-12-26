@@ -757,7 +757,9 @@ project too. If the folder it needs is gone, the resume is refused; the app
 names that folder with `project-folder-missing`, and so does the message of
 v0's failed receipt. A v0 resume that waited is refused if the session has
 since come to be listed under another project or to run in another folder: its
-caller was authorized for the first.
+caller was authorized for the first. For a session that saved `worktreePath`,
+v0 also refuses a folder that is no longer a linked worktree of the project the
+session was created in ([contract](http-api-v0.md#run-in-a-git-worktree)).
 `packages/server/src/supervisor/session-launch-folder.ts` owns the rule.
 
 A session created in a worktree saves three facts, together with its creation:

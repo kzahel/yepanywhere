@@ -7,6 +7,7 @@ import type { UserMessage } from "../sdk/types.js";
 import { routerSelectionFromBinding } from "../services/AgentAuthRouter.js";
 import { createSessionLaunchSettings } from "../sessions/session-launch-settings.js";
 import { persistedSandboxNetworkFirewall } from "../sessions/session-sandbox-inheritance.js";
+import type { AuthorizeSessionCreation } from "../sessions/session-creation-authority.js";
 import type { Process } from "../supervisor/Process.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import {
@@ -15,6 +16,7 @@ import {
 } from "../supervisor/input-preparation.js";
 import type { ModelSettings } from "../supervisor/model-settings.js";
 import { requireNewTaskIdle } from "../supervisor/new-task-compaction.js";
+import type { SessionLaunchOptions } from "../supervisor/session-launch-contract.js";
 import { sessionLaunchPlace } from "../supervisor/session-launch-folder.js";
 
 export type TaskRewind = (
@@ -33,7 +35,11 @@ interface TaskTarget {
   message: UserMessage;
   task: TaskBoundary;
   authorize: () => void;
+  /** Repeated when a fresh session launches, which may be after a wait. */
+  authorizeFolder?: AuthorizeSessionCreation;
   onStarted?: (process: Process) => void;
+  /** A fresh session that was queued did not start. */
+  onFailed?: SessionLaunchOptions["onFailed"];
   allowClear: boolean;
   sendLive?: (message: UserMessage) => Promise<Process | undefined>;
 }
@@ -47,9 +53,10 @@ export class TaskLaunchUncertain extends Error {
   }
 }
 
+/** `queueId` marks a fresh session still waiting: it has not started. */
 export type TaskDelivery = (
   target: TaskTarget,
-) => Promise<{ sessionId: string; process?: Process }>;
+) => Promise<{ sessionId: string; process?: Process; queueId?: string }>;
 
 export async function submitWebTask(
   c: Context,
@@ -216,12 +223,16 @@ async function freshTask(
               provenance: { surface: api ? "api" : "web" },
             },
           },
-          authorize: async () => authorize(),
+          authorize: async (creation) => {
+            await target.authorizeFolder?.(creation);
+            authorize();
+          },
           onAccepted: (creation) => {
             accepted = creation.sessionId;
           },
         },
         onStarted: (_id, process) => target.onStarted?.(process),
+        onFailed: target.onFailed,
       },
     )
     .catch(() => {
@@ -232,7 +243,7 @@ async function freshTask(
   if ("queued" in started) {
     if (!accepted)
       throw new Error("The new session has no confirmed identity.");
-    return { sessionId: accepted };
+    return { sessionId: accepted, queueId: started.queueId };
   }
   return { process: started, sessionId: started.sessionId };
 }

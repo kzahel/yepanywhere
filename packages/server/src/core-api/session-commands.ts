@@ -19,11 +19,7 @@ import type {
 import type { ApiPendingInput } from "./input-contracts.js";
 import type { ApiReceiptStore } from "./receipt-store.js";
 import type { AutomatedLaunchGuard } from "../supervisor/automated-launch-guard.js";
-import { ProviderMemoryCapacityError } from "../sdk/providers/provider-memory-budget.mjs";
-import {
-  ClaudeExecutableUnavailable,
-  ProviderStartupUnavailable,
-} from "../supervisor/provider-launch-admission.js";
+import { creationRefusal } from "./creation-refusal.js";
 import { CoreApiError } from "./errors.js";
 import { parseTaskBoundary } from "@yep-anywhere/shared";
 import type { SwitchRouterAccountRequest } from "./router-account-switch-contracts.js";
@@ -287,16 +283,12 @@ export class SessionCommands {
     const failed = (reason?: unknown) => {
       if (this.disposed) return;
       const current = this.store.get(receipt.id);
+      const refusal = creationRefusal(reason);
       if (
-        (reason instanceof ProviderMemoryCapacityError ||
-          reason instanceof ClaudeExecutableUnavailable ||
-          reason instanceof ProviderStartupUnavailable) &&
+        refusal &&
         (current?.state === "dispatching" || current?.state === "queued")
       ) {
-        this.store.update(receipt.id, {
-          state: "failed",
-          failure: { code: reason.outcome, message: reason.message },
-        });
+        this.store.update(receipt.id, { state: "failed", failure: refusal });
         return;
       }
       this.onLaunchFailure(receipt.id, reason);

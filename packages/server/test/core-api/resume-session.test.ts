@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Hono } from "hono";
@@ -56,6 +64,10 @@ import { createControllableIterator } from "../process.test-support.js";
 import { apiCommand } from "../support/api-command-request.js";
 import { controlledProvider } from "../support/scripted-provider.js";
 import { routerFixtureFor } from "../utils/agent-auth-router-fixture.js";
+import {
+  addWorktree,
+  createRepository,
+} from "../utils/git-worktree-fixture.js";
 import {
   closeTestDiscoveryDatabases,
   createTestSessionMetadataService,
@@ -508,8 +520,12 @@ it.each(["claude", "codex", "antigravity", "grok", "pi"] as const)(
   "resumes a %s worktree session there, and refuses once it is gone",
   async (provider) => {
     const f = await setup({ provider });
-    const worktreePath = join(dirname(f.projectPath), "project-feature");
-    await mkdir(worktreePath);
+    await createRepository(f.projectPath);
+    const worktreePath = await addWorktree(
+      f.projectPath,
+      join(await realpath(dirname(f.projectPath)), "project-feature"),
+      "feature",
+    );
     await seedSavedMetadata(f.metadata, sessionId, {
       worktreePath,
       workingProjectId: f.projectId,
@@ -805,7 +821,7 @@ it("advertises resume and enforces management and peer session grants", async ()
     await f.app.request(`${server}/capabilities`)
   ).json();
   expect(capabilities).toMatchObject({
-    revision: "2026-12-26.1",
+    revision: "2026-12-26.2",
     operations: expect.arrayContaining(["resumeSession"]),
   });
   const schema = await (

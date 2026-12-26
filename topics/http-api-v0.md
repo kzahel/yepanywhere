@@ -18,8 +18,10 @@ creation and catalog selection to configured direct-only providers. Revision
 input. Revision `2026-12-23.1` reports `background` for a Codex session whose
 turn ended while a subagent still runs
 ([completion rule](#session-state-following)). Revision `2026-12-23.2` adds
-`providerUsage` and account quota windows in `selection`. The API remains
-alpha and deliberately unstable.
+`providerUsage` and account quota windows in `selection`. Revision
+`2026-12-26.2` adds `worktreePath` to
+[session creation](#run-in-a-git-worktree) and to session reads. The API
+remains alpha and deliberately unstable.
 
 ## Inbox snapshots and following
 
@@ -759,8 +761,8 @@ target. Omit both fields when the target omits the flag, since older targets
 validate request fields strictly. This contract is also advertised in
 `/api/version` as `session-labels` (capability ID 167, introduced in 0.15.2).
 
-Blank creation, remote executors, worktree/cloning policy, managed delegation,
-terminal execution and provider upgrades are outside this slice. Global agent
+Blank creation, remote executors, creating or removing worktrees, managed
+delegation, terminal execution and provider upgrades are outside this slice. Global agent
 context and native launch ownership/admission remain shared with existing YA
 sessions. V0 asks for settled native identity before reporting an accepted
 canonical session id. Fork and /btw parenting remain separate from creator facts.
@@ -791,7 +793,10 @@ cannot run is also a known pre-spawn failure with
 installed provider that refuses before starting with a stated reason, such as
 an [Antigravity runtime below its floor](antigravity.md#supported-runtime),
 is a known pre-spawn failure with `failure.code: "startup-unavailable"` and
-that reason as its message.
+that reason as its message. Agent Auth Router refusing the launch is one too,
+with `credits_required`, `router_ambiguous`, `router_selection_not_found`,
+`router_unavailable` or `admission_rejected`. All of these read the same whether
+the launch ran at once or was queued first.
 An exception after reservation or a queued startup failure without a verified
 refusal is uncertain. Never
 generate a new retry key merely to escape that uncertainty. Unique live-owner API-input
@@ -864,6 +869,65 @@ reference/request schema; the full reference remains available without it.
 Request bodies are limited to 256 KiB before command dispatch. When an early
 network rejection closes an upload, clients may observe a transport error;
 no oversized request may reserve or launch work.
+
+### Run in a Git worktree
+
+A project's sessions can run in any of its linked Git worktrees while staying
+filed under the project. `createSession` takes an optional `worktreePath`: the
+absolute path, on the target server, of an existing linked worktree of
+`projectId`. The provider's working directory is that folder, and uploaded
+`attachmentIds`, still uploaded under the project, are delivered from its
+attachment storage. YA creates and removes no worktrees here.
+
+Check `GET /v0/servers/{serverId}/capabilities` for
+`createSessionWorktree: true` first. An older target validates bodies strictly
+and returns `400 invalid_request`. `ya-v0 new --worktree <path>` makes that
+check. It resolves a relative path only for a server on the same machine (the
+launch socket or a loopback URL), and sends every other path as given.
+
+- **What is accepted.** The target follows symlinks, then requires a
+  directory whose Git registration in the project's repository names it back.
+  For a project that is a subfolder of a checkout, that is the same subfolder
+  of the worktree. The project's own folder, a plain or missing folder, a file,
+  another repository or its worktree, a submodule, a bare repository, a
+  forged `.git` and a link leading elsewhere are all refused, as is a worktree
+  that access rules
+  [keep as a project of its own](project-paths.md). Every refusal is the same
+  `400 invalid_request`, which repeats no path and does not say which
+  check failed, so a peer cannot use it to explore the host.
+- **Authority.** The field adds none. A peer needs what any creation needs,
+  including its grant on `projectId`, and reaches only that project's
+  worktrees. Limited users have no v0 creation.
+- **Launch.** The target checks the folder again whenever launch authority is
+  checked, so also when a queued launch leaves the queue. If the folder was
+  removed or replaced by then, the receipt is `failed` with
+  `failure.code: "worktree_unavailable"` and no provider started. Losing it
+  after dispatch began is `uncertain`, like any other failure there. YA never
+  falls back to the project's folder. The worktree is
+  [remembered as the project's](project-paths.md#a-worktrees-sessions-are-listed-under-its-project)
+  once a session has started in it, so a refused or cancelled launch leaves
+  nothing behind.
+- **Retries.** `worktreePath` is part of the request, compared as sent. The
+  identical retry returns its receipt even if the worktree is gone since. A
+  different or omitted path with the same key returns
+  `409 request_id_conflict`.
+- **Reads.** `sessions` and `session` return the resolved `worktreePath` for
+  every session YA files under a project while it runs in a worktree, however
+  it was started. The field is absent for a session in the project's own
+  folder, and while initial creation reports `launching`. It stays while a
+  later resume starts.
+- **Later turns.** `resumeSession` runs in the same worktree, and fails naming
+  `project-folder-missing` once it is removed. Before every such launch,
+  queued ones included, the target verifies the folder as it does for creation.
+  If the folder was replaced, belongs to another repository now, or became a
+  project of its own under access rules, the receipt is `failed` with
+  `failure.code: "worktree_unavailable"`. The check is against the project the
+  session was created in, so moving a session to another project does not stop
+  it. A session made by `/clear` after such a move is refused, because its
+  worktree was never one of the project it was created in. A fork or handoff
+  starts in the project's folder.
+- **Schedules** do not accept `worktreePath`: a worktree seldom outlives the
+  schedule.
 
 ### What a launch can leave out
 
@@ -989,9 +1053,13 @@ whose provider shutdown is still unverified returns `409 session_not_ready`. A m
 `503 catalog_not_ready` while the catalog is incomplete.
 
 Follow the receipt while worker capacity is unavailable and after dispatch.
+A `/clear` prompt that has to wait stays `queued` under the cleared session's
+ID. It becomes `accepted` with the new session's ID once that session starts,
+or `failed` if it cannot.
 If another activation wins after admission, the resume receipt fails with
 `session_already_running`. Known launch refusals, including a deleted session
-directory (named in the message with `project-folder-missing`), retired or unconfigured provider, removed SSH executor, router
+directory (named in the message with `project-folder-missing`), a
+[worktree that is no longer the project's](#run-in-a-git-worktree) (`worktree_unavailable`), retired or unconfigured provider, removed SSH executor, router
 refusal before provider start or memory limit, settle as `failed`. A
 `session_not_ready` refusal discovered after admission also settles as
 `failed`. When startup confirmation fails or the router pin changes after
@@ -1721,7 +1789,8 @@ Message acceptance/delivery/completion and queue depth remain separate facts.
 Reuse native YA launch and input owners through application services rather
 than making the new API call legacy Hono routes or launch another provider
 resume. Preserve project/provider/model/permission configuration without adding
-worktree, checkout or delegation lifecycle policy. Extend the current read-only
+worktree, checkout or delegation lifecycle policy: a launch may
+[name an existing worktree](#run-in-a-git-worktree) but never makes one. Extend the current read-only
 launch grant explicitly when enabling writes; existing read grants must not
 silently acquire newly added mutation operations.
 

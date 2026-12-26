@@ -42,6 +42,7 @@ const statuses = {
   schedule_limit_reached: 409,
   schedule_completed: 409,
   schedule_revision_conflict: 409,
+  worktree_unavailable: 409,
 } as const;
 export class CoreApiError extends Error {
   constructor(

@@ -706,6 +706,142 @@ test("scope names a session's conversation file, and new can leave the provider 
   }
 });
 
+test("new --worktree names the folder, and never starts in the checkout on a server that cannot", async () => {
+  for (const supported of [true, false]) {
+    const requests = [];
+    const server = createMockServer(({ req, res, url, body }) => {
+      requests.push([`${req.method} ${url.pathname}`, body?.worktreePath]);
+      res.setHeader("Content-Type", "application/json");
+      if (url.pathname.endsWith("/capabilities")) {
+        res.end(
+          JSON.stringify({ createSessionWorktree: supported || undefined }),
+        );
+        return;
+      }
+      res.statusCode = 202;
+      res.end(JSON.stringify({ id: "r", state: "accepted", sessionId: "s" }));
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${server.address().port}`;
+      const start = (...args) =>
+        runCliProc(
+          ["--url", url, ...args, "new", "--project", "p", "--detach"].concat(
+            "--worktree",
+            "../p-feature",
+          ),
+          { input: "Look at X" },
+        );
+      const created = await start();
+      if (!supported) {
+        assert.notEqual(created.status, EXIT_SUCCESS);
+        assert.match(created.stdout + created.stderr, /worktree_unsupported/);
+        assert.deepEqual(requests, [
+          ["GET /v0/servers/self/capabilities", undefined],
+        ]);
+        continue;
+      }
+      assert.equal(created.status, EXIT_SUCCESS, created.stderr);
+      assert.deepEqual(requests.at(-1), [
+        "POST /v0/servers/self/sessions",
+        path.resolve("../p-feature"),
+      ]);
+      // Another server's paths are not relative to this directory.
+      await start("--server", "peer");
+      assert.deepEqual(requests.at(-1), [
+        "POST /v0/servers/peer/sessions",
+        "../p-feature",
+      ]);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+});
+
+test("new refuses a blank --worktree before asking the server anything", async () => {
+  let requests = 0;
+  const server = createMockServer(({ res }) => {
+    requests += 1;
+    res.end("{}");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}`;
+    for (const blank of [
+      ["--worktree", ""],
+      ["--worktree="],
+      ["--worktree", "  "],
+    ]) {
+      const refused = await runCliProc(
+        ["--url", url, "new", "--project", "p", "--detach", ...blank],
+        { input: "Look at X" },
+      );
+      assert.equal(refused.status, EXIT_USAGE);
+      assert.match(refused.stdout + refused.stderr, /--worktree needs/);
+    }
+    assert.equal(requests, 0);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("new --worktree sends another machine's path as it was given", async () => {
+  const sent = [];
+  const server = createMockServer(({ req, res, body }) => {
+    if (body) sent.push([req.headers.host, body.worktreePath]);
+    res.setHeader("Content-Type", "application/json");
+    res.statusCode = body ? 202 : 200;
+    res.end(
+      JSON.stringify(
+        body
+          ? { id: "r", state: "accepted", sessionId: "s" }
+          : { createSessionWorktree: true },
+      ),
+    );
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address();
+    // Every name leads to this server, so the CLI can call it by a remote one.
+    const env = {
+      NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(
+        'import dns from "node:dns"; const { lookup } = dns; dns.lookup = (host, ...rest) => lookup("127.0.0.1", ...rest);',
+      )}`,
+    };
+    const start = async (host, worktree) => {
+      const created = await runCliProc(
+        [
+          "--url",
+          `http://${host}:${port}`,
+          "new",
+          "--project",
+          "p",
+          "--detach",
+        ].concat("--worktree", worktree),
+        { env, input: "Look at X" },
+      );
+      assert.equal(created.status, EXIT_SUCCESS, created.stderr);
+      return sent.at(-1);
+    };
+    const remote = "ya.example.com";
+    for (const given of [
+      "/srv/p-feature/",
+      "C:\\code\\p-feature",
+      "../p-feature",
+    ])
+      assert.deepEqual(await start(remote, given), [
+        `${remote}:${port}`,
+        given,
+      ]);
+    // A name that only starts like a local address is not one.
+    assert.equal((await start("127.0.0.1.example.com", "../p"))[1], "../p");
+    assert.equal((await start("localhost", "../p"))[1], path.resolve("../p"));
+    assert.equal((await start("localhost", "/srv/p/"))[1], "/srv/p/");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("roster lists the sessions under a boss, and never an older server's unfiltered list", async () => {
   for (const supported of [true, false]) {
     const requests = [];

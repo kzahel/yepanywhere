@@ -762,6 +762,7 @@ export function parseArgs(argv) {
     "routing",
     "project",
     "cwd",
+    "worktree",
     "api-client",
     "limit",
     "model",
@@ -914,6 +915,8 @@ Commands:
       Without --provider the model picks it (opus, sol, or a saved short name);
       without either, the server's saved New Session defaults apply.
       Options: --project <id> | --cwd <path>, --thinking <lvl>,
+        --worktree <path> (run in this existing linked Git worktree of the
+        project; the path is on the target server),
         --permission-mode <default|acceptEdits|plan|bypassPermissions|auto>,
         --routing <direct>, --service-tier <id>, --api-client <name>,
         --title <title> (not needed for antigravity, which titles its own),
@@ -994,6 +997,33 @@ function launchIdleTimeout(flags, cmd) {
   return flags["stop-on-idle"] ? 0 : Number(timeout);
 }
 
+/** Rejects a blank folder, which would otherwise resolve to this directory. */
+function assertWorktreeFlag(worktree) {
+  if (worktree !== undefined && !worktree.trim())
+    throw new CliError(
+      "invalid_argument",
+      "--worktree needs the path of an existing linked Git worktree",
+      EXIT_USAGE,
+    );
+}
+
+/**
+ * The folder as the target server knows it. Only a relative path to a server
+ * on this machine is relative to this directory.
+ */
+function targetWorktreePath(worktree, conn, serverId) {
+  const { hostname } = new URL(conn.baseUrl);
+  const local =
+    serverId === "self" &&
+    (conn.transport === "unix" ||
+      hostname === "localhost" ||
+      hostname === "[::1]" ||
+      /^127(?:\.\d+){3}$/.test(hostname));
+  return local && !path.isAbsolute(worktree)
+    ? path.resolve(worktree)
+    : worktree;
+}
+
 export async function runCli(argv, env = process.env) {
   const { flags, positionals } = parseArgs(argv);
   const cmd = positionals[0];
@@ -1004,6 +1034,7 @@ export async function runCli(argv, env = process.env) {
 
   const taskHeader = newTaskHeader(flags, positionals);
   const idleTimeoutSeconds = launchIdleTimeout(flags, cmd);
+  assertWorktreeFlag(flags.worktree);
   const format = flags.format || (process.stdout.isTTY ? "pretty" : "json");
   if (!flags.acliQuiet && !env.ACLI_QUIET) {
     process.stderr.write("# acli: 1\n");
@@ -1169,9 +1200,24 @@ export async function runCli(argv, env = process.env) {
         project: flags.project,
         cwd: flags.cwd,
       });
+      if (flags.worktree !== undefined) {
+        const { createSessionWorktree } = await apiJson(conn, {
+          pathname: `${base}/capabilities`,
+        });
+        if (!createSessionWorktree)
+          throw new CliError(
+            "worktree_unsupported",
+            "This server is too old to start a session in a worktree; update Yep Anywhere there",
+          );
+      }
 
       const body = {
         projectId,
+        ...(flags.worktree !== undefined
+          ? {
+              worktreePath: targetWorktreePath(flags.worktree, conn, serverId),
+            }
+          : {}),
         idleTimeoutSeconds,
         ...(flags.provider ? { provider: flags.provider } : {}),
         prompt,

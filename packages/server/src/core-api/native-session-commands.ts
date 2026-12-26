@@ -7,16 +7,17 @@ import {
   hasTaskBoundary,
   type UrlProjectId,
 } from "@yep-anywhere/shared";
+import type { WorktreeFoldPolicy } from "../projects/project-worktree-links.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import type { Process } from "../supervisor/Process.js";
 import type { SessionCommandOwner } from "./session-commands.js";
 import { CoreApiError } from "./errors.js";
+import { authorizeCreation, WorktreeUnavailable } from "./worktree-target.js";
 import {
   nativeSessionInputs,
   type NativeSessionInputDeps,
 } from "./native-session-inputs.js";
 import {
-  RouterRefusedBeforeProvider,
   type AgentAuthRouter,
   type RouterBindingRef,
   routerSelectionFromBinding,
@@ -27,7 +28,6 @@ import {
 } from "../services/session-router-account-switch.js";
 import { routerAccountSwitchResult } from "./router-account-switch-contracts.js";
 import { supportsAarRouting } from "./selection-contracts.js";
-import { routerTargetFailureCode } from "../services/router-target-resolution.js";
 
 type SessionStart = SessionCommandOwner["start"];
 type CreateRequest = Parameters<SessionStart>[1];
@@ -100,21 +100,6 @@ function launchRouterSelection(
   return routed ? routerSelectionFromBinding(routed) : {};
 }
 
-/**
- * Typed, so a caller can retry with routerAllowCredits or a routerId without
- * parsing prose.
- */
-function routerRejection(error: RouterRefusedBeforeProvider): LaunchRejection {
-  const code =
-    routerTargetFailureCode(error) ??
-    (error.code === "credits-required" ? "credits_required" : undefined);
-  return {
-    rejected: true,
-    message: error.message,
-    ...(code ? { code } : {}),
-  };
-}
-
 /** Uses incumbent native ownership. Monitoring is shared per process, not caller. */
 export function nativeSessionCommandOwner(
   deps: Omit<
@@ -149,6 +134,13 @@ export function nativeSessionCommandOwner(
      * project while its transcripts remain, after the directory is gone.
      */
     projectDirectoryExists?: (path: string) => Promise<boolean>;
+    /** Access rules a saved worktree must still pass when it is resumed. */
+    mayFoldWorktree?: WorktreeFoldPolicy;
+    /** Remembers whose worktree a folder is, once a session runs in it. */
+    recordWorktree?: (
+      worktreePath: string,
+      ownerPath: string,
+    ) => Promise<unknown>;
   },
 ): SessionCommandOwner {
   type Watch = {
@@ -399,15 +391,22 @@ export function nativeSessionCommandOwner(
           message:
             "bootInstructions.path is available only to local callers; send the instructions as text",
         };
+      const { worktreePath } = request;
+      const folder = worktreePath ?? project.path;
       // No provider can start here; a refusal, not an uncertain launch.
       if (
         deps.projectDirectoryExists &&
-        !(await deps.projectDirectoryExists(project.path))
-      )
+        !(await deps.projectDirectoryExists(folder))
+      ) {
+        if (worktreePath !== undefined) {
+          const { code, message } = new WorktreeUnavailable(worktreePath);
+          return { rejected: true, code, message };
+        }
         return {
           rejected: true,
-          message: `The project's directory no longer exists on this server: ${project.path}`,
+          message: `The project's directory no longer exists on this server: ${folder}`,
         };
+      }
       // The router has no default model; say so here, in v0's terms, before
       // its own refusal reaches the receipt worded for the settings UI.
       if (explicitRouter && !model)
@@ -416,78 +415,72 @@ export function nativeSessionCommandOwner(
           message:
             "Name a model: a router pool or account needs a model id from its selection catalog.",
         };
-      let result: Awaited<ReturnType<Supervisor["startSession"]>>;
-      try {
-        if (attachments) await authorize();
-        result = await deps.supervisor.startSession(
-          project.path,
-          {
-            text: request.prompt,
-            uuid: receipt.id,
-            tempId: receipt.id,
-            metadata: {
-              apiSubmissionId: receipt.id,
-              origin: "coordination",
-              sourceSessionId:
-                receipt.creator.principal.kind === "peer"
-                  ? undefined
-                  : (receipt.creator.sessionId ?? undefined),
-              serverReceivedAt: receipt.createdAt,
-            },
+      if (attachments || worktreePath !== undefined) await authorize();
+      const result = await deps.supervisor.startSession(
+        folder,
+        {
+          text: request.prompt,
+          uuid: receipt.id,
+          tempId: receipt.id,
+          metadata: {
+            apiSubmissionId: receipt.id,
+            origin: "coordination",
+            sourceSessionId:
+              receipt.creator.principal.kind === "peer"
+                ? undefined
+                : (receipt.creator.sessionId ?? undefined),
+            serverReceivedAt: receipt.createdAt,
           },
-          request.permissionMode,
-          {
-            providerName: request.provider,
-            model,
-            requestedModel: request.model ?? model,
-            ...thinking,
-            ...launchRouterSelection(request, explicitRouter, routed),
-            serviceTier: request.serviceTier,
-            apiClient: request.apiClient,
-            title: request.title,
-            labels: request.labels,
-            inboxVisibility: request.inboxVisibility,
-            bootInstructions: request.bootInstructions ?? undefined,
-            globalInstructions: deps.globalInstructions(),
-            recapMode: "off",
-            promptSuggestionMode: "off",
-          },
-          {
-            projectId: project.id as UrlProjectId,
-            creation: {
-              requestId: receipt.id,
-              nativeReceiptId: receipt.id,
-              idleTimeoutSeconds: request.idleTimeoutSeconds,
-              ...(attachments
-                ? { attachments: { files: attachments, authorize } }
-                : {}),
-              context: {
-                owner: { kind: "superuser" },
-                source: { kind: "request", provenance: { surface: "api" } },
-              },
-              authorize,
-              onAccepted: (saved) => admitted(saved.sessionId),
+        },
+        request.permissionMode,
+        {
+          providerName: request.provider,
+          model,
+          requestedModel: request.model ?? model,
+          ...thinking,
+          ...launchRouterSelection(request, explicitRouter, routed),
+          serviceTier: request.serviceTier,
+          apiClient: request.apiClient,
+          title: request.title,
+          labels: request.labels,
+          inboxVisibility: request.inboxVisibility,
+          bootInstructions: request.bootInstructions ?? undefined,
+          globalInstructions: deps.globalInstructions(),
+          recapMode: "off",
+          promptSuggestionMode: "off",
+        },
+        {
+          projectId: project.id as UrlProjectId,
+          worktreePath,
+          creation: {
+            requestId: receipt.id,
+            nativeReceiptId: receipt.id,
+            idleTimeoutSeconds: request.idleTimeoutSeconds,
+            ...(attachments
+              ? { attachments: { files: attachments, authorize } }
+              : {}),
+            context: {
+              owner: { kind: "superuser" },
+              source: { kind: "request", provenance: { surface: "api" } },
             },
-            requireProviderSessionId: true,
-            onStarted: (id, process) => {
-              settled(id);
-              try {
-                watch(process, receipt.id, consumed, failed);
-              } catch {
-                failed();
-              }
-            },
-            onFailed: (reason, error) => failed(error ?? reason),
-            onRetryableFailure: failed,
+            authorize: authorizeCreation(authorize),
+            onAccepted: (saved) => admitted(saved.sessionId),
           },
-        );
-      } catch (error) {
-        // A router refusal precedes any provider start: a known rejection,
-        // not an uncertain launch.
-        if (error instanceof RouterRefusedBeforeProvider)
-          return routerRejection(error);
-        throw error;
-      }
+          requireProviderSessionId: true,
+          onStarted: async (id, process) => {
+            settled(id);
+            try {
+              watch(process, receipt.id, consumed, failed);
+            } catch {
+              failed();
+            }
+            if (worktreePath !== undefined)
+              await deps.recordWorktree?.(worktreePath, project.path);
+          },
+          onFailed: (reason, error) => failed(error ?? reason),
+          onRetryableFailure: failed,
+        },
+      );
       if ("error" in result) return { rejected: true };
       if ("queued" in result) return { queueId: result.queueId };
       return { sessionId: result.sessionId };

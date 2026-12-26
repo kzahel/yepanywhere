@@ -112,9 +112,13 @@ const schedulePromptSchema = z
   .max(100000)
   .refine((prompt) => prompt.trim().length > 0, "Prompt must not be blank");
 
-const sessionLaunchShape = z
-  .strictObject(createSessionRequest.shape)
-  .omit({ requestId: true, attachmentIds: true, prompt: true }).shape;
+const sessionLaunchShape = z.strictObject(createSessionRequest.shape).omit({
+  requestId: true,
+  attachmentIds: true,
+  prompt: true,
+  // A schedule can outlive any worktree.
+  worktreePath: true,
+}).shape;
 
 const scheduleTargetNewSessionSchema = z
   .object({
@@ -142,7 +146,7 @@ const scheduleTargetNewSessionSchema = z
         });
   })
   .describe(
-    "Launch a fresh native session on every run, with the same fields and rules as createSession (except requestId and attachmentIds).",
+    "Launch a fresh native session on every run, with the same fields and rules as createSession (except requestId, attachmentIds and worktreePath).",
   );
 
 const scheduleTargetExistingSessionSchema = z

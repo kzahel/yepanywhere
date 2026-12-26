@@ -1143,6 +1143,7 @@ export function createApp(options: AppOptions): AppResult {
     agentAuthRouter,
     supervisor,
     scanner,
+    mayFoldWorktree,
     retainedCollections,
     retainedQueryDeps,
     conversationSubscriptions,
