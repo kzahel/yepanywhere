@@ -177,7 +177,7 @@ async function openSession(
   const views: (string | null)[] = [];
   const errors: string[] = [];
   const held: ((fail: boolean) => void)[] = [];
-  const traffic = { hydrations: 0, finished: 0 };
+  const traffic = { hydrations: 0 };
   let holding = true;
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("request", (request) => {
@@ -196,8 +196,9 @@ async function openSession(
     const fail =
       holding && (await new Promise<boolean>((resolve) => held.push(resolve)));
     if (fail) await route.fulfill({ status: 500, json: { error: "offline" } });
-    else await route.fulfill({ response: await route.fetch() });
-    traffic.finished += 1;
+    // Release the browser's own request. Re-fetching through Playwright
+    // imposes its action timeout on the server's large hydration response.
+    else await route.continue();
   });
   const release = () => {
     holding = false;

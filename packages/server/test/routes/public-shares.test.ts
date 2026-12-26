@@ -283,7 +283,7 @@ describe("public share public routes", () => {
 
     expect(response.status).toBe(200);
     expect(textBlock._html).toContain(
-      `href="/api/local-file?path=${encodeURIComponent(path.join(projectRoot, "gaps", "thresholds.md"))}"`,
+      `href="/projects/${projectId}/file?path=gaps%2Fthresholds.md"`,
     );
     // The share client unwraps this marker back into plain code, so a link the
     // share can actually serve must not carry it.

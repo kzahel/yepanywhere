@@ -267,6 +267,8 @@ describe("Processes Routes", () => {
       sessionMetadataService: {
         getMetadata: vi.fn(() => ({})),
         getProvider: vi.fn(() => "codex"),
+        getRecordedProviders: () => [],
+        onAutomationPauseChanged: () => () => {},
         updateMetadata,
       } as unknown as SessionMetadataService,
     });
@@ -289,6 +291,7 @@ describe("Processes Routes", () => {
     expect(response.status).toBe(200);
     expect(updateMetadata).toHaveBeenCalledWith("sess-1", {
       autoResumeDisabled: true,
+      automationPausedUntilUserTurn: true,
     });
     await expect(response.json()).resolves.toMatchObject({
       resumeExemption: {
@@ -664,6 +667,8 @@ describe("Processes Routes", () => {
       sessionMetadataService: {
         getProvider: vi.fn(() => undefined),
         getClearloop: vi.fn(() => undefined),
+        getRecordedProviders: () => [],
+        onAutomationPauseChanged: () => () => {},
         getMetadata,
       } as unknown as SessionMetadataService,
     });
