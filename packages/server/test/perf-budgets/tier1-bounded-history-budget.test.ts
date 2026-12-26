@@ -316,6 +316,7 @@ async function read(
   const { messages } = normalizeSession(result);
   return {
     bytesRead: counts.bytesRead,
+    questions: result.summary.asyncQuestions?.questions,
     // Without the filler, so a failure prints the conversation.
     text: JSON.stringify(messages).replace(/(.)\1{99,}/g, "$1"),
     last: String(messages.at(-1)?.uuid ?? messages.at(-1)?.id),
@@ -665,7 +666,10 @@ describe("the Claude resume guard", () => {
 // sources and window refusals are in sessions/full-read-warnings.test.ts.
 describe("permitted whole reads", () => {
   it("Claude reads an unseen transcript once, to index it", async () => {
-    const { path, sessions, database } = await claude(SHORT);
+    const { path, sessions, database, reply } = await claude(SHORT);
+    // Change the file version so the fixture's initial index build cannot
+    // provide a warm question preview for the measured cold read.
+    await reply("[YA-ASK mode=async]\nQ: Proceed?\n[/YA-ASK]");
     const clear = database.prepare("DELETE FROM claude_transcript_sources");
     clear.run();
     clear.finalize();
@@ -677,6 +681,7 @@ describe("permitted whole reads", () => {
     const { size } = await stat(path);
     const options = { tailCompactions: 2 };
     const first = await read({ path, reader, options });
+    expect(first.questions).toMatchObject([{ title: "Proceed?" }]);
     expect(first.bytesRead).toBeGreaterThanOrEqual(size);
     expect(first.bytesRead).toBeLessThan(1.2 * size);
     const second = await read({ path, reader, options });

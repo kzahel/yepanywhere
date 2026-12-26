@@ -14,6 +14,7 @@ import {
 } from "./transcript-ingestion.js";
 import type { Stats } from "node:fs";
 import { basename } from "node:path";
+import { collectClaudeQuestionTail } from "./claude-ask-questions.js";
 import { stat } from "node:fs/promises";
 import type {
   ClaudeSessionEntry,
@@ -811,6 +812,7 @@ export class ClaudeTranscriptCache {
     this.full += 1;
     this.misses += 1;
     const sourceIndex = indexed ? new ClaudeSourceIndex() : undefined;
+    const questions = indexed ? collectClaudeQuestionTail(stats) : undefined;
     const parsed = await readTranscriptFile(
       filePath,
       0,
@@ -820,6 +822,8 @@ export class ClaudeTranscriptCache {
         if (raw === null) return null;
         return sourceIndex ? sourceIndex.capture(raw, offset, info) : raw;
       },
+      undefined,
+      questions?.tail,
     );
     const summaryState = sourceIndex?.summaryState ?? createParseState();
     if (!sourceIndex)
@@ -832,6 +836,8 @@ export class ClaudeTranscriptCache {
     const appendFence = parsed.appendFence;
     const after = await stat(filePath);
     if (!sameFileIdentity(stats, after) || after.size < stats.size) return null;
+    if (questions && sameFileSnapshot(stats, after))
+      await questions.publish(filePath).catch(() => undefined);
     const entry: CacheEntry = {
       filePath,
       sourceIndex,

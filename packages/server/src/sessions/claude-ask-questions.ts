@@ -1,4 +1,5 @@
 import type { ClaudeSessionEntry } from "@yep-anywhere/shared";
+import type { Stats } from "node:fs";
 import type { SessionSummary } from "../supervisor/types.js";
 import { isRealUserTurn } from "@yep-anywhere/shared/transcript/messageProjection";
 import { isTaskNotificationMessage } from "@yep-anywhere/shared/transcript/parseTaskNotification";
@@ -19,7 +20,11 @@ import {
   QUESTION_PREVIEW_BYTES,
   type QuestionSummary,
 } from "./open-question-scan.js";
-import { createTailPointQuery, readTranscriptTail } from "./transcript-tail.js";
+import {
+  createTailPointQuery,
+  decodeTranscriptTail,
+  readTranscriptTail,
+} from "./transcript-tail.js";
 
 /** Rows Claude writes as the user that are not the user speaking. */
 const NOT_SPEECH = /^\s*(?:<local-command-|\[Request interrupted by user)/;
@@ -71,6 +76,8 @@ function observe(scan: OpenQuestionScan, entry: ClaudeSessionEntry): void {
     scan.userTurn(visible.text);
 }
 
+const markers = [YA_ASK_MARKER, YA_DONE_MARKER];
+
 /** The `[YA-ASK]` questions still open near the end of a Claude transcript. */
 export const readClaudeAskQuestions = createTailPointQuery<QuestionSummary>({
   name: "claude-open-questions",
@@ -81,18 +88,43 @@ export const readClaudeAskQuestions = createTailPointQuery<QuestionSummary>({
       filePath,
       size,
       QUESTION_PREVIEW_BYTES,
-      [YA_ASK_MARKER, YA_DONE_MARKER],
+      markers,
     );
-    const scan = new OpenQuestionScan();
-    for (let index = lines.length - 1; index >= 0 && !scan.done; index--) {
-      const line = lines[index]!;
-      if (!mayMatter(line)) continue;
-      const entry = parseEntry(line);
-      if (entry) observe(scan, entry);
-    }
-    return scan.result(startOmitted);
+    return scanLines(lines, startOmitted);
   },
 });
+
+function scanLines(lines: string[], startOmitted: boolean) {
+  const scan = new OpenQuestionScan();
+  for (let index = lines.length - 1; index >= 0 && !scan.done; index--) {
+    const line = lines[index]!;
+    if (!mayMatter(line)) continue;
+    const entry = parseEntry(line);
+    if (entry) observe(scan, entry);
+  }
+  return scan.result(startOmitted);
+}
+
+/** Reuse bytes from the first index build. Only the summary survives it. */
+export function collectClaudeQuestionTail(stats: Stats) {
+  const tail = Buffer.alloc(Math.min(stats.size, QUESTION_PREVIEW_BYTES));
+  return {
+    tail,
+    async publish(filePath: string) {
+      await readClaudeAskQuestions(filePath, {
+        stats,
+        compute: () => {
+          const { lines, startOmitted } = decodeTranscriptTail(
+            tail,
+            stats.size > tail.length,
+            markers,
+          );
+          return scanLines(lines, startOmitted);
+        },
+      });
+    },
+  };
+}
 
 /** Adds them to a summary, unless the file went away or changed meanwhile. */
 export async function withAskQuestions(

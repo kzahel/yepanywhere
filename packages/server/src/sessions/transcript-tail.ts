@@ -8,6 +8,7 @@
  * read the whole file. See topics/provider-history-facts.md.
  */
 import { type FileHandle, open, stat } from "node:fs/promises";
+import type { Stats } from "node:fs";
 import { SourceVersionedSingleFlight } from "../lib/sourceVersionedSingleFlight.js";
 
 /** Bytes one latest-state point read may acquire before answering unknown. */
@@ -161,19 +162,26 @@ export async function readTranscriptTail(
       if (bytesRead === 0) break;
       offset += bytesRead;
     }
-    const tail = buffer.subarray(0, offset);
-    if (needle !== undefined) {
-      const needles = typeof needle === "string" ? [needle] : needle;
-      if (needles.length > 0 && !needles.some((part) => tail.includes(part)))
-        return { lines: [], startOmitted: start > 0 };
-    }
-    const lines = tail.toString("utf8").split("\n");
-    // A tail that starts mid-file opens mid-line.
-    if (start > 0) lines.shift();
-    return { lines, startOmitted: start > 0 };
+    return decodeTranscriptTail(buffer.subarray(0, offset), start > 0, needle);
   } finally {
     await file.close();
   }
+}
+
+export function decodeTranscriptTail(
+  tail: Buffer,
+  startOmitted: boolean,
+  needle?: string | readonly string[],
+): TranscriptTail {
+  if (needle !== undefined) {
+    const needles = typeof needle === "string" ? [needle] : needle;
+    if (needles.length > 0 && !needles.some((part) => tail.includes(part)))
+      return { lines: [], startOmitted };
+  }
+  const lines = tail.toString("utf8").split("\n");
+  // A tail that starts mid-file opens mid-line.
+  if (startOmitted) lines.shift();
+  return { lines, startOmitted };
 }
 
 export interface TailPointQueryOptions<Value> {
@@ -197,7 +205,7 @@ export interface TailPointQueryOptions<Value> {
  */
 export function createTailPointQuery<Value>(
   options: TailPointQueryOptions<Value>,
-): (filePath: string) => Promise<Value | undefined> {
+) {
   const flights = new SourceVersionedSingleFlight<string, Value>({
     maxRetainedBytes: options.maxRetainedBytes,
     estimateBytes: options.estimateBytes,
@@ -206,13 +214,21 @@ export function createTailPointQuery<Value>(
   // must not pass for the one the read started on.
   const version = (stats: Awaited<ReturnType<typeof stat>>) =>
     `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}`;
-  return async (filePath) => {
-    const stats = await stat(filePath);
+  return async (
+    filePath: string,
+    // A reader that already acquired the tail can supply it under the same
+    // version fence and retention budget as a standalone point lookup.
+    acquired?: { stats: Stats; compute: () => Value },
+  ): Promise<Value | undefined> => {
+    const stats = acquired?.stats ?? (await stat(filePath));
     const result = await flights.run({
       key: `${options.name}:${stats.dev}:${stats.ino}`,
       sourceVersion: version(stats),
       isCurrent: async (observed) => version(await stat(filePath)) === observed,
-      compute: () => options.compute(filePath, Number(stats.size)),
+      compute: async () =>
+        acquired
+          ? acquired.compute()
+          : options.compute(filePath, Number(stats.size)),
     });
     return result.status === "stale" ? undefined : result.value;
   };

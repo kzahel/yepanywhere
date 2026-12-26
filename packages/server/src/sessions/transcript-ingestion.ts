@@ -192,6 +192,8 @@ export async function readTranscriptFile<T>(
     info: TranscriptLineInfo,
   ) => T | null,
   previous?: TranscriptAppendFence,
+  /** Optional caller-owned suffix of this range, filled from the same reads. */
+  tail?: Buffer,
 ): Promise<TranscriptRange<T>> {
   try {
     const handle = await open(filePath, "r");
@@ -210,6 +212,16 @@ export async function readTranscriptFile<T>(
             );
             if (!bytesRead) break;
             filled += bytesRead;
+          }
+          if (tail) {
+            const from = start + length - tail.length;
+            if (offset + filled > from)
+              buffer.copy(
+                tail,
+                Math.max(0, offset - from),
+                Math.max(0, from - offset),
+                filled,
+              );
           }
           return buffer.subarray(0, filled);
         },
