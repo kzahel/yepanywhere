@@ -10,7 +10,9 @@ import {
   isFleetRefused,
   subscribeFleetEvents,
 } from "../api/fleetInbox";
+import { useOptionalAuth } from "../contexts/AuthContext";
 import { useClientSummarySourceKey } from "../lib/clientSummarySourceKey";
+import { isRemoteClient } from "../lib/connection";
 import { useActingPrincipal } from "./useActingPrincipal";
 import { useVersion } from "./useVersion";
 
@@ -216,10 +218,21 @@ export function useFleetInboxScope(requested: boolean): {
 } {
   const { version } = useVersion();
   const { principal, resolved } = useActingPrincipal();
+  const auth = useOptionalAuth();
+  // `/api/fleet/*` requires an authenticated owner binding (SRP remote session,
+  // desktop token/session, or owner password cookie). Skip probing an open
+  // unauthenticated server so ordinary localhost loads never trigger a 403.
+  const ownerAuthenticated =
+    isRemoteClient() ||
+    (auth !== null &&
+      !auth.isLoading &&
+      auth.isAuthenticated &&
+      (auth.hasDesktopToken || (auth.authEnabled && !auth.authDisabledByEnv)));
   const supported =
     serverHasCapability(version, SERVER_CAPABILITIES.fleetInbox.name) &&
     resolved &&
-    principal.username === null;
+    principal.username === null &&
+    ownerAuthenticated;
   const fleet = useFleetInbox(
     !supported ? "off" : requested ? "live" : "probe",
   );

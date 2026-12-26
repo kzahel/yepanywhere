@@ -26,12 +26,32 @@ const { api, server } = vi.hoisted(() => ({
   server: {
     capabilities: ["fleet-inbox"] as string[],
     username: null as string | null,
+    remoteClient: false,
+    auth: {
+      isLoading: false,
+      isAuthenticated: true,
+      authEnabled: true,
+      authDisabledByEnv: false,
+      hasDesktopToken: false,
+    } as {
+      isLoading: boolean;
+      isAuthenticated: boolean;
+      authEnabled: boolean;
+      authDisabledByEnv: boolean;
+      hasDesktopToken: boolean;
+    } | null,
   },
 }));
 
 vi.mock("../../api/fleetInbox", () => api);
+vi.mock("../../contexts/AuthContext", () => ({
+  useOptionalAuth: () => server.auth,
+}));
 vi.mock("../../lib/clientSummarySourceKey", () => ({
   useClientSummarySourceKey: () => "local",
+}));
+vi.mock("../../lib/connection", () => ({
+  isRemoteClient: () => server.remoteClient,
 }));
 vi.mock("../useVersion", () => ({
   useVersion: () => ({ version: { capabilities: server.capabilities } }),
@@ -73,6 +93,14 @@ beforeEach(() => {
   streams = [];
   server.capabilities = ["fleet-inbox"];
   server.username = null;
+  server.remoteClient = false;
+  server.auth = {
+    isLoading: false,
+    isAuthenticated: true,
+    authEnabled: true,
+    authDisabledByEnv: false,
+    hasDesktopToken: false,
+  };
   api.getFleetInbox.mockReset();
   api.subscribeFleetEvents.mockReset();
   api.subscribeFleetEvents.mockImplementation(
@@ -298,6 +326,29 @@ describe("useFleetInboxScope", () => {
     await waitFor(() => expect(result.current.fleet.unavailable).toBe(true));
     expect(result.current).toMatchObject({ offered: false, active: false });
     expect(result.current.fleet.error).toBeNull();
+  });
+
+  it("asks nothing on an open localhost server without owner auth", () => {
+    server.auth = {
+      isLoading: false,
+      isAuthenticated: true,
+      authEnabled: false,
+      authDisabledByEnv: false,
+      hasDesktopToken: false,
+    };
+    const { result } = renderHook(() => useFleetInboxScope(false));
+    expect(result.current).toMatchObject({ offered: false, active: false });
+    expect(api.getFleetInbox).not.toHaveBeenCalled();
+    expect(api.subscribeFleetEvents).not.toHaveBeenCalled();
+  });
+
+  it("probes in remote client mode even without a local AuthProvider", async () => {
+    server.remoteClient = true;
+    server.auth = null;
+    api.getFleetInbox.mockResolvedValueOnce(snapshot(1));
+    const { result } = renderHook(() => useFleetInboxScope(false));
+    await waitFor(() => expect(result.current.offered).toBe(true));
+    expect(api.getFleetInbox).toHaveBeenCalledTimes(1);
   });
 
   it("falls back to Local when a requested Fleet scope is refused", async () => {
