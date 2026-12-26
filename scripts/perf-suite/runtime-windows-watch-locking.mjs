@@ -24,10 +24,12 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
+import { runOwned } from "./runtime-cleanup.mjs";
 import { openWritable, startWriterProcess } from "./runtime-sqlite-writer.mjs";
 
 const EVENT_LIMIT_MS = 15_000;
 const RUN_LIMIT_MS = 90_000;
+const OUTSIDE_LIMIT_MS = 15_000;
 /** Known outside Windows; there, the checks say whether it is so too. */
 const BUN_MISSES_FILES = !!process.versions.bun && process.platform !== "win32";
 const NOT_QUALIFIED =
@@ -51,13 +53,11 @@ const FILE_OPERATIONS = {
 const runFile = promisify(execFile);
 /** Do one file operation in another process, as a provider would. */
 function outside(operation, file, argument = "") {
-  return runFile(process.execPath, [
-    fileURLToPath(import.meta.url),
-    "--outside",
-    operation,
-    file,
-    argument,
-  ]);
+  return runFile(
+    process.execPath,
+    [fileURLToPath(import.meta.url), "--outside", operation, file, argument],
+    { killSignal: "SIGKILL", timeout: OUTSIDE_LIMIT_MS },
+  );
 }
 
 /** Collects published changes; `next(match)` waits for one, seen or coming. */
@@ -99,7 +99,7 @@ export function createChangeLog(limitMs = EVENT_LIMIT_MS) {
 }
 
 /** Native watch only: no periodic rescan stands in for a missed event. */
-async function checkWatcher({ EventBus, FileWatcher }, root) {
+async function checkWatcher({ EventBus, FileWatcher }, root, own) {
   const watched = path.join(root, "projects 项目");
   const session = path.join(watched, "C--fixture", "session.jsonl");
   mkdirSync(path.dirname(session), { recursive: true });
@@ -120,6 +120,7 @@ async function checkWatcher({ EventBus, FileWatcher }, root) {
       debounceMs: 50,
       onInitialBaseline: resolve,
     });
+    own("the watcher", async () => watcher.stop());
     watcher.start();
   });
   // A system may still be reporting the fixture's own creation, so what an
@@ -136,37 +137,34 @@ async function checkWatcher({ EventBus, FileWatcher }, root) {
     );
   };
   const checked = [];
-  try {
-    await outside("append", session, "second 项目\n");
-    await expect("an append", session);
-    checked.push("append");
-    const added = path.join(path.dirname(session), "added.jsonl");
-    await outside("create", added, "new\n");
-    await expect("a new file", added);
-    checked.push("create");
-    if (BUN_MISSES_FILES) {
-      console.log(
-        "SKIP replace, new directory: gaps/bun-watch-misses-replaced-and-nested-files.md",
-      );
-    } else {
-      await outside("replace", session, "a replacement of another length\n");
-      await expect("an atomic replacement", session);
-      const nested = path.join(watched, "C--later", "nested.jsonl");
-      await outside("create", nested, "in a new directory\n");
-      await expect("a file in a new directory", nested);
-      checked.push("replace", "new directory");
-    }
-    await outside("delete", added);
-    await log.next(
-      "a deletion",
-      ({ changeType, relativePath }) =>
-        changeType === "delete" &&
-        path.normalize(relativePath) === path.relative(watched, added),
+  await outside("append", session, "second 项目\n");
+  await expect("an append", session);
+  checked.push("append");
+  const added = path.join(path.dirname(session), "added.jsonl");
+  await outside("create", added, "new\n");
+  await expect("a new file", added);
+  checked.push("create");
+  if (BUN_MISSES_FILES) {
+    console.log(
+      "SKIP replace, new directory: gaps/bun-watch-misses-replaced-and-nested-files.md",
     );
-    checked.push("delete");
-  } finally {
-    watcher.stop();
+  } else {
+    await outside("replace", session, "a replacement of another length\n");
+    await expect("an atomic replacement", session);
+    const nested = path.join(watched, "C--later", "nested.jsonl");
+    await outside("create", nested, "in a new directory\n");
+    await expect("a file in a new directory", nested);
+    checked.push("replace", "new directory");
   }
+  await outside("delete", added);
+  await log.next(
+    "a deletion",
+    ({ changeType, relativePath }) =>
+      changeType === "delete" &&
+      path.normalize(relativePath) === path.relative(watched, added),
+  );
+  checked.push("delete");
+  watcher.stop();
   // Windows keeps a watched directory from being replaced until it is let go.
   await outside("rename", watched, `${watched}-moved`);
   return [...checked, "release"];
@@ -179,12 +177,13 @@ function seedStore(file, journalMode) {
   database.close();
 }
 
-async function checkLocking({ ProviderSqliteWorkerHost }, root) {
+export async function checkLocking({ ProviderSqliteWorkerHost }, root, own) {
   const wal = path.join(root, "wal 项目.db");
   const rollback = path.join(root, "rollback.db");
   seedStore(wal, "WAL");
   seedStore(rollback, "DELETE");
   const host = new ProviderSqliteWorkerHost({ stallMs: 5_000 });
+  own("the worker host", () => host.close());
   const count = async (file) => {
     const { results } = await host.run({
       op: "batchQuery",
@@ -195,38 +194,39 @@ async function checkLocking({ ProviderSqliteWorkerHost }, root) {
     });
     return results[0].total;
   };
-  const writers = [startWriterProcess(wal), startWriterProcess(rollback)];
-  const [walWriter, rollbackWriter] = writers;
-  try {
-    // YA's kept-open reader must not stop the provider writing, nor see early.
-    assert.equal(await count(wal), 1);
-    await walWriter.run("BEGIN IMMEDIATE; INSERT INTO items VALUES (2)");
-    assert.equal(await count(wal), 1, "an uncommitted row was read");
-    await walWriter.run("COMMIT; PRAGMA wal_checkpoint(TRUNCATE)");
-    assert.equal(await count(wal), 2, "a checkpointed row was missed");
+  const startWriter = (file) => {
+    const writer = startWriterProcess(file);
+    own("an outside writer", () => writer.close());
+    return writer;
+  };
+  const walWriter = startWriter(wal);
+  const rollbackWriter = startWriter(rollback);
 
-    // Without WAL, an exclusive lock fails the read; its end heals the reader.
-    assert.equal(await count(rollback), 1);
-    await rollbackWriter.run("BEGIN EXCLUSIVE; INSERT INTO items VALUES (2)");
-    await assert.rejects(count(rollback), /locked/);
-    await rollbackWriter.run("COMMIT");
-    assert.equal(await count(rollback), 2);
-    assert.equal(host.getStats().workersFailed, 0);
-  } finally {
-    await Promise.all(writers.map((writer) => writer.close()));
+  // YA's kept-open reader must not stop the provider writing, nor see early.
+  assert.equal(await count(wal), 1);
+  await walWriter.run("BEGIN IMMEDIATE; INSERT INTO items VALUES (2)");
+  assert.equal(await count(wal), 1, "an uncommitted row was read");
+  await walWriter.run("COMMIT; PRAGMA wal_checkpoint(TRUNCATE)");
+  assert.equal(await count(wal), 2, "a checkpointed row was missed");
+
+  // Without WAL, an exclusive lock fails the read; its end heals the reader.
+  assert.equal(await count(rollback), 1);
+  await rollbackWriter.run("BEGIN EXCLUSIVE; INSERT INTO items VALUES (2)");
+  await assert.rejects(count(rollback), /locked/);
+  await rollbackWriter.run("COMMIT");
+  assert.equal(await count(rollback), 2);
+  assert.equal(host.getStats().workersFailed, 0);
+  await Promise.all([walWriter.close(), rollbackWriter.close()]);
+
+  // An open handle blocks replacement on Windows; `closePath` must drop it.
+  for (const file of [wal, rollback]) {
+    await host.closePath(file);
+    await outside("rename", file, `${file}.old`);
+    await outside("delete", `${file}.old`);
+    seedStore(file, "WAL");
+    assert.equal(await count(file), 1, "the replacement was not read");
   }
-  try {
-    // An open handle blocks replacement on Windows; `closePath` must drop it.
-    for (const file of [wal, rollback]) {
-      await host.closePath(file);
-      await outside("rename", file, `${file}.old`);
-      await outside("delete", `${file}.old`);
-      seedStore(file, "WAL");
-      assert.equal(await count(file), 1, "the replacement was not read");
-    }
-  } finally {
-    await host.close();
-  }
+  await host.close();
   for (const file of [wal, rollback]) await outside("delete", file);
   return [
     "open transaction",
@@ -248,30 +248,26 @@ async function main() {
     load("watcher/FileWatcher.js"),
     load("storage/provider-sqlite-worker-host.js"),
   ]);
-  const watchdog = setTimeout(() => {
-    console.error(`FAIL did not finish within ${RUN_LIMIT_MS} ms`);
-    process.exit(1);
-  }, RUN_LIMIT_MS);
-  const root = await realpath(
-    await mkdtemp(path.join(tmpdir(), "ya-watch-locking-")),
-  );
   const runtime = process.versions.bun
     ? `Bun ${process.versions.bun}`
     : `Node ${process.versions.node}`;
-  try {
-    const watched = await checkWatcher({ ...bus, ...watcher }, root);
-    console.log(`PASS file watching: ${watched.join(", ")}`);
-    const locked = await checkLocking(storage, root);
-    console.log(`PASS SQLite locking: ${locked.join(", ")}`);
-    console.log(
-      process.platform === "win32"
-        ? `Qualified on Windows with ${runtime}. ${NOT_QUALIFIED}`
-        : `Shared logic passed on ${process.platform} with ${runtime}; this does not qualify Windows. ${NOT_QUALIFIED}`,
+  await runOwned(RUN_LIMIT_MS, async (own) => {
+    const root = await realpath(
+      await mkdtemp(path.join(tmpdir(), "ya-watch-locking-")),
     );
-  } finally {
-    clearTimeout(watchdog);
-    await rm(root, { recursive: true, force: true, maxRetries: 5 });
-  }
+    own("the fixture", () =>
+      rm(root, { recursive: true, force: true, maxRetries: 5 }),
+    );
+    const watched = await checkWatcher({ ...bus, ...watcher }, root, own);
+    console.log(`PASS file watching: ${watched.join(", ")}`);
+    const locked = await checkLocking(storage, root, own);
+    console.log(`PASS SQLite locking: ${locked.join(", ")}`);
+  });
+  console.log(
+    process.platform === "win32"
+      ? `Qualified on Windows with ${runtime}. ${NOT_QUALIFIED}`
+      : `Shared logic passed on ${process.platform} with ${runtime}; this does not qualify Windows. ${NOT_QUALIFIED}`,
+  );
 }
 
 if (process.argv[2] === "--outside") {

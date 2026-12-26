@@ -3,13 +3,15 @@
  * Bun, in this process to seed it or in another to write and lock it.
  */
 import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { createRequire } from "node:module";
 import process from "node:process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { within } from "./runtime-cleanup.mjs";
 
 const requireBuiltin = createRequire(import.meta.url);
+/** Far beyond any statement here: past it the other process is stuck. */
+const WRITER_LIMIT_MS = 10_000;
 
 export function openWritable(file) {
   if (process.versions.bun) {
@@ -23,27 +25,46 @@ export function openWritable(file) {
 /**
  * Start the other process on `file`. `run(sql)` answers once the statements
  * have finished there, so a transaction it leaves open is held until ended.
+ * A process that does not answer or end in time is killed.
  */
-export function startWriterProcess(file) {
-  const child = spawn(
-    process.execPath,
-    [fileURLToPath(import.meta.url), "--writer", file],
-    { stdio: ["pipe", "pipe", "inherit"] },
-  );
+export function startWriterProcess(
+  file,
+  {
+    command = [fileURLToPath(import.meta.url), "--writer", file],
+    limitMs = WRITER_LIMIT_MS,
+  } = {},
+) {
+  const child = spawn(process.execPath, command, {
+    stdio: ["pipe", "pipe", "inherit"],
+  });
   const lines = createInterface({ input: child.stdout })[
     Symbol.asyncIterator
   ]();
-  const exited = once(child, "exit");
+  const exited = new Promise((resolve) => {
+    child.once("exit", resolve);
+    child.once("error", resolve);
+  });
+  // Writing to a process that has ended is reported by the read that follows.
+  child.stdin.on("error", () => {});
+  const orKill = async (label, promise) => {
+    try {
+      return await within(limitMs, label, promise);
+    } catch (error) {
+      child.kill("SIGKILL");
+      throw error;
+    }
+  };
   return {
+    child,
     async run(sql) {
       child.stdin.write(`${JSON.stringify(sql)}\n`);
-      const { value, done } = await lines.next();
+      const { value, done } = await orKill("The writer", lines.next());
       if (done) throw new Error("The writer process ended early");
       if (value !== "done") throw new Error(`The writer failed: ${value}`);
     },
     async close() {
       child.stdin.end();
-      await exited;
+      await orKill("The writer's exit", exited);
     },
   };
 }

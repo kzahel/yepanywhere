@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,7 +9,11 @@ import {
   settleAnswers,
 } from "./runtime-provider-sqlite-parity.mjs";
 import { openWritable, startWriterProcess } from "./runtime-sqlite-writer.mjs";
-import { createChangeLog } from "./runtime-windows-watch-locking.mjs";
+import { runOwned } from "./runtime-cleanup.mjs";
+import {
+  checkLocking,
+  createChangeLog,
+} from "./runtime-windows-watch-locking.mjs";
 
 const inTemporaryDirectory = async (operation) => {
   const root = await mkdtemp(path.join(tmpdir(), "runtime-checks-"));
@@ -71,3 +76,76 @@ test("a change is found whether it came before or after the wait", async () => {
     /c was not reported in 10 ms/,
   );
 });
+
+test("a writer that stops answering is killed, not waited for", () =>
+  inTemporaryDirectory(async (root) => {
+    const writer = startWriterProcess(path.join(root, "store.db"), {
+      command: ["-e", "setInterval(() => {}, 1_000)"],
+      limitMs: 200,
+    });
+    await assert.rejects(writer.run("SELECT 1"), /The writer did not finish/);
+    if (writer.child.exitCode === null && writer.child.signalCode === null)
+      await once(writer.child, "exit");
+    assert.notEqual(writer.child.signalCode, null);
+  }));
+
+test("whatever a check opened is closed, newest first, however it ends", async () => {
+  const outcomes = {
+    "it failed": async () => {
+      throw new Error("it failed");
+    },
+    "did not finish within 50 ms": () => new Promise(() => {}),
+  };
+  for (const [reason, end] of Object.entries(outcomes)) {
+    const closed = [];
+    await assert.rejects(
+      runOwned(50, (own) => {
+        own("the root", async () => closed.push("root"));
+        own("a broken one", async () => {
+          closed.push("broken");
+          throw new Error("would not close");
+        });
+        own("the host", async () => closed.push("host"));
+        return end();
+      }),
+      (error) =>
+        error.message.includes(reason) &&
+        error.message.includes("would not close"),
+    );
+    assert.deepEqual(closed, ["host", "broken", "root"]);
+  }
+  assert.equal(await runOwned(50, async () => "answer"), "answer");
+});
+
+test("a failed locking assertion still closes its host and writers", () =>
+  inTemporaryDirectory(async (root) => {
+    let closed = 0;
+    class MiscountingHost {
+      async run() {
+        return { results: [{ total: 99 }] };
+      }
+      async close() {
+        closed += 1;
+      }
+    }
+    const owned = [];
+    await assert.rejects(
+      runOwned(10_000, (own) =>
+        checkLocking(
+          { ProviderSqliteWorkerHost: MiscountingHost },
+          root,
+          (label, close) => {
+            owned.push(label);
+            own(label, close);
+          },
+        ),
+      ),
+      /99/,
+    );
+    assert.equal(closed, 1);
+    assert.deepEqual(owned, [
+      "the worker host",
+      "an outside writer",
+      "an outside writer",
+    ]);
+  }));
