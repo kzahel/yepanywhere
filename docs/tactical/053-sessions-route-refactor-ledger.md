@@ -1,6 +1,6 @@
 # Sessions Route Refactor Ledger
 
-Status: Dormant again, 2026-12-24, after doc 058 rows 1.4 and 1.5 (below).
+Status: Dormant again, 2026-12-26, after the rewind command extraction.
 
 On 2026-11-06 the maintainer revived the session-detail
 read routes (doc 058 row 1.2) and they landed as SRR-014, which moved the
@@ -111,6 +111,20 @@ boundaries, not necessarily fewer total repository lines.
 - `dropped`: no longer worth tracking.
 
 ## Refactor Items
+
+### SRR-032: Share the rewind command across session entry points
+
+Done 2026-12-26. Moved provider resolution, the transcript bound, turn
+and cut resolution, `rewindSessionToCut` and `runRewindCommand` into
+`packages/server/src/routes/session-rewind-command.ts`. The factory
+receives the route dependencies and the existing restart-source loader.
+HTTP parsing, route registration and runner installation stay in place.
+
+Tier 1 covers the move with the shared build, server type check, formatting,
+lint and the rewind orchestration suite. The suite exercises the real reader
+and metadata store through both routes and registered runners. No route
+mounts or provider calls changed, so these checks replace the broader
+workspace and browser suites for this extraction.
 
 ### SRR-031: Register Mode, Process And Input Routes From Their Own Module
 
