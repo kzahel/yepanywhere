@@ -13,7 +13,7 @@ import { openAdmittedFileSnapshot } from "../routes/mutable-file-cache.js";
 import {
   cachedLinkedSite,
   MAX_LINKED_DOCUMENT_BYTES,
-  readLinkedDocument,
+  inspectAdmittedFile,
 } from "../utils/linkedSiteCache.js";
 import { fileBytesResponse } from "./fileResponse.js";
 import type { ArtifactVhostSite } from "./vhosts.js";
@@ -224,13 +224,15 @@ export async function linkedVhostSite(
   return cachedLinkedSite(
     `vhost:${policy.discovery}:${projectRoot ?? ""}`,
     rootPath,
-    async (path, document) => {
+    async (path, document, keepUncached) => {
       const allowed = await policy.resolveAllowedFilePath(path);
-      if (!allowed.ok) return null;
-      const { resolvedPath, stats } = allowed.file;
-      if (projectRoot && !isPathInsideDirectory(resolvedPath, projectRoot))
+      if (
+        allowed.ok &&
+        projectRoot &&
+        !isPathInsideDirectory(allowed.file.resolvedPath, projectRoot)
+      )
         return null;
-      return document ? await readLinkedDocument(resolvedPath, stats.size) : {};
+      return inspectAdmittedFile(allowed, document, keepUncached);
     },
   );
 }

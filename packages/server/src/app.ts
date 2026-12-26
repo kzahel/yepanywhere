@@ -188,6 +188,8 @@ export function createApp(options: AppOptions): AppResult {
     const dispatched = await artifactServer?.dispatchHost(
       c.req.raw,
       c.env?.incoming?.socket?.remoteAddress,
+      undefined,
+      "local",
     );
     if (dispatched) return dispatched;
     if (
@@ -586,6 +588,7 @@ export function createApp(options: AppOptions): AppResult {
     await rendezDraftDelivery?.close();
     await rendezWatch?.close();
     await projectApps.close();
+    await artifactDelivery.artifactAssociation.dispose();
     await projectAppStore.close();
     await templateCreations.close();
     await legacyRetirement;

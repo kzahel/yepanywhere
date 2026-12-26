@@ -1,4 +1,4 @@
-import type { Stats } from "node:fs";
+import { constants, type Stats } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { openedFileStream } from "../artifacts/openedFileStream.js";
 
@@ -30,8 +30,21 @@ export async function openMutableFileSnapshot(
   }
 }
 
+/** A resolved path names no link, and what replaced the file must not block. */
+const RESOLVED_FILE_FLAGS =
+  constants.O_RDONLY |
+  (process.platform === "win32"
+    ? 0
+    : constants.O_NOFOLLOW | constants.O_NONBLOCK);
+
 /** What tells one file on disk from another that has taken its name. */
 export type AdmittedFileIdentity = Pick<Stats, "dev" | "ino">;
+
+/** A file as a path policy admitted it. */
+export interface AdmittedFile {
+  resolvedPath: string;
+  stats: Stats;
+}
 
 export function isSameFile(
   left: AdmittedFileIdentity,
@@ -44,15 +57,22 @@ export function isSameFile(
  * Open exactly the file a path policy admitted, or null when that path no
  * longer names it. The name is not enough: it can be repointed after the check.
  */
-export async function openAdmittedFileSnapshot(file: {
-  resolvedPath: string;
-  stats: AdmittedFileIdentity;
-}): Promise<MutableFileSnapshot | null> {
+export async function openAdmittedFileSnapshot(
+  file: AdmittedFile,
+): Promise<MutableFileSnapshot | null> {
   let snapshot: MutableFileSnapshot | null;
   try {
-    snapshot = await openMutableFileSnapshot(file.resolvedPath);
+    snapshot = await openMutableFileSnapshot(file.resolvedPath, (path) =>
+      open(path, RESOLVED_FILE_FLAGS),
+    );
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    // ELOOP: a link took the name of the resolved file.
+    if (
+      ["ELOOP", "ENOENT", "ENOTDIR"].includes(
+        (error as NodeJS.ErrnoException).code ?? "",
+      )
+    )
+      return null;
     throw error;
   }
   if (!snapshot || isSameFile(snapshot.stats, file.stats)) return snapshot;

@@ -71,7 +71,7 @@ interface ArtifactDeliveryMountDeps {
  * Builds the artifact server and project app runtime, and mounts the routes
  * that serve through them: previews, project apps, vhosts, artifact files,
  * session-scoped local files and file edits. The caller closes the previews,
- * the project apps and the server.
+ * the project apps, the artifact association and the server.
  */
 export function mountArtifactDeliveryRoutes(
   app: Hono<{ Bindings: HttpBindings }>,
@@ -203,6 +203,10 @@ export function mountArtifactDeliveryRoutes(
       policy: localResourcePathPolicy,
     }),
   );
+  const artifactAssociation = createArtifactAssociation({
+    scanner,
+    store: projectAppStore,
+  });
   app.route(
     "/api",
     createArtifactRoutes({
@@ -211,10 +215,7 @@ export function mountArtifactDeliveryRoutes(
       settings: options.serverSettingsService,
       locked: options.artifacts !== undefined,
       writer: artifactConfigWriter,
-      onArtifactCreated: createArtifactAssociation({
-        scanner,
-        store: projectAppStore,
-      }),
+      onArtifactCreated: artifactAssociation.associate,
     }),
   );
   app.route(
@@ -252,5 +253,11 @@ export function mountArtifactDeliveryRoutes(
   app.route("/api", createVhostAppRoutes(vhostAppControl));
   app.route("/api", createVhostAccessRoutes(artifactServer));
   app.route("/api", createVhostOauthRoutes(artifactServer));
-  return { artifactServer, sessionPathScope, artifactPreviews, projectApps };
+  return {
+    artifactServer,
+    artifactAssociation,
+    sessionPathScope,
+    artifactPreviews,
+    projectApps,
+  };
 }

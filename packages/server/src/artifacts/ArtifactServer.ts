@@ -16,7 +16,11 @@ import {
   type LocalResourcePathPolicy,
 } from "../routes/local-resource-policy.js";
 import { openAdmittedFileSnapshot } from "../routes/mutable-file-cache.js";
-import { validateArtifactConfig, type ArtifactConfig } from "./config.js";
+import {
+  hasPublicIngress,
+  validateArtifactConfig,
+  type ArtifactConfig,
+} from "./config.js";
 import {
   deletableDirectory,
   GrantStore,
@@ -137,10 +141,17 @@ export interface ProjectAppDispatcher {
 
 const MAX_SESSION_APPS = 256;
 
+/**
+ * Which listener took a request, as its owner states it: `local` for YA's main
+ * one, `public` for the artifact listener a tunnel or proxy reaches. The
+ * request's own headers cannot say.
+ */
+type ArtifactIngress = "local" | "public";
+
 export class ArtifactServer {
   readonly vhostAccess: VhostAccess;
   readonly vhostOauth: VhostOauth;
-  readonly app = new Hono();
+  readonly app = new Hono<{ Bindings: { ingress?: ArtifactIngress } }>();
   /** Expired grants are deleted on access and on each new grant; revoked ones at once. */
   private readonly grants = new Map<string, Grant>();
   /** Bounded by `MAX_SESSION_APPS`. */
@@ -285,8 +296,9 @@ export class ArtifactServer {
       if (!isPathInsideDirectory(canonical, grant.root)) return c.notFound();
       const policy = this.policyFor(
         // The reader chooses the Host header, so it can only narrow what the
-        // grant was made for.
+        // grant and the listener allow.
         grant.audience === "local" &&
+          c.env?.ingress === "local" &&
           this.isLocalHost(c.req.header("Host") ?? new URL(c.req.url).host)
           ? "local"
           : "public",
@@ -414,7 +426,7 @@ export class ArtifactServer {
   }
 
   private shouldListen(config = this.config): boolean {
-    return Boolean(config.publicOrigin) || Boolean(config.vhostPublicRoot);
+    return hasPublicIngress(config);
   }
 
   private registerHosts(config: ArtifactConfig): void {
@@ -534,10 +546,12 @@ export class ArtifactServer {
     return matched ? this.sessionApps.get(matched.name) : undefined;
   }
 
+  /** Unless its caller vouches for a `local` ingress, a request is public. */
   async dispatchHost(
     request: Request,
     clientAddress?: string,
     proxy = proxyLoopbackVhost,
+    ingress: ArtifactIngress = "public",
   ): Promise<Response | null> {
     const host = request.headers.get("host") ?? new URL(request.url).host;
     const callback = await this.vhostOauth.callback(request);
@@ -656,7 +670,7 @@ export class ArtifactServer {
           ? this.projectAppDelivery.dispatchPath(request, token, proxy)
           : new Response("No app WebSocket target", { status: 404 });
       }
-      return this.app.fetch(request);
+      return this.app.fetch(request, { ingress });
     }
     return null;
   }
@@ -764,17 +778,23 @@ export class ArtifactServer {
 
   async createGrant(
     filePath: string,
-    audience: "local" | "public",
+    requestedAudience: "local" | "public",
     owned?: boolean,
     declaredRoot?: string,
   ) {
     await this.ready;
     const origin =
-      audience === "local" ? this.config.localOrigin : this.config.publicOrigin;
+      requestedAudience === "local"
+        ? this.config.localOrigin
+        : this.config.publicOrigin;
     if (!origin)
       throw new HTTPException(409, {
-        message: `No ${audience} artifact origin configured`,
+        message: `No ${requestedAudience} artifact origin configured`,
       });
+    // A local origin that is also the public one has no local reader.
+    const audience = this.isLocalHost(new URL(origin).host)
+      ? "local"
+      : "public";
     const allowed =
       await this.policyFor(audience).resolveAllowedFilePath(filePath);
     if (!allowed.ok)

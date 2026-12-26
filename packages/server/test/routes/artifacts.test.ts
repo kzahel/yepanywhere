@@ -3,6 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { ArtifactServer } from "../../src/artifacts/ArtifactServer.js";
+import { createArtifactAssociation } from "../../src/routes/artifact-association.js";
 import { createArtifactRoutes } from "../../src/routes/artifacts.js";
 import { createLocalResourcePathPolicy } from "../../src/routes/local-resource-policy.js";
 import { createApp } from "../setup/create-app.js";
@@ -59,6 +60,41 @@ it("grants the same home-relative HTML file with or without project context", as
         );
       }
     }
+  } finally {
+    await server.close();
+  }
+});
+
+it("returns a link whose artifact could not be filed under a project", async () => {
+  directory = await mkdtemp(join(tmpdir(), "ya-artifact-test-"));
+  const path = join(directory, "index.html");
+  await writeFile(path, "<h1>Page</h1>");
+  const server = new ArtifactServer(
+    { port: 4402, localOrigin: "http://artifacts.localhost:4402" },
+    createLocalResourcePathPolicy({ allowedPaths: [directory] }),
+  );
+  const { associate } = createArtifactAssociation({
+    scanner: {
+      getProject: async () => null,
+      listSettledProjects: () => Promise.reject(new Error("no discovery")),
+      readRetainedProjects: () => Promise.reject(new Error("no saved list")),
+    },
+    store: { associate: vi.fn() },
+  });
+  const routes = createArtifactRoutes({
+    server,
+    scanner: { getProject: async () => null },
+    locked: true,
+    onArtifactCreated: associate,
+  });
+  try {
+    const response = await routes.request("/artifacts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path, audience: "local" }),
+    });
+    expect(response.status).toBe(200);
+    expect((await response.json()).url).toContain("/index.html");
   } finally {
     await server.close();
   }

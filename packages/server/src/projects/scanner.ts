@@ -137,6 +137,18 @@ function withProviderSessionCounts(project: Project): Project {
   };
 }
 
+/**
+ * How often a settled read tries again when the stores changed while the last
+ * pass read them. Steady writes must not hold a reader forever.
+ */
+const MAX_SETTLING_PASSES = 5;
+
+/** `complete` is false if a project might exist that `projects` lacks. */
+export interface SettledProjects {
+  projects: Pick<Project, "id" | "path">[];
+  complete: boolean;
+}
+
 export class ProjectScanner {
   private projectsDir: string;
   private codexSessionsDir: string;
@@ -288,24 +300,32 @@ export class ProjectScanner {
 
   /**
    * The projects discovery confirms now, for deciding what a reader YA has not
-   * authenticated may open. `listProjects` is a display list: after a failed
-   * catalog refresh it still shows the saved rows. Here those rows count only
-   * once this process has read the provider stores itself, and the home folder
+   * authenticated may open, or what to keep. `listProjects` is a display list:
+   * after a failed catalog refresh it still shows the saved rows. Here those
+   * rows count only once this process has read every change in the provider
+   * stores itself; without them the list is not `complete`. The home folder
    * listed when nothing is found is no project.
    */
-  async listSettledProjects(): Promise<Pick<Project, "id" | "path">[]> {
-    // The file scan can report a change the catalog must then read, and the
-    // wait for the catalog can outlast the scan.
-    await this.getSnapshot();
-    await this.catalogProjects?.read(true);
-    const base = await this.getSnapshot();
-    const verified = this.catalogProjects?.peek().verified ?? false;
-    const { projects } = verified ? this.joinedSnapshot(base) : base;
-    return projects.filter(
-      (project) =>
-        !isHomeFallbackProject(project) &&
-        !this.isHiddenProjectPath(project.path),
-    );
+  async listSettledProjects(): Promise<SettledProjects> {
+    // The file scan can report a change the catalog must then read.
+    let base = await this.getSnapshot();
+    let complete = !this.catalogProjects;
+    for (let pass = 0; !complete && pass < MAX_SETTLING_PASSES; pass++) {
+      const view = await this.catalogProjects?.read(true);
+      // The wait for the catalog can outlast the scan.
+      base = await this.getSnapshot();
+      complete = this.catalogProjects?.peek().verified ?? false;
+      if (view?.refreshError) break;
+    }
+    const { projects } = complete ? this.joinedSnapshot(base) : base;
+    return {
+      projects: projects.filter(
+        (project) =>
+          !isHomeFallbackProject(project) &&
+          !this.isHiddenProjectPath(project.path),
+      ),
+      complete,
+    };
   }
 
   /** Catalog production reads only the file-scanner layer, never its own projection. */

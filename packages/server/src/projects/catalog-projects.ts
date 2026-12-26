@@ -26,8 +26,8 @@ export interface CatalogProjectsView {
   refreshing?: boolean;
   refreshError?: string;
   /**
-   * The provider stores were read in full by this process, and no read has
-   * failed since. Absent for rows only a saved catalog vouches for.
+   * This process has read the provider stores in full, and no change or failure
+   * since is still unread. Absent for rows only a saved catalog vouches for.
    */
   verified?: boolean;
 }
@@ -254,8 +254,14 @@ export function catalogProjectFor(
   }
 }
 
-/** The home folder file discovery lists when it finds no project at all. */
-export function isHomeFallbackProject(project: Project): boolean {
+/**
+ * The home folder file discovery lists when it finds no project at all. It is
+ * somewhere to start a session, not evidence that the folder may be read.
+ */
+export function isHomeFallbackProject(
+  project: Pick<Project, "path"> &
+    Partial<Pick<Project, "lastActivity" | "sessionCount">>,
+): boolean {
   return (
     project.path === homedir() &&
     project.sessionCount === 0 &&

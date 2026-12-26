@@ -354,7 +354,7 @@ export function mountPublicShareRoutes(
     const publicShareDeps = {
       publicShareService: options.publicShareService,
       listProjectRoots: async () =>
-        (await scanner.listSettledProjects()).map((project) => project.path),
+        (await scanner.listSettledProjects()).projects.map(({ path }) => path),
       loadSession: loadPublicShareSession,
       loadCompleteSession: loadCompletePublicShareSession,
       projectDisplayName,

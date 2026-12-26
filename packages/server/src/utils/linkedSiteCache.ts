@@ -1,9 +1,14 @@
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import {
   type LinkedSite,
   type LinkedSiteInspector,
   walkLinkedSite,
 } from "@yep-anywhere/shared";
+import {
+  type AdmittedFile,
+  openAdmittedFileSnapshot,
+} from "../routes/mutable-file-cache.js";
+import { readFileHandleBounded } from "./projectFileAccess.js";
 import { createLruMap, refreshLruMap } from "../lib/lruCollections.js";
 
 /** How long a walk is reused before the files it inspected are rechecked. */
@@ -20,19 +25,28 @@ interface CachedLinkedSite {
   stamps: Map<string, string>;
 }
 
+/**
+ * A walk's inspector, which calls `keepUncached` when its answer may differ
+ * next time though the file does not, as while project discovery is failing.
+ */
+type CachedSiteInspector = (
+  ...args: [...Parameters<LinkedSiteInspector>, keepUncached: () => void]
+) => ReturnType<LinkedSiteInspector>;
+
 /** Least recently used first, bounded to `MAX_CACHED_SITES` walks. */
 const linkedSites = createLruMap<string, CachedLinkedSite>();
 
 /**
  * Everything `rootPath` links to (`walkLinkedSite`), reused for a moment and
  * then for as long as no file the walk inspected has changed, appeared or
- * disappeared. `scope` separates walks whose inspectors differ, such as a
+ * disappeared. A walk an inspector asked to keep uncached is not reused at
+ * all. `scope` separates walks whose inspectors differ, such as a
  * file vhost's and a public file share's.
  */
 export async function cachedLinkedSite(
   scope: string,
   rootPath: string,
-  inspect: LinkedSiteInspector,
+  inspect: CachedSiteInspector,
 ): Promise<LinkedSite> {
   const key = `${scope}\0${rootPath}`;
   const cached = linkedSites.get(key);
@@ -47,10 +61,14 @@ export async function cachedLinkedSite(
     return cached.site;
   }
   const stamps = new Map<string, string>();
+  let reusable = true;
   const site = await walkLinkedSite(rootPath, async (path, document) => {
     stamps.set(path, await fileStamp(path));
-    return inspect(path, document);
+    return inspect(path, document, () => {
+      reusable = false;
+    });
   });
+  if (!reusable) return site;
   refreshLruMap(linkedSites, key, { site, checkedAt: now, stamps });
   for (const oldest of linkedSites.keys()) {
     if (linkedSites.size <= MAX_CACHED_SITES) break;
@@ -60,22 +78,55 @@ export async function cachedLinkedSite(
 }
 
 /**
- * A walk inspector's answer for the document at `path`: its text when it is
- * at most `MAX_LINKED_DOCUMENT_BYTES`, else no content, so it is served but
- * not followed.
+ * A walk inspector's answer for a document a path policy admitted: its text
+ * when it is at most `MAX_LINKED_DOCUMENT_BYTES`, else no content, so it is
+ * served but not followed. Null when the path no longer names that file.
  */
-export async function readLinkedDocument(
-  path: string,
-  size: number,
-): Promise<{ content?: string }> {
-  if (size > MAX_LINKED_DOCUMENT_BYTES) return {};
+async function readLinkedDocument(
+  file: AdmittedFile,
+): Promise<{ content?: string } | null> {
+  if (file.stats.size > MAX_LINKED_DOCUMENT_BYTES) return {};
   try {
-    return { content: await readFile(path, "utf8") };
+    const opened = await openAdmittedFileSnapshot(file);
+    if (!opened) return null;
+    try {
+      const content = await readFileHandleBounded(
+        opened.handle,
+        MAX_LINKED_DOCUMENT_BYTES,
+      );
+      return content ? { content: content.toString("utf8") } : {};
+    } finally {
+      await opened.handle.close();
+    }
   } catch (error) {
     // Still served; its links just are not followed.
-    console.warn(`[LinkedSite] Cannot read ${path} for links`, error);
+    console.warn(
+      `[LinkedSite] Cannot read ${file.resolvedPath} for links`,
+      error,
+    );
     return {};
   }
+}
+
+/**
+ * An inspector's answer for a file outside any project descriptor, from what
+ * the local file policy says of it.
+ */
+export async function inspectAdmittedFile(
+  allowed:
+    | { ok: true; file: AdmittedFile }
+    | { ok: false; provisional?: boolean },
+  document: boolean,
+  keepUncached: () => void,
+): Promise<{ content?: string } | null> {
+  if (!allowed.ok) {
+    if (allowed.provisional) keepUncached();
+    return null;
+  }
+  if (!document) return {};
+  const read = await readLinkedDocument(allowed.file);
+  if (!read) keepUncached();
+  return read;
 }
 
 async function fileStamp(path: string): Promise<string> {

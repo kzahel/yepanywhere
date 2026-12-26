@@ -688,12 +688,15 @@ project app reservations cannot be replaced by a file-address claim.
 Also refused is a new row named
 `localhost`, `artifacts`, `relay`, `www`, `ya`, one starting `app-` or
 `sbx-`, or one whose public hostname is YA's own client or artifact host.
-A claim or save that publishes a new path, or a new name for one, is refused
-unless its readers [may be served that path](media-rendering-and-routing.md).
+A claim or save that publishes a new path, or a new name for one, or opens an
+existing row to more readers, is refused unless they
+[may be served that path](media-rendering-and-routing.md). A row is opened by
+becoming public, losing its password, changing the project it is confined to, or
+gaining a public address, as every row does when the public root changes.
 That check can wait for discovery without holding up other changes: a claim is
 then applied to the current configuration, and a whole-configuration save is
-refused if another change was saved meanwhile. Rows already published are not
-checked again on saving; every read checks them.
+refused if another change was saved meanwhile. Other rows are not checked again
+on saving; every read checks them.
 File rows are saved in a separate `vhostSites` list; a save that omits the
 list keeps it, so a client or server predating file rows never drops or
 misreads one. Releasing a row rotates its app-link generation, so a later
@@ -1075,11 +1078,14 @@ also refused outright. Native named Tauri origins keep their existing rules.
 
 Admission authorizes the selected HTML file's containing directory, subject to
 the current file-access allow-set on every read. A link made for the local
-audience and opened on the local origin may use projects already known while
-discovery runs. Any other, and a published file address, uses only
-[projects discovery confirms](media-rendering-and-routing.md). A grant records
-its audience, because the reader chooses the `Host` header; a grant saved before
-that is treated as public, and a link is never reused for the other audience.
+audience, opened on the local origin through YA's main listener, may use projects
+already known while discovery runs. Any other, and a published file address, uses
+only [projects discovery confirms](media-rendering-and-routing.md). The reader
+chooses the `Host` header, so a grant records its audience and the main listener
+vouches for what it dispatches; the artifact listener, which a tunnel reaches,
+is always public. A grant saved without an audience is treated as public, a link
+is never reused for the other audience, and where both origins are the same host
+every link is public.
 A folder is checked before YA redirects to it. Relative traversal, hidden
 path components, and symlinks escaping that directory are rejected. A random
 256-bit bearer URL permits reads for the configured lifetime or until revocation

@@ -24,7 +24,7 @@ import { canonicalizeManagedAttachmentPath } from "../uploads/attachmentAccess.j
 import {
   cachedLinkedSite,
   MAX_LINKED_DOCUMENT_BYTES,
-  readLinkedDocument,
+  inspectAdmittedFile,
 } from "../utils/linkedSiteCache.js";
 import {
   openProjectRelativeFile,
@@ -432,17 +432,13 @@ async function linkedFileShareSite(
   return await cachedLinkedSite(
     "public-file-share",
     resolveSharePath(root, fileShare.path, flavor).replaceAll("\\", "/"),
-    async (path, document) => {
+    async (path, document, keepUncached) => {
       if (!isPathInsideDirectory(path, root)) {
         const allowed =
           await deps.localFilePolicy?.resolveAllowedFilePath(path);
-        if (!allowed?.ok) return null;
-        return document
-          ? await readLinkedDocument(
-              allowed.file.resolvedPath,
-              allowed.file.stats.size,
-            )
-          : {};
+        return allowed
+          ? inspectAdmittedFile(allowed, document, keepUncached)
+          : null;
       }
       const opened = await openProjectRelativeFile(
         root,

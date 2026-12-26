@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { Hono } from "hono";
 import { registerArtifactGrantCheck } from "./artifact-grant-check.js";
 import type { ArtifactServer } from "../artifacts/ArtifactServer.js";
+import { getLogger } from "../logging/logger.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { ServerSettingsService } from "../services/ServerSettingsService.js";
 import { expandHomePath } from "../utils/expandHomePath.js";
@@ -60,11 +61,19 @@ export function createArtifactRoutes(options: {
       audience,
       owned as boolean | undefined,
     );
-    if (options.onArtifactCreated)
-      await options.onArtifactCreated(
-        await options.server.resolveSourceUrl(grant.url),
-        canonicalProjectId,
+    try {
+      if (options.onArtifactCreated)
+        await options.onArtifactCreated(
+          await options.server.resolveSourceUrl(grant.url),
+          canonicalProjectId,
+        );
+    } catch (error) {
+      // The link works; only its project's list of artifacts lacks it.
+      getLogger().warn(
+        { event: "artifact_association_failed", err: error },
+        "ARTIFACTS: could not file an artifact under its project",
       );
+    }
     return c.json(grant);
   });
   registerArtifactGrantCheck(routes, options.server);

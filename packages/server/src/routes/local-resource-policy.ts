@@ -2,6 +2,7 @@ import type { Stats } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import * as path from "node:path";
 import { normalizeWindowsDrivePathname } from "@yep-anywhere/shared";
+import { isHomeFallbackProject } from "../projects/catalog-projects.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 
 /**
@@ -31,6 +32,11 @@ interface LocalResourceFile {
 interface LocalResourceFileError {
   error: string;
   status: 400 | 403 | 404;
+  /**
+   * Set when discovery could not vouch for every project: a retry may be
+   * allowed though nothing about the path has changed.
+   */
+  provisional?: boolean;
 }
 
 type LocalResourceRefusal = LocalResourceFileError & { ok: false };
@@ -214,6 +220,8 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     if (!projectsIncluded()) return [];
     const projectPaths = await Promise.all(
       projects.map(async (project) => {
+        // Reading the home folder is its own setting.
+        if (isHomeFallbackProject(project)) return null;
         try {
           return await realpath(project.path);
         } catch {
@@ -292,7 +300,8 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
    * `retained` accepts on a project already known, and waits for complete
    * discovery only before refusing. `settled` takes only projects discovery
    * confirms, never one a saved list alone names. Both take a configured folder
-   * without reading projects at all.
+   * without reading projects at all. A refusal made while the project list is
+   * known to lack some is marked `provisional`.
    */
   async function admit<T extends { ok: true }>(
     discovery: ProjectDiscoveryEvidence,
@@ -311,10 +320,20 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     }
     if (!projectsIncluded()) return NOT_ALLOWED;
 
+    let provisional = false;
     const projectRoots = await getProjectAllowedPaths(
       discovery === "settled"
-        ? async (scanner) => (await scanner.listSettledProjects?.()) ?? []
-        : (scanner) => scanner.listProjects(),
+        ? async (scanner) => {
+            const settled = await scanner.listSettledProjects?.();
+            provisional = settled?.complete === false;
+            return settled?.projects ?? [];
+          }
+        : async (scanner) => {
+            const projects = await scanner.listProjects();
+            const view = await scanner.readRetainedProjects?.();
+            provisional = !!view && (!view.complete || !!view.refreshError);
+            return projects;
+          },
     );
     // Discovery can take minutes, long enough for a setting to change or a
     // link to be repointed: judge by the folders allowed now, and return what
@@ -322,9 +341,8 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     const roots = [...projectRoots, ...(await getConfiguredAllowedPaths())];
     const current = await locate();
     if (!current.ok) return current;
-    return roots.some((root) => contains(current, root))
-      ? current
-      : NOT_ALLOWED;
+    if (roots.some((root) => contains(current, root))) return current;
+    return provisional ? { ...NOT_ALLOWED, provisional } : NOT_ALLOWED;
   }
 
   async function locateFile(

@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ArtifactServer } from "../artifacts/ArtifactServer.js";
 import {
+  hasPublicIngress,
   validateArtifactConfig,
   type ArtifactConfig,
 } from "../artifacts/config.js";
@@ -14,14 +15,27 @@ export interface ArtifactConfigWriterOptions {
   locked: boolean;
 }
 
-/** Rows that publish a path the current configuration does not. */
+/**
+ * Rows that publish a path the current configuration does not, or to more
+ * readers: without a link or password it needed, outside the project it was
+ * confined to, or at a public address it did not have.
+ */
 function newlyPublished(config: ArtifactConfig, current: ArtifactConfig) {
-  return (config.vhostSites ?? []).filter(
-    ({ name, path }) =>
-      !current.vhostSites?.some(
-        (site) => site.name === name && site.path === path,
-      ),
-  );
+  const newAddress =
+    (hasPublicIngress(config) && !hasPublicIngress(current)) ||
+    (config.vhostPublicRoot !== undefined &&
+      config.vhostPublicRoot !== current.vhostPublicRoot);
+  return (config.vhostSites ?? []).filter((next) => {
+    const site = current.vhostSites?.find((row) => row.name === next.name);
+    return (
+      newAddress ||
+      !site ||
+      site.path !== next.path ||
+      site.projectRoot !== next.projectRoot ||
+      (next.public &&
+        (!site.public || (site.passwordHash && !next.passwordHash)))
+    );
+  });
 }
 
 /**

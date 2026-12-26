@@ -1278,20 +1278,32 @@ edit and search:
 - A malformed or missing path is reported as such without waiting.
 
 Readers YA has not authenticated get no such shortcut: a link a public file
-share follows out of its project, an artifact link made for the public or opened
-on the public origin, and a published file address wait for discovery. A
+share follows out of its project, a published file address, and any artifact read
+except a local link opened through YA's main listener wait for discovery. A
 configured folder still opens without waiting. In code these take the policy's
 `settled` form, which differs in three ways:
 
 - **Only confirmed projects count.** It reads
   `ProjectScanner.listSettledProjects`, not `listProjects`. After a failed
-  catalog refresh the latter still shows projects only the saved catalog names;
-  the former drops them until this process has read those provider stores in
-  full. It also leaves out the home folder listed when no project is found.
+  catalog refresh the latter still shows projects only the saved catalog names.
+  The former drops every catalog project until this process has read the
+  provider stores in full and no change since is unread. It reads again if a
+  store changes meanwhile, but gives up after five passes, so steady writes can
+  refuse a reader for a moment. It says when it had to drop them.
 - **Containment is judged after the wait.** The artifact's folder, the published
   folder and a limited user's project are compared with what the path names then.
 - **The admitted file is the one served.** The opened file must have the device
   and inode the policy checked, so a name repointed in between is not found.
+  Documents read only for their links are held to the same rule. A
+  [folder swapped during the check itself](../gaps/path-check-races-folder-swap.md)
+  is not covered.
+
+What a published page or shared document links to is remembered while its files
+do not change. A walk refused a file while discovery could not vouch for every
+project is not remembered, so the links work again as soon as discovery does.
+
+No policy counts the home folder that is listed when no project is found:
+reading it is its own setting.
 
 Sharing a file by its project-relative path takes no such check: the signed-in
 owner names the project, and the share is itself the grant, for reads confined

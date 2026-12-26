@@ -639,3 +639,54 @@ it("saves a configuration only once every new path in it may be served", async (
     settings.getSetting("artifactViewer")?.vhostSites?.map((row) => row.path),
   ).toEqual([gone.path, app.path, report.path]);
 });
+
+it("checks an existing address again only when more readers would reach it", async () => {
+  const directory = await site();
+  // Published while allowed; the folder has since left the allow-set.
+  const path = join(directory, "page.html");
+  let allowedPaths = [directory];
+  const artifacts = await server(
+    directory,
+    [
+      { name: "own", path },
+      { name: "locked", path, public: true, password: "visitor" },
+    ],
+    createLocalResourcePathPolicy({ allowedPaths: () => allowedPaths }),
+  );
+  const settings = new ServerSettingsService({
+    dataDir: join(directory, ".data"),
+  });
+  await settings.initialize();
+  const routes = createArtifactRoutes({
+    server: artifacts,
+    scanner: { getProject: async () => null },
+    settings,
+    locked: false,
+  });
+  const put = async (change: object) =>
+    (
+      await routes.request("/artifacts/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...artifacts.config, ...change }),
+      })
+    ).status;
+  const own = { name: "own", path };
+  const locked = { name: "locked", path, public: true };
+  const widened = [
+    { vhostSites: [{ ...own, public: true }, locked] },
+    { vhostSites: [own, { ...locked, password: "" }] },
+    { vhostPublicRoot: "other.example" },
+  ];
+
+  allowedPaths = [];
+  for (const change of widened) expect(await put(change)).toBe(403);
+  expect(artifacts.config.vhostPublicRoot).toBe("example.org");
+  // Narrowing, or leaving alone, needs no check.
+  expect(await put({ vhostSites: [own, { ...locked, public: false }] })).toBe(
+    200,
+  );
+
+  allowedPaths = [directory];
+  for (const change of widened) expect(await put(change)).toBe(200);
+});

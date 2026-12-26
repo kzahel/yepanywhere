@@ -24,13 +24,12 @@ let server: ArtifactServer;
 let scanner: ReturnType<typeof stalledDiscovery>;
 
 /** A server on the state of the one before it, as after a restart. */
-function start() {
+function start(origins = { localOrigin: LOCAL, publicOrigin: PUBLIC }) {
   const site = join(root, "project", "site");
   return new ArtifactServer(
     {
       port: 4402,
-      localOrigin: LOCAL,
-      publicOrigin: PUBLIC,
+      ...origins,
       vhostPublicRoot: "example.org",
       vhostSites: [
         { name: "page", path: page, public: true },
@@ -66,8 +65,13 @@ afterEach(async () => {
   await rm(root, { recursive: true });
 });
 
-const read = async (url: string) => {
-  const response = await server.dispatchHost(new Request(url));
+const read = async (url: string, ingress: "local" | "public" = "local") => {
+  const response = await server.dispatchHost(
+    new Request(url),
+    undefined,
+    undefined,
+    ingress,
+  );
   return response?.status;
 };
 
@@ -117,6 +121,29 @@ it("takes a grant for local only if it was made so, not from the Host header", a
   expect(await scanner.outcome(response)).toBe("waits");
   scanner.settle([known], []);
   expect(await response).toBe(403);
+});
+
+it("takes no Host header for a local reader on the public listener", async () => {
+  const grant = await server.createGrant(page, "local");
+  expect(await read(grant.url, "local")).toBe(200);
+  const response = read(grant.url, "public");
+  expect(await scanner.outcome(response)).toBe("waits");
+  scanner.settle([]);
+  expect(await response).toBe(403);
+});
+
+it("makes no local link where the local origin is also the public one", async () => {
+  await server.close();
+  server = start({ localOrigin: PUBLIC, publicOrigin: PUBLIC });
+  const granted = server.createGrant(page, "local");
+  expect(await scanner.outcome(granted)).toBe("waits");
+  scanner.settle([projectForPath(join(root, "project"))]);
+  const { url } = await granted;
+  // It is the public link, whichever was asked for.
+  expect((await server.createGrant(page, "public")).url).toBe(url);
+  scanner = stalledDiscovery([projectForPath(join(root, "project"))]);
+  expect(await scanner.outcome(read(url))).toBe("waits");
+  scanner.settle([]);
 });
 
 it("treats a grant saved without its audience as public", async () => {

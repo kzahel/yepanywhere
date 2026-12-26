@@ -61,7 +61,7 @@ describe("retained project app state", () => {
       const outer = projectForPath("/work");
       const nested = projectForPath("/work/nested");
       const scanner = stalledDiscovery([outer], view);
-      const associate = createArtifactAssociation({
+      const { associate } = createArtifactAssociation({
         scanner: { ...scanner, getProject: async () => null },
         store,
       });
@@ -80,6 +80,41 @@ describe("retained project app state", () => {
       expect(await store.artifact(nested.id, artifact.id)).toEqual(artifact);
     },
   );
+
+  it("keeps no owner a failed refresh leaves unconfirmed", async () => {
+    const { store } = await fixture();
+    const outer = projectForPath("/work");
+    const scanner = stalledDiscovery([outer], {
+      complete: true,
+      refreshing: false,
+    });
+    const { associate } = createArtifactAssociation({
+      scanner: { ...scanner, getProject: async () => null },
+      store,
+    });
+    const responded = associate("/work/nested/page.html");
+    scanner.settle([outer], [outer]);
+    await responded;
+    expect(await store.latestArtifact(outer.id)).toBeNull();
+  });
+
+  it("stops waiting for an owner on shutdown", async () => {
+    const { store } = await fixture();
+    const outer = projectForPath("/work");
+    const scanner = stalledDiscovery([outer]);
+    const association = createArtifactAssociation({
+      scanner: { ...scanner, getProject: async () => null },
+      store,
+    });
+    await association.associate("/work/page.html");
+    const associated = vi.spyOn(store, "associate");
+    // Resolves although discovery never ends.
+    await association.dispose();
+    scanner.settle([outer]);
+    await association.associate("/work/late.html");
+    await scanner.listSettledProjects();
+    expect(associated).not.toHaveBeenCalled();
+  });
 
   it("keeps the newer artifact latest when an older one is filed after it", async () => {
     const { store } = await fixture();

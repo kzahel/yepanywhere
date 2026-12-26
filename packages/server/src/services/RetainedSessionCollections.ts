@@ -115,12 +115,20 @@ export class RetainedSessionCollections {
    * no generation, so the generation alone would leave it incomplete forever.
    */
   private discovered = false;
+  /** Counts invalidations, so a pass can tell one that arrived while it ran. */
+  private revision = 0;
   /**
-   * The stores this process read in full, with no failure since; until then
-   * the published rows are only what an earlier run saved. `refreshError`
-   * cannot say so: a retry clears it before anything has been read again.
+   * What the last pass vouches for: stores this process has read in full, with
+   * no failure since, as of the invalidation the pass started from and the
+   * generation it ended with. Until there is one, the published rows are only
+   * what an earlier run saved. `refreshError` cannot say so: a retry clears it
+   * before anything has been read again.
    */
-  private verifiedStoresKey?: string;
+  private verification?: {
+    storesKey: string;
+    revision: number;
+    token: SessionCatalogToken;
+  };
   private projectView: CatalogProjectsView = {
     projects: [],
     complete: false,
@@ -299,9 +307,45 @@ export class RetainedSessionCollections {
       };
     return {
       ...this.projectView,
-      verified: this.verifiedStoresKey === this.projectedStoresKey,
+      verified: this.isVerified(),
       refreshing: Boolean(this.work || this.timer),
       ...(this.refreshError ? { refreshError: this.refreshError } : {}),
+    };
+  }
+
+  /** Whether the project view is what the provider stores hold, not older. */
+  private isVerified(): boolean {
+    return (
+      this.projectView.complete &&
+      !this.dirty &&
+      !this.refreshError &&
+      this.verification !== undefined &&
+      this.verification.revision === this.revision &&
+      this.verification.storesKey === this.projectedStoresKey &&
+      sameToken(this.verification.token, this.projectedToken) &&
+      sameToken(this.verification.token, this.catalog.getToken())
+    );
+  }
+
+  private storesKey(): string {
+    return JSON.stringify(
+      (this.options.projectStores?.() ?? []).map(catalogStoreKey),
+    );
+  }
+
+  /** Record what a pass that started from `revision` and `storesKey` read. */
+  private verify(full: boolean, revision: number, storesKey: string): void {
+    const readInFull = full || this.verification?.storesKey === storesKey;
+    if (!readInFull || storesKey !== this.storesKey()) {
+      // A store was enabled that no full pass has read.
+      this.verification = undefined;
+      this.invalidate();
+      return;
+    }
+    this.verification = {
+      storesKey,
+      revision,
+      token: this.catalog.getToken(),
     };
   }
 
@@ -426,6 +470,7 @@ export class RetainedSessionCollections {
 
   invalidate(path?: string): void {
     this.dirty = true;
+    this.revision++;
     if (path && this.changedPaths.size < 1024) this.changedPaths.add(path);
     else this.discover = true;
     this.schedule();
@@ -579,18 +624,13 @@ export class RetainedSessionCollections {
     this.changedPaths.clear();
     this.dirty = false;
     this.refreshError = undefined;
-    const storesKey = JSON.stringify(
-      (this.options.projectStores?.() ?? []).map(catalogStoreKey),
-    );
+    const storesKey = this.storesKey();
+    const { revision } = this;
     this.work = this.initialize()
       .then(() => this.reconcile(changedPaths))
-      .then(() => {
-        // A failure makes the next refresh a full one, so a scoped success
-        // never vouches for rows an earlier failure left unread.
-        if (!changedPaths) this.verifiedStoresKey = storesKey;
-      })
+      .then(() => this.verify(!changedPaths, revision, storesKey))
       .catch((error: unknown) => {
-        this.verifiedStoresKey = undefined;
+        this.verification = undefined;
         if (this.controller.signal.aborted) return;
         this.latchBreach(error);
         if (this.breach) throw this.breach;

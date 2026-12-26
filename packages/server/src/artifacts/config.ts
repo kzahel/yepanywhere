@@ -118,6 +118,11 @@ export function validateArtifactConfig(
   };
 }
 
+/** Whether the artifact listener, which a public proxy reaches, runs. */
+export function hasPublicIngress(config: ArtifactConfig): boolean {
+  return Boolean(config.publicOrigin) || Boolean(config.vhostPublicRoot);
+}
+
 export function readArtifactConfig(
   env: NodeJS.ProcessEnv,
 ): ArtifactConfig | undefined {

@@ -9,7 +9,8 @@ type RetainedProjects = Awaited<
 /**
  * A scanner as it is after a restart: `retained` is known at once, and the
  * complete lists stay pending until `settle` names what discovery found.
- * `confirmed` is what an unauthenticated reader may use, if that is less.
+ * `confirmed` is what an unauthenticated reader may use, if a failed refresh
+ * leaves that less.
  */
 export function stalledDiscovery(
   retained: readonly Project[],
@@ -26,7 +27,8 @@ export function stalledDiscovery(
   });
   const listSettledProjects = vi.fn(async () => {
     reached.resolve();
-    return (await discovery.promise).confirmed;
+    const { listed, confirmed } = await discovery.promise;
+    return { projects: confirmed, complete: confirmed === listed };
   });
   const readRetainedProjects = vi.fn(async () => ({
     projects: [...retained],
