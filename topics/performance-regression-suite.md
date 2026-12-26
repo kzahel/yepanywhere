@@ -120,6 +120,12 @@ request-local even when detail requests overlap. A tracked suite process may set
 that same clock; an untracked server rejects the variable. This probe validates
 the clock path and is not an optimization result.
 
+`YA_PERF_PROVIDER_SQLITE_BARRIER` names a directory and holds every provider
+SQLite job for as long as that directory contains a file called `hold`. A
+server refuses to start with it unless `PERF_RUN_ID` marks a tracked suite
+process and the directory is an existing absolute path. A held job gives up
+after 12 s, short of the worker's 15 s stall limit.
+
 ### Browser
 
 The browser driver adds the measured checkout's React dev client and one real
@@ -210,6 +216,79 @@ startup, parsing, transcript production, or provider teardown.
 Standalone mock legs do not bootstrap a detached provider host. The specialized
 wrapper explicitly supplies its simulated host and owns that host's teardown.
 
+## Layer-2 nightly profile
+
+The `nightly-headless` and `nightly-browser` drivers implement
+[Layer 2](performance-contract.md#layer-2--nightly-github-actions-free-runners-and-manual-dispatch)
+of the performance contract. They judge how much work the server does and
+whether clients get the right updates, not how fast. Start one with, for
+example:
+
+```bash
+node scripts/perf-suite/run.mjs --checkout . \
+  --driver nightly-headless --scenario nightly-scale
+```
+
+`nightly-smoke` is the same run over 140 and 700 sessions for local changes.
+`--build reuse` skips the production build when it is known to be current.
+Run it as an ordinary user: as root, SQLite's own opens
+[invalidate a provider cache](../gaps/root-server-rereads-antigravity-summaries.md)
+and one check fails.
+
+- **Fixture.** A seeded, versioned plan writes native stores for Claude, Codex,
+  Antigravity, Pi, Copilot, OpenCode and Grok into a private home. The result
+  records the plan's digest. The sessions the clients use are the same, and the
+  newest, in the 1,000- and the 10,000-session store.
+- **Counting.** A module preloaded into the measured server counts provider file
+  operations and bytes, SQL statements and rows, and provider SQLite worker
+  jobs, and whether a request, a stream or background work caused them. A
+  phase's count includes what the server goes on doing until it is quiet.
+- **Population and history.** Page reads must touch no provider file. Opens and
+  single changes must cost the same at both populations, within a small margin.
+  The first tail of a 100 MiB Tier-1 history may read at most 2 MiB, both in the
+  process that indexed it and in a new one. Work already known to grow with one
+  provider's store has a per-session allowance in `config.json`, for that
+  provider only, and is recorded in
+  [the catalog gap](../gaps/session-catalog-rewrites-whole-generation-per-change.md).
+- **Restart and herd.** While the server is down, every followed session gains a
+  reply. Twenty clients then reconnect with their saved cursors and must each
+  receive it exactly once. Whether warm list reads overlap over real sockets
+  depends on the clock, so a separate step holds the herd's requests until all
+  have arrived and then starts them together. That step decides whether
+  identical requests share their work.
+- **Slow storage.** With a provider SQLite job held by the barrier above, lists,
+  non-SQLite session detail and `/api/version` must answer before it is
+  released, and queued updates must arrive within 5 s after.
+- **Retention.** Repeated open, append and evict cycles must leave caches and
+  the heap flat after garbage collection.
+- **Browser.** One built-client page beside a 19-client herd checks the retained
+  sidebar, each appended reply appearing once, mounted rows, DOM and heap across
+  cycles, and character-by-character typing while updates arrive. Misses of
+  the 100 ms typing target are recorded, not judged.
+
+Every check is hard. A failed host baseline changes only how the clock times
+are labelled, `diagnostic` instead of `comparable`: it excuses no failure and
+fails no sound run. Clock times fail a run only at the hang ceilings (60 s to
+usable, 30 s a request) and the 5 s drain. A phase that left no evidence fails.
+`result.json`, `history.jsonl` and the server logs are written on both
+outcomes, and the final sweep must find nothing.
+
+Outside changes to OpenCode and Grok sessions reach an open session but not the
+retained lists until YA itself touches them, so for those two the run checks
+detail catch-up only.
+
+Three scripts qualify runtimes and systems the Linux jobs cannot. Each needs
+only a built server:
+
+| Script | Checks |
+| --- | --- |
+| `runtime-provider-sqlite-parity.mjs` | The provider SQLite worker host gives identical answers under Node and Bun, including outside commits, locks, missing files and a stalled query. |
+| `../perf-repro/focused-watch-runtime.mjs` | The macOS focused watch reports an outside append and never keeps an idle process alive, under Node and Bun. |
+| `runtime-windows-watch-locking.mjs` | Another process's writes are reported by the native watch alone, and neither a watch nor an open database stops that process replacing its files. It also runs on macOS and Linux, where a pass does not qualify Windows. |
+
+The Windows script does not cover scripted Antigravity turns, which can still
+[lack cold history there](../gaps/antigravity-windows-scripted-cold-history.md).
+
 ## Performance Measurement Hosts
 
 Before treating benchmark output as regression evidence, follow this topic.
@@ -258,17 +337,16 @@ targets but does not thereby establish a same-machine improvement. Native
 browser-process bytes are capacity-specific; content-addressed CDP object
 counts may remain portable.
 
-The manual `.github/workflows/performance.yml` workflow is currently
-dispatch-only and diagnostic, not a push/PR gate. It uploads result, history,
-and logs on failure as well as success and emits the capacity registration
-needed for later review. Small cloud hosts follow the same eligibility, marker,
-teardown, and deletion rules.
-[Plan 204](../docs/tactical/204-performance-lock-in-and-cleanup.md) Stage 6
-plans to add a scheduled nightly Layer-2 scale, reload-herd, and slow-storage
-profile to this workflow (per
-[Performance Contract](performance-contract.md#layer-2--nightly-github-actions-free-runners-and-manual-dispatch))
-that hard-fails on deterministic work counts and coarse hang guards while
-recording hosted-runner wall-clock timings as trend telemetry.
+`.github/workflows/performance.yml` has two profiles; neither is a push/PR gate.
+The [nightly profile](#layer-2-nightly-profile) runs daily and on dispatch with
+`profile: nightly-scale`, and keeps its evidence for 14 days. The timing
+ratchets run only on dispatch with `profile: manual-ratchets`, the default, and
+stay diagnostic. They upload result, history, and logs on failure as well as
+success and emit the capacity registration needed for later review. Small cloud
+hosts follow the same eligibility, marker, teardown, and deletion rules.
+No nightly job has run on a hosted runner yet; its timeouts and ceilings are
+starting values
+([Plan 204](../docs/tactical/204-performance-lock-in-and-cleanup.md) Stage 6).
 Ordinary `.github/workflows/ci.yml` separately runs the small retained-sidebar
 scenario as a push/PR gate.
 

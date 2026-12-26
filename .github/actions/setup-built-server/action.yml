@@ -1,0 +1,25 @@
+name: Set up a built server with Node and Bun
+description: >-
+  Installs pnpm, Node and the Bun version the desktop app ships, then installs
+  and builds only the server and what it depends on.
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      with:
+        node-version: '22.23.4'
+        cache: pnpm
+    - id: bun
+      name: Read desktop runtime pin
+      shell: bash
+      run: node -e "const fs = require('node:fs'); fs.appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + JSON.parse(fs.readFileSync('packages/desktop/runtime-versions.json')).bun.version + '\n')"
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      with:
+        bun-version: ${{ steps.bun.outputs.version }}
+    - name: Install server dependencies
+      shell: bash
+      run: pnpm --filter yep-anywhere --filter @yep-anywhere/server... install --frozen-lockfile
+    - name: Build the server
+      shell: bash
+      run: pnpm --filter @yep-anywhere/server... build

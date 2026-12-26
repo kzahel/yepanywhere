@@ -374,6 +374,26 @@ Extend [.github/workflows/performance.yml](../../.github/workflows/performance.y
 and `scripts/perf-suite/` for nightly hosted scale/chaos enforcement, and cover
 runtime and OS paths that Ubuntu/Node cannot qualify alone.
 
+**Status (2026-12-26):** items 1–4 and the three runtime and platform lanes of
+item 5 are implemented; [Layer-2 nightly
+profile](../../topics/performance-regression-suite.md#layer-2-nightly-profile)
+describes them. The headless and browser jobs, the Node and Bun parity check
+and the macOS focused-watch check have passed on a development Mac. The
+headless job also passed in a 4-CPU Linux container on the workflow's Node
+version, in 2 min 21 s after the build. Building it found one amplification,
+fixed with a Layer-1 test: retained lists treated every OpenCode row as
+unsettled and resolved each again on every read.
+
+Still open before this stage is done:
+
+- No job has run on GitHub Actions. The 15-minute timeouts, the 5 s drain and
+  the 60 s and 30 s hang ceilings are starting values to calibrate there.
+- The Windows script has run only on macOS and Linux, where it checks the
+  shared logic. There it skips two changes that Bun's directory watch
+  [misses](../../gaps/bun-watch-misses-replaced-and-nested-files.md); on
+  Windows it checks them, and the Bun step may fail for the same reason.
+- Controlled-host restart verification.
+
 1. **Schedule and profile selection in `.github/workflows/performance.yml`:**
    - Add a daily off-hour `schedule:` cron (for example `23 3 * * *`) and a
      `workflow_dispatch` profile selector (`nightly-scale` vs. the four existing
@@ -382,11 +402,11 @@ runtime and OS paths that Ubuntu/Node cannot qualify alone.
      artifact retention, zero paid provider calls, and ~10-minute target budgets
      per nightly job (calibrated from hosted samples).
 2. **Headless mixed-provider scale, reload-herd, and slow-storage job:**
-   - Update `scripts/perf-suite/server-driver.mjs` and `process-fixture.mjs` so
-     offered work stays fixed (fixed page sizes, fixed detail IDs, one changed
+   - In `scripts/perf-suite/layer2-*.mjs`, beside the timing drivers, keep
+     offered work fixed (fixed page sizes, fixed detail IDs, one changed
      session per phase) as unrelated population scales.
    - Generate a fixed, versioned multi-provider native fixture covering Claude,
-     Codex, Antigravity, Pi, Copilot, OpenCode, Grok, **and Gemini**; verify:
+     Codex, Antigravity, Pi, Copilot, OpenCode, and Grok; verify:
      - Population axis: ~1k → 10k unrelated sessions at fixed windows.
      - History axis: ~1 → 100 MiB selected Tier-1 history at fixed population.
      - Genuine persisted-state backend restart followed by ~20 reconnecting
@@ -415,13 +435,15 @@ runtime and OS paths that Ubuntu/Node cannot qualify alone.
      seed/config, phase counts, and logs on both outcomes.
 5. **Runtime, platform, and controlled-host qualification beyond Ubuntu/Node:**
    - **Bun SQLite parity:** run the existing SQLite runtime matrix
-     (`scripts/test-discovery-sqlite.mjs` plus worker-host tests) on both Node
-     and Bun.
+     (`scripts/test-discovery-sqlite.mjs`) and
+     `scripts/perf-suite/runtime-provider-sqlite-parity.mjs`, the provider
+     worker host's contract, on both Node and Bun.
    - **macOS focused-watch lane:** retain and run
      `scripts/perf-repro/focused-watch-runtime.mjs` on macOS.
-   - **Windows watcher and locking lane:** add focused Windows file-watcher and
-     SQLite locking checks while explicitly preserving the documented Windows
-     Antigravity cold-history limitation.
+   - **Windows watcher and locking lane:** run
+     `scripts/perf-suite/runtime-windows-watch-locking.mjs` on Windows while
+     explicitly preserving the documented Windows Antigravity cold-history
+     limitation.
    - **Controlled-host restart verification:** run controlled-host acceptance on
      a registered measurement host to certify the ~1 s / < 4 s restart budgets
      before closing

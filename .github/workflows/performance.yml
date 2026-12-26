@@ -1,7 +1,16 @@
 name: Performance Ratchet
 
 on:
+  schedule:
+    # Off the hour, when hosted runners are least contended.
+    - cron: '23 3 * * *'
   workflow_dispatch:
+    inputs:
+      profile:
+        description: What to run
+        type: choice
+        options: [manual-ratchets, nightly-scale]
+        default: manual-ratchets
 
 permissions:
   contents: read
@@ -10,11 +19,13 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 concurrency:
-  group: performance-${{ github.workflow }}-${{ github.ref }}
+  group: performance-${{ github.workflow }}-${{ github.ref }}-${{ inputs.profile || 'nightly-scale' }}
   cancel-in-progress: true
 
 jobs:
+  # Timing ratchets, judged against numbers recorded for this runner's capacity.
   server-fleet-small:
+    if: github.event_name == 'workflow_dispatch' && inputs.profile == 'manual-ratchets'
     name: ${{ matrix.name }}
     # Pinned for the held Playwright; see ci.yml computer-control.
     runs-on: ubuntu-24.04
@@ -124,3 +135,234 @@ jobs:
           YA_PERF_SWEEP: ${{ github.workspace }}/.perf-tools/agents/scripts/perf-sweep
         run: |
           "$YA_PERF_SWEEP" 'ya-perf-suite-' --kill --kill-group
+
+  # The nightly jobs judge correctness, amount of work and cleanup. Their clock
+  # times are recorded for trends and fail a run only when something hangs.
+  nightly-scale:
+    if: github.event_name == 'schedule' || inputs.profile == 'nightly-scale'
+    name: Nightly ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - driver: nightly-headless
+            scenario: nightly-scale
+            name: mixed-provider scale, restart herd and slow storage
+          - driver: nightly-browser
+            scenario: nightly-browser
+            name: built client beside a herd
+    env:
+      YA_PERF_SWEEP: ${{ github.workspace }}/.perf-tools/agents/scripts/perf-sweep
+    steps:
+      - name: Checkout YA
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Checkout reviewed performance helpers
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: graehl/agents
+          ref: 496159563aafd1f5abd15e4315bf502187d2e9d1
+          path: .perf-tools/agents
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.23.4'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium
+        if: matrix.driver == 'nightly-browser'
+        run: pnpm -F @yep-anywhere/client exec playwright install chromium
+
+      - if: matrix.driver == 'nightly-browser'
+        uses: ./.github/actions/allow-chromium-sandbox
+
+      - name: Run ${{ matrix.name }}
+        run: |
+          set -o pipefail
+          mkdir -p .perf-artifacts
+          node scripts/perf-suite/run.mjs \
+            --checkout "$GITHUB_WORKSPACE" \
+            --driver "${{ matrix.driver }}" \
+            --scenario "${{ matrix.scenario }}" \
+            --label "nightly-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --output .perf-artifacts/result.json \
+            --history .perf-artifacts/history.jsonl \
+            2>&1 | tee .perf-artifacts/run.log
+
+      - name: Summarize verdict and phases
+        if: always()
+        run: |
+          {
+            echo '### Nightly ${{ matrix.name }}'
+            echo
+            echo '```text'
+            grep -E '^(PASS|FAIL|  ok|  FAIL|SWEEP|YA_PERF_(HOST|RESULT)_JSON )' \
+              .perf-artifacts/run.log || echo 'The run did not produce a log.'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload nightly evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.driver }}-${{ github.run_attempt }}
+          if-no-files-found: ignore
+          include-hidden-files: true
+          path: .perf-artifacts/**
+          retention-days: 14
+
+      - name: Verify no performance process debris remains
+        if: always()
+        run: |
+          "$YA_PERF_SWEEP" 'ya-perf-suite-' --kill --kill-group
+
+  nightly-sqlite-parity:
+    if: github.event_name == 'schedule' || inputs.profile == 'nightly-scale'
+    name: Nightly SQLite parity on Node and Bun
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Checkout reviewed performance helpers
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: graehl/agents
+          ref: 496159563aafd1f5abd15e4315bf502187d2e9d1
+          path: .perf-tools/agents
+          persist-credentials: false
+      - uses: ./.github/actions/setup-built-server
+
+      - name: YA's own database, written and read by both runtimes
+        env:
+          PERF_RUN_ID: ya-perf-suite-sqlite-${{ github.run_id }}
+        run: |
+          set -o pipefail
+          mkdir -p .perf-artifacts
+          for runtime in node bun node; do
+            "$runtime" scripts/test-discovery-sqlite.mjs ready \
+              packages/server/dist/storage "$RUNNER_TEMP/shared-runtime.sqlite"
+          done 2>&1 | tee .perf-artifacts/discovery-sqlite.log
+
+      - name: Provider databases through the worker host on both runtimes
+        if: success() || failure()
+        env:
+          PERF_RUN_ID: ya-perf-suite-sqlite-${{ github.run_id }}
+        run: |
+          set -o pipefail
+          mkdir -p .perf-artifacts
+          for runtime in node bun; do
+            "$runtime" scripts/perf-suite/runtime-provider-sqlite-parity.mjs \
+              --answers .perf-artifacts/provider-sqlite-answers.json
+          done 2>&1 | tee .perf-artifacts/provider-sqlite.log
+
+      - name: Upload parity evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nightly-sqlite-parity-${{ github.run_attempt }}
+          if-no-files-found: ignore
+          include-hidden-files: true
+          path: .perf-artifacts/**
+          retention-days: 14
+
+      - name: Verify no performance process debris remains
+        if: always()
+        run: |
+          .perf-tools/agents/scripts/perf-sweep 'ya-perf-suite-' --kill --kill-group
+
+  # perf-sweep reads /proc, so these two lanes look for their own processes.
+  nightly-macos-watch:
+    if: github.event_name == 'schedule' || inputs.profile == 'nightly-scale'
+    name: Nightly macOS focused watch on Node and Bun
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/setup-built-server
+
+      - name: Focused watch on Node
+        run: |
+          set -o pipefail
+          mkdir -p .perf-artifacts
+          node scripts/perf-repro/focused-watch-runtime.mjs \
+            2>&1 | tee .perf-artifacts/focused-watch-node.log
+
+      - name: Focused watch on Bun
+        if: success() || failure()
+        run: |
+          set -o pipefail
+          mkdir -p .perf-artifacts
+          node scripts/perf-repro/focused-watch-runtime.mjs bun \
+            2>&1 | tee .perf-artifacts/focused-watch-bun.log
+
+      - name: Upload focused-watch evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nightly-macos-watch-${{ github.run_attempt }}
+          if-no-files-found: ignore
+          include-hidden-files: true
+          path: .perf-artifacts/**
+          retention-days: 14
+
+      - name: Verify no watch process remains
+        if: always()
+        run: |
+          if pgrep -fl focused-watch-runtime; then exit 1; fi
+
+  # Does not qualify scripted Antigravity turns, which can still lack cold
+  # history on Windows: gaps/antigravity-windows-scripted-cold-history.md.
+  nightly-windows-watch-locking:
+    if: github.event_name == 'schedule' || inputs.profile == 'nightly-scale'
+    name: Nightly Windows file watching and SQLite locking
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/setup-built-server
+
+      - name: Watching and locking on Node
+        run: |
+          set -o pipefail
+          mkdir -p .perf-artifacts
+          node scripts/perf-suite/runtime-windows-watch-locking.mjs \
+            2>&1 | tee .perf-artifacts/watch-locking-node.log
+
+      - name: Watching and locking on Bun
+        if: success() || failure()
+        run: |
+          set -o pipefail
+          mkdir -p .perf-artifacts
+          bun scripts/perf-suite/runtime-windows-watch-locking.mjs \
+            2>&1 | tee .perf-artifacts/watch-locking-bun.log
+
+      - name: Upload watch and locking evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nightly-windows-watch-locking-${{ github.run_attempt }}
+          if-no-files-found: ignore
+          include-hidden-files: true
+          path: .perf-artifacts/**
+          retention-days: 14
+
+      - name: Verify no watch or writer process remains
+        if: always()
+        shell: pwsh
+        run: |
+          $left = Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='bun.exe'" |
+            Where-Object CommandLine -Match 'runtime-(windows-watch-locking|sqlite-writer)'
+          if ($left) { $left | Format-List ProcessId, CommandLine; exit 1 }

@@ -242,9 +242,10 @@ what is **enforced today** separately from **pending work tracked in
       recovery), `antigravity-catalog-change-budget.test.ts`, and
       `antigravity-live-window-budget.test.ts`.
     - `tier2-non-toxicity-budget.test.ts` (Grok, OpenCode and Copilot with 50
-      sessions per store and 20 empty projects: zero provider file calls and
-      database queries on warm retained sidebar/Inbox reads, one Grok store
-      walk for all project readers and one more for ids it does not have,
+      sessions per store and 20 empty projects: zero provider file calls,
+      database queries and repeated row resolutions on warm retained
+      sidebar/Inbox reads, one Grok store walk for all project readers and one
+      more for ids it does not have,
       bounded Copilot scan concurrency, and reported single-session changes
       that equal a full rebuild and cost the same in a store of 5 sessions as
       of 50, except that an OpenCode database change compares every session one
@@ -260,23 +261,28 @@ what is **enforced today** separately from **pending work tracked in
 ### Layer 2 — Nightly GitHub Actions free runners and manual dispatch
 
 - **Enforced today:**
-  - Manual dispatch runs of the performance workflow across the existing four
-    timing legs, plus opt-in controlled-host qualification runs on registered
+  - Manual dispatch runs of the performance workflow's four timing ratchets
+    (`profile: manual-ratchets`), plus opt-in controlled-host qualification
+    runs on registered
     [performance measurement hosts](performance-regression-suite.md#performance-measurement-hosts).
-- **Pending in Plan 204 (Stage 6):**
-  - Daily scheduled runs on free Linux GitHub Actions runners covering
-    mixed-provider scale (all Tier-1 and Tier-2 providers),
-    fixed offered work across 1k→10k sessions and 1→100 MiB history, a genuine
+- **Implemented, awaiting its first hosted run** (the
+  [nightly profile](performance-regression-suite.md#layer-2-nightly-profile),
+  scheduled daily and available as `profile: nightly-scale`):
+  - Mixed-provider scale across all Tier-1 and Tier-2 providers with fixed
+    offered work across 1k→10k sessions and 1→100 MiB history, a genuine
     persisted-state backend restart with a 20-client reconnect herd, an explicit
     slow-storage barrier with `<= 5 s` queue-drain verification, `>= 3`
     repeated retention cycles, and a compact built-client Chromium leg.
   - Noise-tolerant gating: **hard-fail** on correctness, missed/duplicate
     updates, work counts, retention bounds, surviving processes, missing
-    evidence, and coarse hang ceilings, decoupled from noisy-runner timing
-    eligibility; record wall-clock latency, CPU, event-loop delay, capacity, and
-    RSS as **trend/advisory telemetry**.
-  - Focused runtime and platform qualification covering Bun SQLite worker
+    evidence, and coarse hang ceilings, whether or not the runner qualifies for
+    timing; record wall-clock latency, CPU, event-loop delay, capacity, and RSS
+    as **trend/advisory telemetry**.
+  - Focused runtime and platform qualification covering Node and Bun SQLite
     parity, macOS focused-watch behavior, and Windows watcher/locking behavior.
+- **Pending in Plan 204 (Stage 6):** calibrating the job timeouts, drain
+  deadline and hang ceilings from hosted samples, the first Windows run, and
+  controlled-host restart verification.
 
 ### Layer 3 — Live-host dogfood and production tripwires
 
