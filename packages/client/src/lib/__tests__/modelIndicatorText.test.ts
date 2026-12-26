@@ -7,10 +7,15 @@ import {
 
 describe("getModelIndicatorModelLabel", () => {
   it.each([
-    ["gemini-3.8-flash-high", "Gem 3.8F"],
-    ["gemini-3.8-flash-medium", "Gem 3.8F"],
-    ["gemini-3.1-pro", "Gem 3.1P"],
-    ["gemini-3.8-flash-lite-low", "Gem 3.8FL"],
+    ["gemini-4-neon", "4-neon"],
+    ["gemini-4-helium", "4-helium"],
+    ["gemini-4-hydrogen", "4-hydrogen"],
+    ["gemini-2.5-pro", "2.5P"],
+    ["gemini-3.8-flash-high", "3.8F"],
+    ["gemini-3.8-flash-medium", "3.8F"],
+    ["gemini-3.1-pro", "3.1P"],
+    ["gemini-3.8-flash-lite-low", "3.8FL"],
+    ["gemini-", "Gem"],
     ["claude-opus-5-5", "Cl ◐ 5.5"],
     ["gpt-6.1-sol", "Cd So 6.1"],
     ["future-model", "Agy future-model"],

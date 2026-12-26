@@ -159,7 +159,7 @@ export function ProviderBadge({
           modelParts.modelLabel,
         ]
           .filter(Boolean)
-          .join(" ")
+          .join(" ") || "Agy"
       : modelParts.modelLabel || modelParts.providerGlyph
     : provider === "antigravity"
       ? "Agy"
@@ -216,10 +216,12 @@ export function ProviderBadge({
           ) : modelParts ? (
             <>
               {modelParts.providerGlyph}
-              {modelParts.subProvider ? ` ${modelParts.subProvider}` : ""}
+              {modelParts.subProvider
+                ? `${modelParts.providerGlyph ? " " : ""}${modelParts.subProvider}`
+                : ""}
               {modelParts.modelLabel ? (
                 <span style={modelColorStyle}>
-                  {` ${modelParts.modelLabel}`}
+                  {`${modelParts.providerGlyph || modelParts.subProvider ? " " : ""}${modelParts.modelLabel}`}
                 </span>
               ) : null}
             </>

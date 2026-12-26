@@ -330,12 +330,19 @@ export function getModelIndicatorModelParts(
       /^gemini-(\d+(?:\.\d+)*)-(flash-lite|flash|pro)(?:-(?:low|medium|high|extra|max))?$/iu,
     );
     const model = formatModelGlyphOnly(familyKey, trimmedModel);
+    const modelLabel = gemini
+      ? `${gemini[1]}${gemini[2]?.toLowerCase() === "pro" ? "P" : gemini[2]?.toLowerCase() === "flash-lite" ? "FL" : "F"}`
+      : model.label;
     return {
+      // Blue Gemini dot already identifies Gemini; omit redundant "Gem" prefix
+      // whenever a model label is present, falling back to "Gem" if empty.
       providerGlyph:
-        familyKey === "gemini" ? "Gem" : (providerGlyphMap[familyKey] ?? "Agy"),
-      modelLabel: gemini
-        ? `${gemini[1]}${gemini[2]?.toLowerCase() === "pro" ? "P" : gemini[2]?.toLowerCase() === "flash-lite" ? "FL" : "F"}`
-        : model.label,
+        familyKey === "gemini"
+          ? modelLabel
+            ? ""
+            : "Gem"
+          : (providerGlyphMap[familyKey] ?? "Agy"),
+      modelLabel,
       modelAccent: model.accent,
       modelFamilyKey: familyKey,
     };
