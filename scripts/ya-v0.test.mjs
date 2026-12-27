@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -10,8 +16,10 @@ import { fileURLToPath } from "node:url";
 import {
   EXIT_BLOCKED_ON_REQUEST,
   EXIT_OBSERVER_TIMEOUT,
+  EXIT_PROVIDER_FAILURE,
   EXIT_SUCCESS,
   EXIT_TRANSPORT_FAILURE,
+  EXIT_UNCERTAIN,
   EXIT_USAGE,
   resolveConnection,
   runCli,
@@ -66,6 +74,310 @@ function createMockServer(handler) {
   return server;
 }
 
+async function cliAgainst(t, handler) {
+  const server = createMockServer(handler);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  return (args, options) => runCliProc(["--url", url, ...args], options);
+}
+
+test("help is compact and all three spellings show focused command help", async () => {
+  const top = await runCliProc(["--help"]);
+  assert.equal(top.status, EXIT_SUCCESS);
+  assert.equal(top.stderr, "");
+  assert.ok(Buffer.byteLength(top.stdout) <= 2300);
+  assert.match(top.stdout, /acli: 1\n$/);
+  assert.equal((await runCliProc(["help"])).stdout, top.stdout);
+
+  const topics = {
+    new: [
+      "--project",
+      "--cwd",
+      "--provider",
+      "--routing",
+      "--model",
+      "--prompt",
+      "--router-id",
+      "--router-pool-id",
+      "--pool",
+      "--router-account-id",
+      "--router-policy",
+      "--thinking",
+      "--service-tier",
+      "--permission-mode",
+      "--worktree",
+      "--api-client",
+      "--title",
+      "--attach",
+      "--detach",
+      "--boot-none",
+      "--boot-text",
+      "--boot-file",
+      "--stop-on-idle",
+      "--idle-timeout",
+      "--wait-timeout",
+      "--no-block-exit",
+      "--idempotency-key",
+    ],
+    send: [
+      "--prompt",
+      "--new-task",
+      "--above",
+      "--on-exceed",
+      "--compact",
+      "--instructions",
+      "--detach",
+      "--attach",
+    ],
+    models: ["--provider", "--routing", "--raw", "--text"],
+    sessions: [
+      "--cursor",
+      "--all",
+      "--project",
+      "--cwd",
+      "--limit",
+      "--api-client",
+    ],
+    respond: [
+      "--approve",
+      "--allow",
+      "--deny",
+      "--detach",
+      "--wait-timeout",
+      "--timeout",
+    ],
+    "api-help": ["<operation>", "--topic"],
+    "api-schema": ["<operation>", "OpenAPI"],
+  };
+  for (const [cmd, flags] of Object.entries(topics)) {
+    const [full, short, named] = await Promise.all(
+      [
+        [cmd, "--help"],
+        [cmd, "-h"],
+        ["help", cmd],
+      ].map((args) => runCliProc(args)),
+    );
+    assert.equal(full.status, EXIT_SUCCESS);
+    assert.equal(full.stderr, "");
+    assert.deepEqual(short, full);
+    assert.deepEqual(named, full);
+    assert.ok(full.stdout.startsWith(`Usage: ya-v0 ${cmd}`));
+    assert.ok(Buffer.byteLength(full.stdout) <= 900, cmd);
+    assert.ok(full.stdout.includes("\n  $ ya-v0 "));
+    assert.ok(full.stdout.includes("\nExit: "));
+    assert.doesNotMatch(full.stdout, /Core commands/);
+    for (const flag of flags)
+      assert.ok(full.stdout.includes(flag), `${cmd}: ${flag}`);
+  }
+  assert.equal(
+    (await runCliProc(["help", "no-such-command"])).status,
+    EXIT_USAGE,
+  );
+});
+
+test("models compacts a 12-account AAR selection and preserves the raw response", async (t) => {
+  const observedAt = "2026-12-27T10:00:00Z";
+  const descriptions =
+    "This description comes from the upstream provider catalog. ".repeat(3);
+  const sharedModels = Array.from({ length: 8 }, (_, index) => ({
+    id: `model-${index}`,
+    name: `Model ${index}`,
+    description: descriptions,
+    supportedReasoningEfforts: ["low", "medium", "high"].map(
+      (reasoningEffort) => ({
+        reasoningEffort,
+        description: descriptions,
+      }),
+    ),
+    defaultReasoningEffort: "medium",
+    serviceTiers: [
+      { id: "priority", name: "Priority", description: descriptions },
+    ],
+  }));
+  const extraModel = {
+    id: "extra",
+    name: "Extra",
+    defaultEffortLevel: "low",
+    supportedEffortLevels: ["low"],
+  };
+  const quota = {
+    observedAt,
+    windows: [
+      {
+        bucket: "weekly",
+        usedPercent: 42,
+        remainingPercent: 58,
+        windowMinutes: 10080,
+      },
+    ],
+  };
+  const accounts = Array.from({ length: 12 }, (_, index) => ({
+    id: `acct-${index}`,
+    displayName: `Account ${index}`,
+    routerId: "router1",
+    provider: "claude",
+    enabled: index !== 0,
+    freshness: index === 0 ? "stale" : "fresh",
+    catalogAt: observedAt,
+    models:
+      index === 0
+        ? [
+            extraModel,
+            {
+              ...sharedModels[0],
+              supportedReasoningEfforts: undefined,
+              defaultReasoningEffort: undefined,
+              supportedEffortLevels: ["max"],
+              supportsAutoMode: true,
+              serviceTiers: [{ id: "standard", name: "Standard" }],
+            },
+          ]
+        : sharedModels,
+    ...(index % 3 !== 0 ? { quota } : {}),
+  }));
+  const pool = {
+    id: "pool1",
+    name: "Primary",
+    routerId: "router1",
+    accountIds: accounts.map(({ id }) => id),
+    policy: "manual",
+  };
+  const router = { label: "Primary", kind: "local", available: true };
+  const selection = {
+    provider: "claude",
+    routing: "aar",
+    available: true,
+    observedAt,
+    defaultRouterId: "router1",
+    routers: [{ ...router, routerId: "router1", isDefault: true, observedAt }],
+    policies: [{ id: "manual", label: "Manual" }],
+    pools: [{ ...pool, provider: "claude", revision: 1 }],
+    accounts,
+  };
+  const raw = JSON.stringify(selection, null, 1);
+  assert.ok(Buffer.byteLength(raw) >= 95_000);
+  const run = await cliAgainst(t, ({ res, url }) => {
+    assert.equal(
+      url.pathname + url.search,
+      "/v0/servers/self/selection?provider=claude&routing=aar",
+    );
+    res.setHeader("Content-Type", "application/json");
+    res.end(raw);
+  });
+  const args = ["models", "--provider", "claude", "--routing", "aar"];
+  const [compact, original, plain] = await Promise.all([
+    run(args),
+    run([...args, "--raw"]),
+    run([...args, "--text"]),
+  ]);
+  for (const result of [compact, original, plain])
+    assert.equal(result.status, EXIT_SUCCESS, result.stderr);
+  assert.equal(original.stdout, raw);
+  const compactBytes = Buffer.byteLength(compact.stdout);
+  assert.ok(compactBytes < 5000, `compact output was ${compactBytes} bytes`);
+  t.diagnostic(
+    `AAR selection: ${Buffer.byteLength(raw)} → ${compactBytes} bytes`,
+  );
+  const [doc] = parseJsonl(compact.stdout);
+  assert.deepEqual(doc, {
+    provider: "claude",
+    routing: "aar",
+    available: true,
+    observedAt,
+    defaultRouterId: "router1",
+    routers: [{ id: "router1", ...router }],
+    policies: selection.policies,
+    pools: [pool],
+    models: [
+      {
+        id: "extra",
+        name: "Extra",
+        efforts: ["low"],
+        defaultEffort: "low",
+        serviceTiers: [],
+      },
+      {
+        id: "model-0",
+        name: "Model 0",
+        efforts: ["max", "low", "medium", "high"],
+        defaultEffort: "medium",
+        serviceTiers: ["standard", "priority"],
+        supportsAutoMode: true,
+      },
+      ...sharedModels.slice(1).map(({ id, name }) => ({
+        id,
+        name,
+        efforts: ["low", "medium", "high"],
+        defaultEffort: "medium",
+        serviceTiers: ["priority"],
+      })),
+    ],
+    accounts: accounts.map(
+      ({ id, displayName, routerId, enabled, freshness, models, quota }) => ({
+        id,
+        displayName,
+        routerId,
+        enabled,
+        freshness,
+        modelIds: models.map((model) => model.id),
+        ...(quota ? { quota } : {}),
+      }),
+    ),
+  });
+  const lines = plain.stdout.trim().split("\n");
+  assert.deepEqual(
+    lines.map((line) => line.split("\t")[0]),
+    doc.models.map(({ id }) => id),
+  );
+  assert.equal(
+    lines[1],
+    "model-0\tefforts=max,low,medium,high\ttiers=standard,priority",
+  );
+});
+
+test("direct models keep identity and catalog while compacting reasoning efforts", async (t) => {
+  const selection = {
+    provider: "codex",
+    routing: "direct",
+    available: true,
+    catalog: { source: "live" },
+    models: [
+      {
+        id: "model",
+        name: "Model",
+        resolvedModel: "resolved",
+        supportedReasoningEfforts: [
+          { reasoningEffort: "high", description: "Verbose" },
+        ],
+      },
+      { id: "other", name: "Other", supportedEffortLevels: ["low"] },
+    ],
+  };
+  const run = await cliAgainst(t, ({ res, url }) => {
+    assert.equal(url.searchParams.get("routing"), "direct");
+    res.end(JSON.stringify(selection));
+  });
+  const args = ["models", "--provider", "codex"];
+  const [compact, plain] = await Promise.all([
+    run(args),
+    run([...args, "--text"]),
+  ]);
+  assert.equal(compact.status, EXIT_SUCCESS, compact.stderr);
+  assert.equal(plain.status, EXIT_SUCCESS, plain.stderr);
+  assert.deepEqual(JSON.parse(compact.stdout), {
+    ...selection,
+    models: [
+      { ...selection.models[0], supportedReasoningEfforts: ["high"] },
+      selection.models[1],
+    ],
+  });
+  assert.equal(
+    plain.stdout,
+    "model (resolved)\tefforts=high\nother\tefforts=low\n",
+  );
+});
+
 test("projects lists later pages unless explicitly limited", async () => {
   const server = createMockServer(({ res, url }) => {
     const last = url.searchParams.get("cursor") === "more";
@@ -97,6 +409,280 @@ test("projects lists later pages unless explicitly limited", async () => {
   }
 });
 
+test("sessions resumes a page and --all reuses the page size and filters", async (t) => {
+  const queries = [];
+  const run = await cliAgainst(t, ({ res, url }) => {
+    assert.equal(url.pathname, "/v0/servers/self/sessions");
+    queries.push(Object.fromEntries(url.searchParams));
+    const cursor = Number(url.searchParams.get("cursor") ?? 0);
+    res.end(
+      JSON.stringify({
+        items: [
+          { id: `s${cursor}`, apiClient: "cli" },
+          { id: `excluded${cursor}`, apiClient: "other" },
+        ],
+        nextCursor: cursor < 2 || cursor >= 90 ? String(cursor + 1) : null,
+        catalog: { complete: cursor !== 0 },
+      }),
+    );
+  });
+  const args = [
+    "sessions",
+    "--project",
+    "p",
+    "--limit",
+    "2",
+    "--api-client",
+    "cli",
+  ];
+  const ids = (result) => {
+    assert.equal(result.status, EXIT_SUCCESS, result.stderr);
+    return parseJsonl(result.stdout).map(({ id }) => id);
+  };
+
+  const first = await run(args);
+  assert.deepEqual(ids(first), ["s0"]);
+  assert.equal(
+    first.stderr,
+    "# more sessions available: pass --cursor 1 or --all. catalog incomplete, so missing entries are uncertain\n",
+  );
+  assert.deepEqual(queries.splice(0), [{ projectId: "p", limit: "2" }]);
+
+  const next = await run([...args, "--cursor", "1"]);
+  assert.deepEqual(ids(next), ["s1"]);
+  assert.equal(
+    next.stderr,
+    "# more sessions available: pass --cursor 2 or --all\n",
+  );
+  assert.deepEqual(queries.splice(0), [
+    { projectId: "p", limit: "2", cursor: "1" },
+  ]);
+
+  const all = await run([...args, "--all"]);
+  assert.deepEqual(ids(all), ["s0", "s1", "s2"]);
+  assert.equal(
+    all.stderr,
+    "# catalog incomplete, so missing entries are uncertain\n",
+  );
+  assert.deepEqual(queries.splice(0), [
+    { projectId: "p", limit: "2" },
+    { projectId: "p", limit: "2", cursor: "1" },
+    { projectId: "p", limit: "2", cursor: "2" },
+  ]);
+
+  const rest = await run([...args, "--all", "--cursor", "1"]);
+  assert.deepEqual(ids(rest), ["s1", "s2"]);
+  assert.equal(rest.stderr, "");
+  queries.length = 0;
+
+  const capped = await run([...args, "--all", "--cursor", "90"]);
+  const listed = ids(capped);
+  assert.equal(listed.length, 50);
+  assert.equal(listed.at(-1), "s139");
+  assert.equal(queries.length, 50);
+  assert.match(capped.stderr, /--cursor 140 --all \(50-page cap reached\)/);
+});
+
+test("new sends the router ID and accepts both spellings of the pool flag", async (t) => {
+  const bodies = [];
+  const run = await cliAgainst(t, ({ req, res, url, body }) => {
+    assert.equal(req.method, "POST");
+    assert.equal(url.pathname, "/v0/servers/self/sessions");
+    bodies.push(body);
+    res.end(
+      JSON.stringify({
+        id: "r",
+        kind: "createSession",
+        state: "accepted",
+        sessionId: "s",
+      }),
+    );
+  });
+  for (const poolFlag of ["--router-pool-id", "--pool"]) {
+    const result = await run([
+      "new",
+      "--project",
+      "p",
+      "--provider",
+      "claude",
+      "--model",
+      "opus",
+      "--routing",
+      "aar",
+      "--router-id",
+      "router1",
+      poolFlag,
+      "pool1",
+      "--router-account-id",
+      "a1",
+      "--router-policy",
+      "manual",
+      "--prompt",
+      "Hi",
+      "--detach",
+    ]);
+    assert.equal(result.status, EXIT_SUCCESS, result.stderr);
+  }
+  const expected = {
+    projectId: "p",
+    provider: "claude",
+    model: "opus",
+    routing: "aar",
+    routerId: "router1",
+    routerPoolId: "pool1",
+    routerAccountId: "a1",
+    routerPolicy: "manual",
+    prompt: "Hi",
+  };
+  assert.deepEqual(bodies, [expected, expected]);
+});
+
+test("respond, cancel and stop follow their receipt by default and detach on request", async (t) => {
+  const calls = [];
+  let terminal = "accepted";
+  const run = await cliAgainst(t, ({ req, res, url, body }) => {
+    calls.push([req.method, url.pathname, body, url.searchParams.get("after")]);
+    const receipt = { id: "r", sessionId: "s", state: "dispatching" };
+    if (req.method === "POST") {
+      assert.equal(req.headers["idempotency-key"], "control-key");
+      res.statusCode = 202;
+      res.end(JSON.stringify(receipt));
+    } else {
+      const after = url.searchParams.get("after");
+      const state = after === "c1" ? terminal : "queued";
+      res.end(
+        JSON.stringify({
+          cursor: after ? "c2" : "c1",
+          receipt: { ...receipt, state },
+        }),
+      );
+    }
+  });
+  const base = "/v0/servers/self";
+  const operations = [
+    [
+      ["respond", "s", "req/1", "--approve"],
+      "requests/req%2F1/response",
+      { response: "approve" },
+    ],
+    [["cancel", "s"], "cancel", {}],
+    [["stop", "s"], "stop", {}],
+  ];
+  for (const [args, operation, body] of operations) {
+    const post = ["POST", `${base}/sessions/s/${operation}`, body, null];
+    const keyed = [...args, "--idempotency-key", "control-key"];
+    const waited = await run(keyed);
+    assert.equal(waited.status, EXIT_SUCCESS, waited.stderr);
+    assert.deepEqual(
+      parseJsonl(waited.stdout).map(
+        (record) => record.receipt?.state ?? record.state,
+      ),
+      ["queued", "accepted", "accepted"],
+    );
+    assert.deepEqual(calls.splice(0), [
+      post,
+      ["GET", `${base}/receipts/r/follow`, null, null],
+      ["GET", `${base}/receipts/r/follow`, null, "c1"],
+    ]);
+
+    const detached = await run([...keyed, "--detach"]);
+    assert.equal(detached.status, EXIT_SUCCESS, detached.stderr);
+    assert.deepEqual(parseJsonl(detached.stdout), [
+      { id: "r", sessionId: "s", state: "dispatching" },
+    ]);
+    assert.deepEqual(calls.splice(0), [post]);
+  }
+
+  for (const [state, code] of [
+    ["failed", EXIT_PROVIDER_FAILURE],
+    ["uncertain", EXIT_UNCERTAIN],
+  ]) {
+    terminal = state;
+    const result = await run([
+      "respond",
+      "s",
+      "req1",
+      "--deny",
+      "--idempotency-key",
+      "control-key",
+      "--timeout",
+      "0",
+    ]);
+    assert.equal(result.status, code, result.stderr);
+    assert.equal(parseJsonl(result.stdout).at(-1).receipt.state, state);
+    assert.deepEqual(calls.splice(0)[0][2], { response: "deny" });
+  }
+});
+
+test("control receipt timeout aliases report how to keep observing", async (t) => {
+  const waitTimes = [];
+  const run = await cliAgainst(t, ({ req, res, url }) => {
+    const receipt = { id: "r", state: "dispatching" };
+    if (req.method === "POST") res.end(JSON.stringify(receipt));
+    else {
+      const waitMs = Number(url.searchParams.get("waitMs"));
+      waitTimes.push(waitMs);
+      setTimeout(() => res.end(JSON.stringify({ receipt })), waitMs);
+    }
+  });
+  for (const option of ["--wait-timeout", "--timeout"]) {
+    const result = await run(["cancel", "s", option, "0.2"]);
+    assert.equal(result.status, EXIT_OBSERVER_TIMEOUT, result.stderr);
+    assert.ok(
+      waitTimes.length > 0 && waitTimes.every((ms) => ms >= 100 && ms <= 200),
+    );
+    waitTimes.length = 0;
+    assert.deepEqual(parseJsonl(result.stdout).at(-1), {
+      type: "waitExpired",
+      phase: "receipt",
+      receiptId: "r",
+      state: "dispatching",
+      resume: { command: ["ya-v0", "receipt", "r", "--follow"] },
+    });
+  }
+});
+
+test("API documentation forwards operation and topic selectors to local and peer routes", async (t) => {
+  const calls = [];
+  const run = await cliAgainst(t, ({ res, url }) => {
+    calls.push([url.pathname, Object.fromEntries(url.searchParams)]);
+    if (url.pathname.endsWith("/help")) {
+      res.setHeader("Content-Type", "text/markdown");
+      res.end("# Documentation");
+    } else res.end(JSON.stringify({ openapi: "3.1.0" }));
+  });
+  for (const [args, expectedPath, query] of [
+    [
+      ["api-schema", "createSession"],
+      "/v0/schema",
+      { operation: "createSession" },
+    ],
+    [["api-schema"], "/v0/schema", {}],
+    [
+      ["--server", "peer", "api-schema", "respond"],
+      "/v0/servers/peer/schema",
+      { operation: "respond" },
+    ],
+    [
+      ["api-help", "--topic", "receipts / queues"],
+      "/v0/servers/self/help",
+      { topic: "receipts / queues" },
+    ],
+    [
+      ["--server", "peer", "api-help", "respond", "--topic", "receipts"],
+      "/v0/servers/peer/help",
+      { operation: "respond", topic: "receipts" },
+    ],
+  ]) {
+    const result = await run(args);
+    assert.equal(result.status, EXIT_SUCCESS, result.stderr);
+    assert.deepEqual(calls.splice(0), [[expectedPath, query]]);
+    if (expectedPath.endsWith("/help"))
+      assert.equal(result.stdout, "# Documentation\n");
+    else assert.deepEqual(JSON.parse(result.stdout), { openapi: "3.1.0" });
+  }
+});
+
 test("resolveConnection enforces strict env precedence and fails closed", () => {
   assert.throws(
     () => resolveConnection({}, {}),
@@ -125,11 +711,13 @@ test("resolveConnection enforces strict env precedence and fails closed", () => 
   assert.equal(serverConn.customHeader, true);
 });
 
-test("symlinked invocation prints acli: 1 help footer", () => {
+test("the CLI runs as a standalone packaged file through a symlink", () => {
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "ya-v0-link-"));
   try {
+    const bundled = path.join(tmpDir, "ya-v0.mjs");
+    copyFileSync(scriptPath, bundled);
     const link = path.join(tmpDir, "ya-v0");
-    symlinkSync(scriptPath, link);
+    symlinkSync(bundled, link);
     const res = spawnSync(process.execPath, [link, "--help"], {
       encoding: "utf8",
     });
