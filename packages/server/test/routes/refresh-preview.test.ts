@@ -29,6 +29,7 @@ function fixture(reader: Partial<ISessionReader>) {
   const emit = vi.fn();
   const routes = createSessionsRoutes({
     scanner: {
+      getProject: async () => null,
       getOrCreateProject: vi.fn(async () => project),
     } as unknown as ProjectScanner,
     supervisor: {

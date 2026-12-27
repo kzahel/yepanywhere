@@ -188,6 +188,7 @@ describe("fork discovery before immediate navigation", () => {
         supervisor,
         sessionMetadataService: metadata,
         scanner: {
+          getProject: async () => null,
           getOrCreateProject: async () => project,
         } as unknown as SessionsDeps["scanner"],
         readerFactory: () => primary,

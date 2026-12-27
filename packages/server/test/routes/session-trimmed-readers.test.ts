@@ -248,6 +248,7 @@ async function open(provider: Provider) {
       wasEverOwned: () => false,
     } as unknown as SessionsDeps["supervisor"],
     scanner: {
+      getProject: async () => null,
       getOrCreateProject: async (id: string) => ({
         id,
         path: projectPath,

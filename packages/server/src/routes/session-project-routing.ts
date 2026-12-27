@@ -1,8 +1,15 @@
-import { type UrlProjectId, isUrlProjectId } from "@yep-anywhere/shared";
+import {
+  type ProviderName,
+  type UrlProjectId,
+  isUrlProjectId,
+  parseNativeSessionId,
+} from "@yep-anywhere/shared";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
-import { encodeProjectId } from "../projects/paths.js";
-import type { ProjectScanner } from "../projects/scanner.js";
+import { listLinkedWorktrees } from "../git/worktrees.js";
+import { decodeProjectId, encodeProjectId } from "../projects/paths.js";
+import type { GetProjectOptions, ProjectScanner } from "../projects/scanner.js";
 import { GrokSessionReader } from "../sessions/grok-reader.js";
+import { getSessionSources } from "../sessions/provider-resolution.js";
 import { creationStatusForSession } from "../sessions/session-creation-view.js";
 import type {
   SessionIdentity,
@@ -14,7 +21,10 @@ import {
   AMBIGUOUS_TRANSCRIPT,
   findSessionFolder,
 } from "./session-folder-lookup.js";
-import type { SessionProviderResolutionDeps } from "./session-provider-resolution.js";
+import {
+  providerResolutionDeps,
+  type SessionProviderResolutionDeps,
+} from "./session-provider-resolution.js";
 import { listedProjectId } from "../metadata/session-working-project.js";
 
 /**
@@ -60,7 +70,7 @@ export function resolveCanonicalProjectRedirect(params: {
 export interface SessionProjectRoutingDeps
   extends SessionProviderResolutionDeps {
   supervisor: Pick<Supervisor, "getProcessForSession">;
-  scanner: Pick<ProjectScanner, "getOrCreateProject">;
+  scanner: Pick<ProjectScanner, "getProject" | "getOrCreateProject">;
   sessionMetadataService?: SessionMetadataService;
 }
 
@@ -127,6 +137,37 @@ export function createSessionProjectRouting(
     )}${suffix}${search}`;
   };
 
+  type OpenProject = (
+    projectId: UrlProjectId,
+    options?: GetProjectOptions,
+  ) => Promise<Project | null>;
+
+  const openCurrent: OpenProject = (projectId, options) =>
+    deps.scanner.getOrCreateProject(projectId, undefined, options);
+
+  /**
+   * Whether this project's sessions may also be in other git worktrees: those
+   * filed with it, or one git has registered that no discovery has filed yet.
+   */
+  const hasWorktrees = async (projectId: UrlProjectId) =>
+    !!deps.sessionMetadataService?.worktreeLinks?.foldersBeside(projectId)
+      .length ||
+    (await listLinkedWorktrees(decodeProjectId(projectId))).length > 0;
+
+  /** Whether any provider has this session's transcript in this project. */
+  const hasTranscript = async (project: Project, sessionId: string) => {
+    for (const { reader } of getSessionSources(
+      project,
+      providerResolutionDeps(deps),
+      deps.sessionMetadataService?.getProvider(sessionId) as
+        | ProviderName
+        | undefined,
+    ))
+      if (await reader.getNativeSessionRef?.(parseNativeSessionId(sessionId)))
+        return true;
+    return false;
+  };
+
   const resolveSessionProjectRouting = async (
     requestProjectId: UrlProjectId,
     sessionId: string,
@@ -175,27 +216,32 @@ export function createSessionProjectRouting(
       return { redirectProjectId };
     }
 
+    // The project as last discovered, so that opening a session does not wait
+    // for every provider's store to be read. One discovery has not listed yet
+    // is looked for: its path alone can name the wrong store.
+    let reusedFacts = false;
+    const openRetained: OpenProject = async (projectId, options) => {
+      const project = await deps.scanner.getProject(projectId, {
+        allowStaleSnapshot: true,
+      });
+      reusedFacts ||= project !== null;
+      return project ?? openCurrent(projectId, options);
+    };
+
     // These routes read a session; one that is saved keeps its project, and
     // so its history, when the folder or the link to it is gone.
     const saved = identity ? { savedSession: true } : undefined;
-    const workingProject = await deps.scanner.getOrCreateProject(
-      requestProjectId,
-      undefined,
-      saved,
-    );
-    if (!workingProject) {
-      return { error: "Project not found", status: 404 };
-    }
-
     if (identity) {
+      // A stored identity names its own transcript, however old the project
+      // facts beside it are.
+      const workingProject = await openRetained(requestProjectId, saved);
+      if (!workingProject) {
+        return { error: "Project not found", status: 404 };
+      }
       const transcriptProject =
         identity.projectId === requestProjectId
           ? workingProject
-          : await deps.scanner.getOrCreateProject(
-              identity.projectId,
-              undefined,
-              saved,
-            );
+          : await openRetained(identity.projectId, saved);
       return transcriptProject
         ? {
             transcriptProject,
@@ -207,12 +253,43 @@ export function createSessionProjectRouting(
         : { error: "Project not found", status: 404 };
     }
 
-    const found = await findSessionFolder(
-      deps,
-      sessionId,
-      workingProject,
-      workingProjectId === requestProjectId,
+    const lookIn = async (open: OpenProject) => {
+      const project = await open(requestProjectId);
+      return {
+        project,
+        found:
+          project &&
+          (await findSessionFolder(
+            {
+              ...deps,
+              scanner: {
+                getOrCreateProject: (id, _provider, options) =>
+                  open(id as UrlProjectId, options),
+              },
+            },
+            sessionId,
+            project,
+            workingProjectId === requestProjectId,
+          )),
+      };
+    };
+    // Finding a transcript with older facts does not show that it is the only
+    // one: a store another worktree has gained since is missing from them.
+    let { project: workingProject, found } = await lookIn(
+      (await hasWorktrees(requestProjectId)) ? openCurrent : openRetained,
     );
+    // Only the project's facts say where such a session's transcript is, so
+    // older ones are used only if they lead to it.
+    if (
+      workingProject &&
+      reusedFacts &&
+      !found &&
+      !(await hasTranscript(workingProject, sessionId))
+    )
+      ({ project: workingProject, found } = await lookIn(openCurrent));
+    if (!workingProject) {
+      return { error: "Project not found", status: 404 };
+    }
     if (found === AMBIGUOUS_TRANSCRIPT)
       return { error: "Session not found", status: 404 };
     const transcriptProject = found?.project ?? workingProject;

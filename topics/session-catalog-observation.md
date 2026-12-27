@@ -409,6 +409,15 @@ The list's App buttons come from `GET /projects/:id/app` per project. That read
 accepts the last known project snapshot instead of starting discovery; actions
 on the app still resolve the project afresh.
 
+Reading one session (its detail, metadata, subagents, hydrated messages and
+refreshed preview) also uses the project as last discovered, with current
+hidden state, name and owner, and does not wait for a running discovery. It
+waits when discovery has not listed the project yet, or when a session without
+a stored identity has no transcript where the retained project says to look. A
+session without a stored identity also waits whenever the project has other git
+worktrees: one may have gained a transcript with the same id that retained facts
+lack, and [the two are withheld](project-paths.md#a-worktrees-sessions-are-listed-under-its-project).
+
 `ProjectScanner.listProjects` waits for the session catalog to reconcile, which
 took four minutes after one restart. A request that shows something must not call
 it while the retained projects suffice. Opening a path, naming a file's owner,

@@ -44,6 +44,7 @@ describe("session detail before the provider transcript exists", () => {
         wasEverOwned: () => true,
       } as unknown as SessionsDeps["supervisor"],
       scanner: {
+        getProject: async () => null,
         getOrCreateProject: async () => project,
       } as unknown as SessionsDeps["scanner"],
       readerFactory: () =>

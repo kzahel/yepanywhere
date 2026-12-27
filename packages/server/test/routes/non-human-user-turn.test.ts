@@ -51,6 +51,7 @@ it("delivers explicit cross-session input without Inbox escalation and acknowled
   };
   const scanner = {
     listProjects: async () => [project],
+    getProject: async () => null,
     getOrCreateProject: async () => project,
   } as unknown as SessionsDeps["scanner"];
   const readerFactory: SessionsDeps["readerFactory"] = () =>

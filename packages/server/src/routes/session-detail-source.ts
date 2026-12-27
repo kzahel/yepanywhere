@@ -4,7 +4,6 @@ import type {
   UrlProjectId,
 } from "@yep-anywhere/shared";
 import type { SessionMetadataService } from "../metadata/index.js";
-import type { ProjectScanner } from "../projects/scanner.js";
 import { projectTaskListSnapshots } from "../augments/task-list-augments.js";
 import { BoundSessionReads } from "../sessions/bound-session-reader.js";
 import { normalizeSession } from "../sessions/normalization.js";
@@ -24,7 +23,6 @@ import type {
 } from "../sessions/types.js";
 import type { Process } from "../supervisor/Process.js";
 import type { Project, Session } from "../supervisor/types.js";
-import { resolveExistingSessionIdentity } from "./session-existing-identity.js";
 import {
   type SessionProviderResolutionDeps,
   isClaudeSdkProviderName,
@@ -33,7 +31,6 @@ import {
 
 export interface ProviderSessionLoaderDeps
   extends SessionProviderResolutionDeps {
-  scanner: ProjectScanner;
   sessionMetadataService?: SessionMetadataService;
 }
 
@@ -70,36 +67,29 @@ export function createProviderSessionLoader(
       tailTurns === undefined || provider === "pi" ? options : otherOptions;
     const identity = selectStoredIdentity(sessionId, lookup, storedIdentityFor);
     if (identity) {
-      const resolved = await resolveExistingSessionIdentity({
-        sessionId,
-        requestProjectId: projectId,
-        identityLookup: { kind: "stored", identity },
-        folderOptional: true,
-        metadata: deps.sessionMetadataService?.getMetadata(sessionId),
-        scanner: deps.scanner,
-        providerDeps: providerResolutionDeps(deps),
-      });
+      // Routing already opened this identity's own project. Opening it again
+      // here could wait for every provider's store to be read.
+      const { provider } = identity;
+      const native =
+        identity.sessionId === sessionId ? identity.native : undefined;
       return {
         identity,
-        nativeSource: resolved?.native
+        nativeSource: native
           ? {
-              reader: deps.readerFactory(
-                { ...resolved.transcriptProject, provider: resolved.provider },
-                resolved.native,
-              ),
-              nativeSessionId: resolved.native.id,
-              native: resolved.native,
+              reader: deps.readerFactory({ ...project, provider }, native),
+              nativeSessionId: native.id,
+              native,
             }
           : undefined,
-        session: resolved?.native
+        session: native
           ? await boundSessionReads.read({
               sessionId: identity.sessionId,
-              provider: resolved.provider,
-              native: resolved.native,
-              transcriptProject: resolved.transcriptProject,
+              provider,
+              native,
+              transcriptProject: project,
               projectId,
               afterMessageId,
-              options: readerOptions(resolved.provider),
+              options: readerOptions(provider),
             })
           : null,
       };

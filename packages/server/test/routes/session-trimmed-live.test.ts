@@ -87,6 +87,7 @@ function routesFor(
       wasEverOwned: () => true,
     } as unknown as SessionsDeps["supervisor"],
     scanner: {
+      getProject: async () => null,
       getOrCreateProject: async (id: string) => ({
         id,
         path: "/tmp/ya-trimmed-live",
@@ -234,6 +235,7 @@ describe("hydration admission", () => {
       routesFor(liveHistory(), getSession, {
         signal: readers.signal,
         scanner: {
+          getProject: async () => null,
           getOrCreateProject: resolve,
         } as unknown as SessionsDeps["scanner"],
       }),
