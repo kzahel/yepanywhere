@@ -125,6 +125,48 @@ export async function observePageNetwork(cdp, phase) {
     cdp.on(name, ({ requestId }) => pending.delete(requestId));
   return { chunks, timings };
 }
+/**
+ * Record a tab's API requests as they start, under the phase and write
+ * `started` names then. One that is aborted, or still open when the run ends,
+ * cost the server work too, so it is kept with its `outcome`.
+ */
+export function recordRequests(tab, requests, { page, base, started }) {
+  const open = new WeakMap();
+  tab.on("request", (request) => {
+    if (!request.url().includes("/api/")) return;
+    const entry = {
+      ...started(),
+      page,
+      method: request.method(),
+      url: request.url().slice(base.length),
+      outcome: "pending",
+      ms: 0,
+      bytes: 0,
+    };
+    open.set(request, { entry, at: performance.now() });
+    requests.push(entry);
+  });
+  tab.on("requestfailed", (request) => {
+    const { entry, at } = open.get(request) ?? {};
+    if (!entry) return;
+    entry.outcome = "failed";
+    entry.error = request.failure()?.errorText;
+    entry.ms = performance.now() - at;
+  });
+  tab.on("requestfinished", async (request) => {
+    const { entry } = open.get(request) ?? {};
+    if (!entry) return;
+    entry.outcome = "finished";
+    entry.ms = request.timing().responseEnd;
+    try {
+      entry.bytes = (await request.sizes()).responseBodySize;
+    } catch {}
+  });
+}
+
+/** Phases whose writes are held to the per-write request budgets. */
+const WRITE_PHASES = ["active", "additionalTab"];
+
 export async function typeDuringWrites(page, seconds) {
   const samples = [],
     errors = [];
@@ -204,10 +246,13 @@ export function targetChecks(summary, requests) {
         : "miss",
     ...(note ? { note } : {}),
   });
+  const writePhases = WRITE_PHASES.filter((name) => summary.phases[name]);
+  const written =
+    active && writePhases.every((name) => summary.phases[name].writes > 0);
   const listReloads = active
     ? requests.filter(
         (r) =>
-          r.phase === "active" &&
+          writePhases.includes(r.phase) &&
           r.method === "GET" &&
           (/^\/api\/(?:sessions(?:\/stats)?|inbox|projects|project-queue)(?:\?|$)/.test(
             r.url,
@@ -217,20 +262,29 @@ export function targetChecks(summary, requests) {
     : undefined;
   const detailGets = requests.filter(
     (r) =>
-      r.phase === "active" &&
+      writePhases.includes(r.phase) &&
       r.method === "GET" &&
       /^\/api\/projects\/[^/]+\/sessions\/[^/?]+(?:\?|$)/.test(r.url),
   );
-  const detailFetches =
-    active?.writes > 0 ? detailGets.length / active.writes : undefined;
+  // Every tab may fetch once for each write, so tabs and phases are not summed.
+  const groupSizes = (entries, keyOf) => {
+    const groups = Map.groupBy(entries, (r) => JSON.stringify(keyOf(r)));
+    return [...groups.values()].map(([first, ...rest]) => ({
+      phase: first.phase,
+      count: 1 + rest.length,
+    }));
+  };
+  const detailFetches = written
+    ? Math.max(
+        0,
+        ...groupSizes(detailGets, (r) => [r.phase, r.page]).map(
+          ({ phase, count }) => count / summary.phases[phase].writes,
+        ),
+      )
+    : undefined;
   const taggedGets = detailGets.filter((r) => Number.isInteger(r.write));
   // Runs recorded before requests carried their write have only the average.
   const untagged = detailGets.length > 0 && taggedGets.length === 0;
-  const getsPerWrite = new Map();
-  for (const { page, write } of taggedGets) {
-    const key = JSON.stringify([page, write]);
-    getsPerWrite.set(key, (getsPerWrite.get(key) ?? 0) + 1);
-  }
   const typing = summary.phases.typing?.typing ?? active?.typing;
   // `host` is the phase's resource window; every other key is a route.
   const listRoutes = Object.entries(summary.phases.lists ?? {}).filter(
@@ -258,8 +312,15 @@ export function targetChecks(summary, requests) {
       : [
           check(
             "transcript.maxDetailFetchesPerWrite",
-            active?.writes > 0 && taggedGets.length === detailGets.length
-              ? Math.max(0, ...getsPerWrite.values())
+            written && taggedGets.length === detailGets.length
+              ? Math.max(
+                  0,
+                  ...groupSizes(taggedGets, (r) => [
+                    r.phase,
+                    r.page,
+                    r.write,
+                  ]).map(({ count }) => count),
+                )
               : undefined,
             1,
             "Most detail GETs one tab started between one write and the next.",

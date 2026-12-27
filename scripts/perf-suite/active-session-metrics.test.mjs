@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import test from "node:test";
 import {
   parseDarwinSwap,
   parseServerTiming,
   targetChecks,
   observePageNetwork,
+  recordRequests,
 } from "./active-session-metrics.mjs";
 
 test("Darwin swap and server timing preserve explicit missing evidence", () => {
@@ -145,7 +147,11 @@ function eligibleNumericExample() {
     phases: {
       active,
       idle: { host: hostWindow, server: { rssMB: 200 } },
-      additionalTab: { host: hostWindow, server: { processMsPerWrite: 4.5 } },
+      additionalTab: {
+        host: hostWindow,
+        writes: 10,
+        server: { processMsPerWrite: 4.5 },
+      },
       lists: { host: hostWindow, inbox: { medianMs: 3 } },
       restart: { host: hostWindow, listsCompleteMs: 500 },
       open: {
@@ -250,23 +256,25 @@ test("duplicate incremental detail fetches fail the request budget despite zero 
   assert.equal(result.observedGatePass, false);
 });
 
-test("two detail fetches after one write fail however quiet the others were", () => {
-  const get = (write, page = "session") => ({
-    phase: "active",
-    page,
-    write,
-    method: "GET",
-    url: "/api/projects/p/sessions/s?afterMessageId=m",
-  });
-  const judge = (requests) => {
-    const result = targetChecks(eligibleNumericExample(), requests);
-    const find = (metric) => result.checks.find((c) => c.metric === metric);
-    return {
-      pass: result.observedGatePass,
-      average: find("transcript.detailFetchesPerWrite"),
-      most: find("transcript.maxDetailFetchesPerWrite"),
-    };
+const DETAIL_URL = "/api/projects/p/sessions/s?afterMessageId=m";
+const get = (write, page = "session", phase = "active", url = DETAIL_URL) => ({
+  phase,
+  page,
+  write,
+  method: "GET",
+  url,
+});
+function judge(requests, summary = eligibleNumericExample()) {
+  const result = targetChecks(summary, requests);
+  const find = (metric) => result.checks.find((c) => c.metric === metric);
+  return {
+    pass: result.observedGatePass,
+    average: find("transcript.detailFetchesPerWrite"),
+    most: find("transcript.maxDetailFetchesPerWrite"),
+    lists: find("collections.listReloads"),
   };
+}
+test("two detail fetches after one write fail however quiet the others were", () => {
   const burst = judge([get(4), get(4)]);
   assert.equal(burst.average.actual, 0.2);
   assert.equal(burst.average.status, "observed-pass");
@@ -284,6 +292,79 @@ test("two detail fetches after one write fail however quiet the others were", ()
   assert.equal(older.most, undefined);
   assert.match(older.average.note, /average only/);
   assert.equal(older.pass, true);
+});
+test("the additional-tab phase is held to the same request budgets", () => {
+  const extra = (write, page, url) => get(write, page, "additionalTab", url);
+  // Both phases count writes from 1, and each tab may fetch once for each.
+  const everyWrite = Array.from({ length: 10 }, (_, i) => i + 1);
+  const clean = judge([
+    ...everyWrite.map((write) => get(write)),
+    ...everyWrite.flatMap((write) => [
+      extra(write, "session"),
+      extra(write, "session-2"),
+    ]),
+  ]);
+  assert.equal(clean.average.actual, 1);
+  assert.equal(clean.most.actual, 1);
+  assert.equal(clean.pass, true);
+
+  const burst = judge([extra(3, "session-2"), extra(3, "session-2")]);
+  assert.equal(burst.average.actual, 0.2);
+  assert.equal(burst.most.actual, 2);
+  assert.equal(burst.pass, false);
+
+  const reload = judge([extra(3, "session-2", "/api/inbox")]);
+  assert.equal(reload.lists.actual, 1);
+  assert.equal(reload.pass, false);
+
+  const unwritten = eligibleNumericExample();
+  unwritten.phases.additionalTab.writes = 0;
+  assert.equal(judge([], unwritten).most.status, "unmeasured");
+});
+test("an aborted or unfinished duplicate still counts against its write", async () => {
+  const tab = new EventEmitter();
+  const requests = [];
+  const now = { phase: "active", write: 4 };
+  recordRequests(tab, requests, {
+    page: "session",
+    base: "http://localhost:1",
+    started: () => ({ ...now }),
+  });
+  const start = (url = DETAIL_URL) => {
+    const request = {
+      url: () => `http://localhost:1${url}`,
+      method: () => "GET",
+      timing: () => ({ responseEnd: 7 }),
+      sizes: async () => ({ responseBodySize: 12 }),
+      failure: () => ({ errorText: "net::ERR_ABORTED" }),
+    };
+    tab.emit("request", request);
+    return request;
+  };
+  const aborted = start();
+  const answered = start();
+  start("/assets/index.js");
+  // A request keeps the write it started after, however late it ends.
+  now.write = 5;
+  tab.emit("requestfailed", aborted);
+  tab.emit("requestfinished", answered);
+  await Promise.resolve();
+  assert.deepEqual(
+    requests.map(({ write, outcome, url }) => ({ write, outcome, url })),
+    [
+      { write: 4, outcome: "failed", url: DETAIL_URL },
+      { write: 4, outcome: "finished", url: DETAIL_URL },
+    ],
+  );
+  assert.equal(requests[0].error, "net::ERR_ABORTED");
+  assert.deepEqual([requests[1].ms, requests[1].bytes], [7, 12]);
+  assert.equal(judge(requests).most.actual, 2);
+  assert.equal(judge(requests).pass, false);
+
+  start();
+  start();
+  assert.equal(requests.at(-1).outcome, "pending");
+  assert.equal(judge(requests.slice(2)).most.actual, 2);
 });
 
 test("runtime identity follows the server's shared workspace link and detects changed runtime bytes", async () => {

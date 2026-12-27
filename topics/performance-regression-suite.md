@@ -547,8 +547,10 @@ a historical ratchet. It judges the targets the
 retains; CPU per write and idle RSS are recorded as diagnostics. A list route
 fails if any of its samples failed. Detail fetches are judged both as an average
 over the phase and as the most one tab started between one write and the next.
-Older recordings, whose requests do not name a write, have only the average. It
-rejects
+The additional-tab phase is held to the same detail-fetch and list-reload
+budgets. Aborted requests count, and a phase keeps recording until its last
+write is visible. Older recordings, whose requests do not name a write, have
+only the average. It rejects
 missing metrics/phase resource evidence, ineligible hosts, optional profiler
 runs and missing/changed runtime artifact identity (including shared resolved
 from the actual server). Qualitative idle/no-rescan/retention and repeated

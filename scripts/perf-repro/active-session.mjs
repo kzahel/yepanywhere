@@ -102,6 +102,7 @@ import {
   measuredHostSample,
   hostWindow,
   observePageNetwork,
+  recordRequests,
   typeDuringWrites,
   targetChecks,
 } from "../perf-suite/active-session-metrics.mjs";
@@ -862,25 +863,10 @@ async function openTab(name, url) {
       });
     }),
   );
-  // A request belongs to the phase and write it started in, however long it takes.
-  const startedIn = new WeakMap();
-  page.on("request", (request) =>
-    startedIn.set(request, { phase, write: currentWrite }),
-  );
-  page.on("requestfinished", async (request) => {
-    if (!request.url().includes("/api/")) return;
-    const entry = {
-      ...(startedIn.get(request) ?? { phase }),
-      page: name,
-      method: request.method(),
-      url: request.url().slice(server.base.length),
-      ms: request.timing().responseEnd,
-      bytes: 0,
-    };
-    requests.push(entry);
-    try {
-      entry.bytes = (await request.sizes()).responseBodySize;
-    } catch {}
+  recordRequests(page, requests, {
+    page: name,
+    base: server.base,
+    started: () => ({ phase, write: currentWrite }),
   });
   const tab = { name, page, cdp: await context.newCDPSession(page) };
   tab.network = await observePageNetwork(tab.cdp, () => phase);
@@ -962,8 +948,12 @@ function routeKey(r) {
   return `${r.method} ${pathname.replace(/[A-Za-z0-9_-]{20,}/g, ":id")}${query ? `?${[...new URLSearchParams(query).keys()].sort().join("&")}` : ""}`;
 }
 
-/** Runs `body` as phase `name` and returns its totals and per-write ratios. */
-async function measure(name, body) {
+/**
+ * Runs `body` as phase `name` and returns its totals and per-write ratios.
+ * CPU, loop delay and host load are read when `body` ends; requests and frames
+ * belong to the phase until `settle` does too.
+ */
+async function measure(name, body, settle = async () => {}) {
   const hostStart = await measuredHostSample(host.capacity);
   if (args["cpu-profile"]) {
     await ins.send("Profiler.enable");
@@ -979,7 +969,6 @@ async function measure(name, body) {
   const before = await snapshot();
   phase = name;
   const extra = (await body()) ?? {};
-  phase = `${name}-done`;
   const after = await snapshot();
   const loop = await loopDelay(true);
   if (args["cpu-profile"])
@@ -993,6 +982,10 @@ async function measure(name, body) {
         path.join(out, `browser-${name}-${p.name}.cpuprofile`),
         JSON.stringify((await p.cdp.send("Profiler.stop")).profile),
       );
+  const hostUse = await hostWindow(host, hostStart);
+  await settle();
+  phase = `${name}-done`;
+  currentWrite = undefined;
   const wallS = (after.at - before.at) / 1000;
   const processS =
     (after.cpu.user + after.cpu.system - before.cpu.user - before.cpu.system) /
@@ -1068,7 +1061,7 @@ async function measure(name, body) {
       ? round(mine.reduce((s, r) => s + r.bytes, 0) / 1024 / writes)
       : undefined,
     webSocket: ws,
-    host: await hostWindow(host, hostStart),
+    host: hostUse,
     network: Object.fromEntries(
       allPages.map((p) => [
         p.name,
@@ -1173,7 +1166,29 @@ async function activePhase(name, options = {}) {
   await writeLong(w, Date.now() + Number(args.warmup ?? 20) * 1000, () => {});
   const written = [];
   const compactionsBefore = w.liveCompactions ?? 0;
-  summary.phases[name] = await measure(name, async () => {
+  let marks = {};
+  // Wait (up to --visible-wait s) for every write to show in each tab on the
+  // session, so slow ones are counted rather than censored, and so are the
+  // requests the last ones cause.
+  const everyWriteShown = async () => {
+    const deadline = Date.now() + Number(args["visible-wait"] ?? 120) * 1000;
+    const tabs = pages.filter((p) => /^session(-2)?$/.test(p.name));
+    while (tabs.length) {
+      const seen = await Promise.all(
+        tabs.map((p) => p.page.evaluate(() => window.__yaMarks)),
+      );
+      marks = seen[tabs.findIndex((p) => p.name === "session")] ?? {};
+      if (
+        seen.every((shown) =>
+          written.every(({ marker }) => shown[marker.slice(2, -1)]),
+        ) ||
+        Date.now() >= deadline
+      )
+        return;
+      await sleep(1000);
+    }
+  };
+  const run = async () => {
     const typing = options.typing
       ? typeDuringWrites(pages.find((p) => p.name === "session").page, seconds)
       : undefined;
@@ -1188,19 +1203,9 @@ async function activePhase(name, options = {}) {
       compactions: (w.liveCompactions ?? 0) - compactionsBefore,
       ...(typing !== undefined ? { typing: await typing } : {}),
     };
-  });
-  currentWrite = undefined;
-  const tab = pages.find((p) => p.name === "session");
-  if (tab) {
-    // Wait (up to --visible-wait s) for every write to show, so slow ones are
-    // counted rather than censored.
-    let marks = {};
-    const deadline = Date.now() + Number(args["visible-wait"] ?? 120) * 1000;
-    do {
-      marks = await tab.page.evaluate(() => window.__yaMarks);
-      if (written.every(({ marker }) => marks[marker.slice(2, -1)])) break;
-      await sleep(1000);
-    } while (Date.now() < deadline);
+  };
+  summary.phases[name] = await measure(name, run, everyWriteShown);
+  if (pages.some((p) => p.name === "session")) {
     const latencies = [];
     summary.phases[name].visibleSamples = [];
     let missing = 0;
@@ -1247,11 +1252,13 @@ if (phases.has("active")) {
 if (phases.has("lists")) {
   summary.phases.listsSettled = await quiesce(180);
   // Each list route the tabs used, fetched alone and timed (not the drafts
-  // long poll, which waits by design).
+  // long poll, which waits by design). A request that never finished may be a
+  // stream, whose fetch would not end either.
   const listHostStart = await measuredHostSample(host.capacity);
   const seen = new Map();
   for (const r of requests)
     if (
+      r.outcome === "finished" &&
       r.method === "GET" &&
       !r.url.includes("/sessions/") &&
       !r.url.includes("/drafts/changes") &&
