@@ -76,8 +76,18 @@ class SummaryParserWorkerSetupError extends Error {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
-const DEFAULT_LAUNCH_TIMEOUT_MS = 5_000;
+/** A source worker also compiles its module graph through tsx. */
+const DEFAULT_LAUNCH_TIMEOUT_MS: Record<RuntimeKind, number> = {
+  source: 15_000,
+  built: 5_000,
+};
+/**
+ * Kept short because each session reader owns a client: a longer window
+ * multiplies resident parser processes by the number of recently read projects.
+ */
 const DEFAULT_IDLE_TIMEOUT_MS = 30_000;
+/** Wait after each kill signal before escalating or giving up. */
+const STOP_GRACE_MS = 1_000;
 const DEFAULT_RECYCLE_AFTER_BYTES = 512 * 1024 * 1024;
 const DEFAULT_RECYCLE_AFTER_LINE_BYTES = 16 * 1024 * 1024;
 
@@ -133,13 +143,15 @@ export function resolveSummaryParserWorkerEntrypoint(
 export class SummaryParserClient {
   private readonly mode: SummaryParserWorkerMode;
   private readonly timeoutMs: number;
-  private readonly launchTimeoutMs: number;
   private readonly idleTimeoutMs: number;
   private readonly recycleLimits: SummaryParserWorkerLimits;
   private readonly cwd?: string;
   private readonly env?: NodeJS.ProcessEnv;
   private readonly onEvent?: (event: SummaryParserClientEvent) => void;
   private child: ChildProcess | null = null;
+  /** The latest child stop; at most one child is stopping at a time. */
+  private teardown: Promise<void> = Promise.resolve();
+  private closed = false;
   private childGeneration = 0;
   private childParsedFiles = 0;
   private childParsedBytes = 0;
@@ -150,7 +162,6 @@ export class SummaryParserClient {
   constructor(private readonly options: SummaryParserClientOptions = {}) {
     this.mode = options.mode ?? "off";
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.launchTimeoutMs = options.launchTimeoutMs ?? DEFAULT_LAUNCH_TIMEOUT_MS;
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
     this.recycleLimits = {
       recycleAfterBytes: normalizePositiveLimit(
@@ -188,6 +199,7 @@ export class SummaryParserClient {
 
     return this.withWorkerParseSlot(async () => {
       try {
+        this.assertOpen();
         const requestWithLimits = this.applyDefaultLimits(request);
         const response = await this.parseWithWorker(
           requestWithLimits,
@@ -222,7 +234,11 @@ export class SummaryParserClient {
           ...(response.error ? { error: response.error } : {}),
         };
       } catch (error) {
-        if (error instanceof SummaryParserWorkerSetupError) {
+        const setupFailed = error instanceof SummaryParserWorkerSetupError;
+        // The child may still be running after a launch timeout, a disconnect
+        // or a failed send, and nothing else holds a reference to it.
+        await this.stopChild(setupFailed ? "setup_failure" : "crash");
+        if (setupFailed) {
           return this.handleSetupFailure(
             request,
             error.message,
@@ -230,7 +246,6 @@ export class SummaryParserClient {
           );
         }
         const sanitized = sanitizeSummaryParserError(error);
-        await this.stopChild("crash");
         const event: SummaryParserClientEvent = {
           event: "summary_parser_worker_result",
           provider: request.provider,
@@ -255,8 +270,12 @@ export class SummaryParserClient {
     });
   }
 
+  /**
+   * Permanent: no worker starts afterwards. Queued and later parses take the
+   * setup-failure path, so `on` mode still answers them in-process.
+   */
   async close(): Promise<void> {
-    this.clearIdleTimer();
+    this.closed = true;
     await this.stopChild("client_close");
   }
 
@@ -432,6 +451,7 @@ export class SummaryParserClient {
       if (this.activeRequestId) return;
       void this.stopChild("idle_timeout");
     }, this.idleTimeoutMs);
+    this.idleTimer.unref();
   }
 
   private async withWorkerParseSlot<T>(
@@ -496,7 +516,6 @@ export class SummaryParserClient {
         finish({ type: "resolve", response: message });
       };
       const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
-        this.child = null;
         const detail = `worker exited before response (code=${code ?? "null"}, signal=${signal ?? "null"})`;
         finish({
           type: "reject",
@@ -506,7 +525,6 @@ export class SummaryParserClient {
         });
       };
       const onDisconnect = () => {
-        this.child = null;
         const error = sendAccepted
           ? new Error("worker disconnected before response")
           : new SummaryParserWorkerSetupError(
@@ -551,6 +569,7 @@ export class SummaryParserClient {
     });
   }
 
+  /** On rejection the child stays in `this.child` for the caller to stop. */
   private async ensureChild(
     entrypoint: SupportedSummaryParserWorkerEntrypoint,
   ): Promise<ChildProcess> {
@@ -558,6 +577,9 @@ export class SummaryParserClient {
     if (this.child?.connected) {
       return this.child;
     }
+    await this.stopChild("disconnected");
+    // close() may have run while the previous child was stopping.
+    this.assertOpen();
 
     const child = fork(entrypoint.modulePath, [], {
       cwd: this.cwd ?? defaultWorkerCwd(entrypoint.modulePath),
@@ -585,7 +607,6 @@ export class SummaryParserClient {
         settled = true;
         cleanup();
         if (error) {
-          this.child = null;
           reject(error);
           return;
         }
@@ -613,8 +634,8 @@ export class SummaryParserClient {
       };
       const timeout = setTimeout(() => {
         finish(new SummaryParserWorkerSetupError("worker ready timeout"));
-        void this.stopChild("launch_timeout");
-      }, this.launchTimeoutMs);
+      }, this.options.launchTimeoutMs ??
+        DEFAULT_LAUNCH_TIMEOUT_MS[entrypoint.runtime]);
 
       child.on("message", onMessage);
       child.once("exit", onExit);
@@ -637,25 +658,69 @@ export class SummaryParserClient {
     return child;
   }
 
-  private async stopChild(reason: string): Promise<void> {
+  /** Resolves once this child, or one already being stopped, has exited. */
+  private stopChild(reason: string): Promise<void> {
     this.clearIdleTimer();
     const child = this.child;
-    if (!child) return;
-    this.child = null;
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    await new Promise<void>((resolve) => {
-      const timeout = setTimeout(resolve, 1000);
-      child.once("exit", () => {
-        clearTimeout(timeout);
-        resolve();
-      });
-      child.kill();
-      getLogger().debug(
-        { event: "summary_parser_worker_stop", reason },
-        "SUMMARY_PARSER_WORKER: stopping child",
-      );
-    });
+    if (child) {
+      this.child = null;
+      this.teardown = terminateChild(child, reason);
+    }
+    return this.teardown;
   }
+
+  private assertOpen(): void {
+    if (this.closed) {
+      throw new SummaryParserWorkerSetupError("summary parser client closed");
+    }
+  }
+}
+
+async function terminateChild(
+  child: ChildProcess,
+  reason: string,
+): Promise<void> {
+  if (child.pid === undefined || hasExited(child)) return;
+  getLogger().debug(
+    { event: "summary_parser_worker_stop", reason, workerPid: child.pid },
+    "SUMMARY_PARSER_WORKER: stopping child",
+  );
+  // An unhandled "error" event (a refused kill, a closing IPC channel) would
+  // crash the server.
+  child.on("error", () => undefined);
+  if (await killAndWait(child, "SIGTERM")) return;
+  if (await killAndWait(child, "SIGKILL")) return;
+  getLogger().warn(
+    {
+      event: "summary_parser_worker_stop_failed",
+      reason,
+      workerPid: child.pid,
+    },
+    "SUMMARY_PARSER_WORKER: child did not exit after SIGKILL",
+  );
+}
+
+function hasExited(child: ChildProcess): boolean {
+  return child.exitCode !== null || child.signalCode !== null;
+}
+
+/** Resolves whether `child` exited within the grace period. */
+function killAndWait(
+  child: ChildProcess,
+  signal: NodeJS.Signals,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const onExit = () => {
+      clearTimeout(timeout);
+      resolve(true);
+    };
+    const timeout = setTimeout(() => {
+      child.off("exit", onExit);
+      resolve(hasExited(child));
+    }, STOP_GRACE_MS);
+    child.once("exit", onExit);
+    child.kill(signal);
+  });
 }
 
 function normalizePositiveLimit(

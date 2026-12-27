@@ -188,8 +188,12 @@ export class HighlightWorkerHost {
 
   private spawn(): WorkerSlot {
     // Usually first reached inside a request; the worker and its message
-    // handlers must not capture that request's context.
-    const worker = runOutsideRequestContext(() => new Worker(this.workerUrl));
+    // handlers must not capture that request's context. The worker is plain
+    // JavaScript; inheriting the dev server's tsx loader can delay its start by
+    // tens of seconds on Windows.
+    const worker = runOutsideRequestContext(
+      () => new Worker(this.workerUrl, { execArgv: [] }),
+    );
     worker.unref();
     const slot: WorkerSlot = {
       worker,

@@ -1,3 +1,4 @@
+import { type ChildProcess, fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -22,6 +23,11 @@ import type {
 import { runSummaryParserWorkerRequest } from "../../src/sessions/summary-parser-worker-runner.js";
 import type { SessionSummary } from "../../src/supervisor/types.js";
 import { getLogger } from "../../src/logging/logger.js";
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return { ...actual, fork: vi.fn(actual.fork) };
+});
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const packageRoot = join(__dirname, "..", "..");
@@ -464,6 +470,160 @@ describe("summary parser worker harness", () => {
     expect(result.response?.metrics.recycleRecommended).toBe(true);
     expect(result.response?.metrics.recycleReason).toBe("timeout");
     expect(result.error?.name).toBe("TimeoutError");
+  });
+
+  // The lingering workers ignore SIGTERM, so POSIX must escalate to stop them.
+  const linger =
+    'process.on("SIGTERM", () => {}); setInterval(() => {}, 1_000);';
+  const sendReady =
+    'process.send({ type: "ready", pid: process.pid, nodeVersion: process.version });';
+  it.each([
+    {
+      failure: "never sends ready",
+      source: linger,
+      launchTimeoutMs: 250,
+      expected: "worker ready timeout",
+    },
+    {
+      failure: "disconnects before ready",
+      source: `${linger} process.disconnect();`,
+      launchTimeoutMs: 10_000,
+      expected: "worker disconnected before ready",
+    },
+    {
+      failure: "disconnects during a parse",
+      source: `${linger} process.on("message", () => process.disconnect()); ${sendReady}`,
+      launchTimeoutMs: 10_000,
+      // The disconnect may arrive before the send is acknowledged.
+      expected: /^worker disconnected before (response|accepting request)$/,
+    },
+  ])(
+    "leaves no process behind when the worker $failure",
+    async ({ source, launchTimeoutMs, expected }) => {
+      const workerPath = join(testDir, "lingering-worker.js");
+      await writeFile(workerPath, source);
+      vi.mocked(fork).mockClear();
+      client = new SummaryParserClient({
+        mode: "required",
+        entrypoint: {
+          supported: true,
+          runtime: "built",
+          modulePath: workerPath,
+          execArgv: [],
+        },
+        launchTimeoutMs,
+      });
+
+      const failure = await client
+        .parse({
+          type: "parse",
+          requestId: randomUUID(),
+          provider: "claude",
+          filePath: join(testDir, "unread.jsonl"),
+          sessionId: "lingering-session",
+          projectId: "worker-project" as UrlProjectId,
+          stats: { size: 0, mtimeMs: 0 },
+        })
+        .then(
+          (result) => result.error?.message,
+          (error: Error) => error.message,
+        );
+
+      const children = vi
+        .mocked(fork)
+        .mock.results.map((result) => result.value as ChildProcess);
+      try {
+        expect(failure).toMatch(expected);
+        expect(children).toHaveLength(1);
+        const pid = children[0]?.pid as number;
+        expect(() => process.kill(pid, 0)).toThrow(
+          expect.objectContaining({ code: "ESRCH" }),
+        );
+      } finally {
+        for (const child of children) child.kill("SIGKILL");
+      }
+    },
+  );
+
+  it("waits for a worker already stopping and forks no replacement after close", async () => {
+    const workerPath = join(testDir, "disconnecting-worker.js");
+    await writeFile(
+      workerPath,
+      `${linger}
+      process.on("message", (request) => {
+        process.send({
+          type: "result", requestId: request.requestId, status: "empty",
+          summary: null, metrics: { fileSize: 0, workerPid: process.pid },
+        }, () => process.disconnect());
+      });
+      ${sendReady}`,
+    );
+    vi.mocked(fork).mockClear();
+    const closingClient = new SummaryParserClient({
+      mode: "on",
+      entrypoint: {
+        supported: true,
+        runtime: "built",
+        modulePath: workerPath,
+        execArgv: [],
+      },
+      launchTimeoutMs: 10_000,
+    });
+    client = closingClient;
+    const parse = () =>
+      closingClient.parse(
+        {
+          type: "parse",
+          requestId: randomUUID(),
+          provider: "claude",
+          filePath: join(testDir, "unread.jsonl"),
+          sessionId: "closing-session",
+          projectId: "worker-project" as UrlProjectId,
+          stats: { size: 0, mtimeMs: 0 },
+        },
+        async (request) => fakeSummary(request),
+      );
+
+    expect((await parse()).status).toBe("empty");
+    const child = vi.mocked(fork).mock.results[0]?.value as ChildProcess;
+    if (child.connected) {
+      await new Promise((resolve) => child.once("disconnect", resolve));
+    }
+
+    // Hold the kill signal so the worker is still stopping when close() runs.
+    const kill = child.kill.bind(child);
+    let holding = true;
+    const stopping = new Promise<void>((resolve) => {
+      vi.spyOn(child, "kill").mockImplementation((signal) => {
+        resolve();
+        return holding || kill(signal);
+      });
+    });
+    try {
+      const pending = [parse(), parse()];
+      await stopping;
+      let closed = false;
+      const closing = closingClient.close().then(() => {
+        closed = true;
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(closed).toBe(false);
+
+      holding = false;
+      kill("SIGKILL");
+      await closing;
+      expect(child.exitCode ?? child.signalCode).not.toBeNull();
+      for (const result of await Promise.all([...pending, parse()])) {
+        expect(result).toMatchObject({
+          source: "fallback",
+          fallbackReason: "summary parser client closed",
+          summary: { title: "fallback summary" },
+        });
+      }
+      expect(fork).toHaveBeenCalledTimes(1);
+    } finally {
+      kill("SIGKILL");
+    }
   });
 
   it("does not fall back in on mode when the worker returns a parse error", async () => {

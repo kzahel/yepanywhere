@@ -20,6 +20,10 @@ const CRASHING_WORKER = inlineWorker(
   'import { parentPort } from "node:worker_threads"; parentPort.on("message", () => { throw new Error("boom"); });',
 );
 
+const EXEC_ARGV_WORKER = inlineWorker(
+  'import { parentPort } from "node:worker_threads"; parentPort.on("message", ({ id }) => parentPort.postMessage({ id, html: JSON.stringify(process.execArgv) }));',
+);
+
 describe("HighlightWorkerHost", () => {
   const hosts: HighlightWorkerHost[] = [];
   function createHost(
@@ -48,6 +52,13 @@ describe("HighlightWorkerHost", () => {
     const stats = host.getStats();
     expect(stats).toMatchObject({ live: true, workersStarted: 1 });
     expect(stats.lastExternalBytes).toBeGreaterThan(0);
+  });
+
+  it("does not inherit the parent's exec arguments, such as a tsx loader", async () => {
+    // vitest.config.ts gives this process one, so inheritance would show.
+    expect(process.execArgv).not.toEqual([]);
+    const host = createHost({ workerUrl: EXEC_ARGV_WORKER });
+    await expect(host.highlight("", "python")).resolves.toBe("[]");
   });
 
   it("keeps the process alive only while a job runs", async () => {
