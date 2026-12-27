@@ -3,11 +3,14 @@ import { request } from "node:http";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { expect, it } from "vitest";
+import { z } from "zod";
 import {
   apiHelp,
   apiSchema,
   operationIds,
 } from "../../src/core-api/contracts.js";
+import { receiptSchema } from "../../src/core-api/command-contracts.js";
+import { helpTopics } from "../../src/core-api/documentation.js";
 import { createFixture } from "../../../../scripts/agent-api-eval/fixture.js";
 import {
   providerLimitReached,
@@ -383,14 +386,15 @@ it("discovers, creates and verifies a routed worker through the private HTTP ada
     );
     const full = await read(fixture.environment, "/v0/schema");
     // Were 560,109, 21,185 and 11,753 bytes with every schema inlined; agents
-    // refetched createSession when their shells cut it off (2026-12-27).
+    // refetched createSession when their shells cut it off (2026-12-27). Each
+    // command schema includes the whole Receipt structure, about 2,500 bytes.
     expect(Buffer.byteLength(full.body)).toBeLessThan(120_000);
-    expect(Buffer.byteLength(focused.body)).toBeLessThan(7000);
+    expect(Buffer.byteLength(focused.body)).toBeLessThan(9500);
     const cancel = await read(
       fixture.environment,
       "/v0/schema?operation=cancel",
     );
-    expect(Buffer.byteLength(cancel.body)).toBeLessThan(3000);
+    expect(Buffer.byteLength(cancel.body)).toBeLessThan(5600);
     const schema = JSON.parse(focused.body);
     expect(Object.keys(schema.paths)).toHaveLength(1);
     const properties =
@@ -490,6 +494,16 @@ it("serves topic guides and refuses topics it cannot answer", async () => {
     expect(target).toContain(
       `/v0/servers/${SERVER_ID}/schema?operation=createSession`,
     );
+    expect(index).toContain("serverId=self is this server");
+    expect(target).not.toContain("serverId=self is this server");
+    expect(target).toContain("serverId=self is the access server");
+    for (const topic of helpTopics) {
+      const { body } = await get(
+        `/v0/servers/${SERVER_ID}/help?topic=${topic}`,
+      );
+      expect(body, topic).toContain(`/v0/servers/${SERVER_ID}/help`);
+      expect(body, topic).not.toMatch(/\/v0\/(?:help|schema)\b/);
+    }
     for (const [topic, expected] of [
       ["sessions", "catalog.complete=false"],
       ["create", '"routing":"direct"'],
@@ -508,6 +522,12 @@ it("serves topic guides and refuses topics it cannot answer", async () => {
     for (const path of [
       "/v0/help?topic=unknown",
       "/v0/help?topic=",
+      "/v0/help?operation=",
+      "/v0/schema?operation=",
+      "/v0/servers/self/help?operation=",
+      "/v0/servers/self/schema?operation=",
+      "/v0/help?topic=create&operation=",
+      "/v0/help?topic=&operation=createSession",
       "/v0/help?topic=create&operation=createSession",
       "/v0/servers/self/help?topic=create&operation=createSession",
       "/v0/schema?topic=create",
@@ -561,20 +581,35 @@ it("points a focused command schema at the prose and receipt it shortens", async
     expect(JSON.stringify(create.requestBody)).not.toContain(rule);
     expect(apiHelp("createSession")).toContain(rule);
 
-    const receipt = await operation(
-      "receipt",
-      "/v0/servers/{serverId}/receipts/{receiptId}",
-      "get",
+    // A client validating replies needs the whole contract, not an excerpt.
+    const cancel = JSON.parse(
+      (await read(fixture.environment, "/v0/schema?operation=cancel")).body,
     );
-    const properties = (response: {
-      content: { "application/json": { schema: { properties: object } } };
-    }) => response.content["application/json"].schema.properties;
-    expect(create.responses[202].description).toContain(
-      "schema?operation=receipt",
-    );
-    expect(properties(receipt.responses[200])).toMatchObject(
-      properties(create.responses[202]),
-    );
+    const { Receipt } = cancel.components.schemas;
+    expect(
+      cancel.paths["/v0/servers/{serverId}/sessions/{sessionId}/cancel"].post
+        .responses[202].content["application/json"].schema,
+    ).toEqual({ $ref: "#/components/schemas/Receipt" });
+    expect(create.responses[202].content["application/json"].schema).toEqual({
+      $ref: "#/components/schemas/Receipt",
+    });
+    const wire = z.toJSONSchema(receiptSchema);
+    expect(Receipt.required).toEqual(wire.required);
+    const structure = (value: unknown) =>
+      JSON.parse(
+        JSON.stringify(value, (key, item) =>
+          key === "$schema" ||
+          (key === "description" && typeof item === "string")
+            ? undefined
+            : item,
+        ),
+      );
+    expect(structure(Receipt)).toEqual(structure(wire));
+    expect(Receipt.properties).toMatchObject({
+      delivery: { enum: expect.arrayContaining(["consumed"]) },
+      completion: { enum: expect.arrayContaining(["unconfirmed"]) },
+      failure: { required: ["code", "message"] },
+    });
   } finally {
     await fixture.close();
   }

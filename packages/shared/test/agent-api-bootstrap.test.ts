@@ -7,23 +7,19 @@ import {
   stripAgentApiBootstrapPrefix,
 } from "../src/agent-api-bootstrap.js";
 
-const previous = readFileSync(
-  new URL("./fixtures/agent-api-bootstrap-2026-11-01.txt", import.meta.url),
-  "utf8",
-).trimEnd();
-const legacy = readFileSync(
-  new URL("./fixtures/agent-api-bootstrap-legacy.txt", import.meta.url),
-  "utf8",
-).trimEnd();
+/** Git on Windows can check the fixtures out with CRLF line endings. */
+const fixture = (name: string) =>
+  readFileSync(
+    new URL(`./fixtures/agent-api-bootstrap-${name}.txt`, import.meta.url),
+    "utf8",
+  )
+    .replace(/\r\n/g, "\n")
+    .trimEnd();
+const previous = fixture("2026-11-01");
+const legacy = fixture("legacy");
 const december = ["command", "http"].flatMap((variant) =>
   ["posix", "windows"].map((shell) =>
-    readFileSync(
-      new URL(
-        `./fixtures/agent-api-bootstrap-2026-12-27-${variant}-${shell}.txt`,
-        import.meta.url,
-      ),
-      "utf8",
-    ).trimEnd(),
+    fixture(`2026-12-27-${variant}-${shell}`),
   ),
 );
 describe("exact historical API bootstrap presentation", () => {

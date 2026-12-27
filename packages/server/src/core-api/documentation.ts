@@ -29,7 +29,7 @@ export interface ApiCatalog {
   documentation: Readonly<Record<string, OperationProse>>;
   /** Query fields by operation id; a field that rejects undefined is required. */
   queries: Readonly<Record<string, Readonly<Record<string, z.ZodType>>>>;
-  /** The response most commands share, excerpted in their focused schemas. */
+  /** The response most commands share; always the Receipt component. */
   receipt: z.ZodType;
   /** Names for schemas that several operations repeat. */
   sharedSchemas: Readonly<Record<string, z.ZodType>>;
@@ -99,21 +99,28 @@ export function renderApiHelp(
   if (operation) return operationHelp(catalog, operation, docsRoot);
   if (topic)
     return [
-      topicGuides[topic](catalog),
+      topicGuides[topic](catalog, docsRoot),
       "",
       `Exact fields: GET ${docsRoot}/help?operation=<id> or GET ${docsRoot}/schema?operation=<id>. Index and other topics: GET ${docsRoot}/help.`,
     ].join("\n");
-  return defaultHelp(catalog, docsRoot);
+  const self = targetServerId
+    ? "serverId=self is the access server, not a peer: address this target by its own id."
+    : "serverId=self is this server; /v0/servers lists peers.";
+  return defaultHelp(catalog, docsRoot, self);
 }
 
-function defaultHelp(catalog: ApiCatalog, docsRoot: string): string {
+function defaultHelp(
+  catalog: ApiCatalog,
+  docsRoot: string,
+  self: string,
+): string {
   const serverRoot = "/v0/servers/{serverId}";
   return [
     "# Yep Anywhere HTTP API v0",
     "",
     `Revision: ${catalog.revision}. Unstable: routes, fields and behavior may change.`,
     "",
-    "Agents send the launch bearer with every request, over AGENT_YA_V0_SOCKET (Windows: loopback AGENT_YA_V0_URL). Never guess a port or credential. serverId=self is this server; /v0/servers lists peers. Use read-only launch credentials for inspection; commands need a management grant.",
+    `Agents send the launch bearer with every request, over AGENT_YA_V0_SOCKET (Windows: loopback AGENT_YA_V0_URL). Never guess a port or credential. ${self} Use read-only launch credentials for inspection; commands need a management grant.`,
     "",
     `Focused docs: GET ${docsRoot}/help?operation=<id>, GET ${docsRoot}/help?topic=<topic>, GET ${docsRoot}/schema?operation=<id>. Example: ${docsRoot}/schema?operation=createSession`,
     "",
@@ -180,7 +187,10 @@ const describeOperations = (catalog: ApiCatalog, ids: readonly string[]) =>
     ];
   });
 
-const topicGuides: Record<HelpTopic, (catalog: ApiCatalog) => string> = {
+const topicGuides: Record<
+  HelpTopic,
+  (catalog: ApiCatalog, docsRoot: string) => string
+> = {
   sessions: (catalog) =>
     [
       "# Find and read sessions",
@@ -234,9 +244,11 @@ const topicGuides: Record<HelpTopic, (catalog: ApiCatalog) => string> = {
       "",
       `POST ${catalog.documentation.switchRouterAccount!.example} with Idempotency-Key. Send {routerId?,routerPoolId,routerAccountId} or {direct:true}. Omit routerId to use the connected router that offers the pool. A changed pin stops a running provider. Follow the receipt for the new pin or failure.`,
     ].join("\n"),
-  schedules: (catalog) =>
+  schedules: (catalog, docsRoot) =>
     [
-      scheduleHelpSection().replace(/^## /, "# "),
+      scheduleHelpSection()
+        .replace(/^## /, "# ")
+        .replaceAll("/v0/help?", `${docsRoot}/help?`),
       "",
       ...catalog.operations
         .filter((operation) => operation.path.includes("/schedules"))
@@ -356,6 +368,7 @@ const pascal = (text: string) =>
 class SharedSchemas {
   readonly components: Record<string, JsonSchema> = {};
   private readonly uses = new Map<string, number>();
+  private readonly pinned = new Set<string>();
   private readonly names = new Map<string, string>();
   private readonly knownNames: ReadonlyMap<string, string>;
 
@@ -389,11 +402,16 @@ class SharedSchemas {
     });
   }
 
+  /** Makes a schema a component even in a document that uses it once. */
+  pin(schema: JsonSchema): void {
+    this.pinned.add(shapeOf(schema));
+  }
+
   reference(schema: JsonSchema, hint: string): JsonSchema {
     const shape = shapeOf(schema);
     if (
       shape.length < MIN_SHARED_BYTES ||
-      this.uses.get(shape) === 1 ||
+      (this.uses.get(shape) === 1 && !this.pinned.has(shape)) ||
       // Its element is the part worth a name.
       schema.type === "array"
     )
@@ -502,19 +520,6 @@ function withoutDescription({
   return schema;
 }
 
-/** What a caller acts on at once; the full or followed receipt has the rest. */
-const receiptExcerpt: JsonSchema = {
-  type: "object",
-  properties: {
-    id: { type: "string" },
-    sessionId: { type: ["string", "null"] },
-    state: {
-      enum: ["dispatching", "queued", "accepted", "failed", "uncertain"],
-    },
-    failure: { type: "object" },
-  },
-};
-
 interface OperationSchemas {
   operation: DocumentedOperation;
   description: string;
@@ -555,10 +560,9 @@ function operationSchemas(
         : {}),
     })),
     ...(full.request ? { request: shortenProse(full.request).schema } : {}),
-    response: !focused
-      ? withoutProse(full.response)
-      : operation.response === catalog.receipt
-        ? receiptExcerpt
+    response:
+      !focused || operation.response === catalog.receipt
+        ? withoutProse(full.response)
         : shortenProse(full.response).schema,
   };
 }
@@ -599,8 +603,8 @@ function operationDocument(
     responses: {
       [method === "POST" ? 202 : 200]: {
         description:
-          response === receiptExcerpt
-            ? "Receipt excerpt; full: schema?operation=receipt"
+          operation.response === catalog.receipt && operation.request
+            ? "Field descriptions: schema?operation=receipt"
             : "Success",
         content: {
           [["help", "targetHelp"].includes(operation.id)
@@ -687,9 +691,10 @@ export function buildApiSchema(
     .filter((item) => !focused || item.id === operation)
     .map((item) => operationSchemas(catalog, item, focused));
   const shared = new SharedSchemas(catalog.sharedSchemas);
-  for (const { request, response, parameters } of entries) {
+  for (const { operation, request, response, parameters } of entries) {
     if (request) shared.countParts(request);
     shared.count(response);
+    if (operation.response === catalog.receipt) shared.pin(response);
     for (const { schema } of parameters) shared.countParts(schema);
   }
   const paths: Record<string, Record<string, unknown>> = {};

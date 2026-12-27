@@ -114,7 +114,7 @@ function parseCommonQuery(
   }
   const selected = query?.operation;
   if (
-    selected &&
+    selected !== undefined &&
     (!["help", "schema", "targetHelp", "targetSchema"].includes(operation) ||
       !operationIds.includes(selected as Operation))
   )
@@ -140,13 +140,13 @@ function parseHelpTopic(
 ): HelpTopic | undefined {
   const parsed = z.object({ topic: helpTopicQuery }).safeParse(query ?? {});
   const topic = parsed.data?.topic;
-  if (!parsed.success || (topic && !isHelpOperation(operation)))
+  if (!parsed.success || (topic !== undefined && !isHelpOperation(operation)))
     throw new CoreApiError(
       "invalid_request",
       `topic is only supported for help: ${helpTopics.join(", ")}`,
       400,
     );
-  if (topic && query?.operation)
+  if (topic !== undefined && query?.operation !== undefined)
     throw new CoreApiError(
       "invalid_request",
       "Pass either operation or topic, not both",
