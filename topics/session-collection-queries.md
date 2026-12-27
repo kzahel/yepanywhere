@@ -82,6 +82,12 @@ before they asked: a herd that keeps arriving during a run costs that run and
 one more. Reads that differ in principal grants, project, queue IDs, hidden-row
 visibility or creator visibility never share. Nothing is kept after delivery.
 
+Different reads still run one after another, but they share synchronization: a
+read skips it when one that began after its latest caller asked has completed
+with the same archive cutoff. A queue of different reads therefore costs one
+synchronization, not one each. On 2026-12-27, with host load near 75, each took
+6-13 s and lists waited 45-55 s behind the queue after a restart.
+
 Inbox queries current time and current queue IDs on every request. Waiting
 Inbox reads share only within one clock minute. The shared run selects tiers,
 and the response files them, at the latest caller's time. Exclusive

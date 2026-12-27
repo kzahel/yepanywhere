@@ -162,6 +162,11 @@ interface SessionIndexUpdate {
   attention: boolean;
 }
 
+/** Position in the request order of the latest caller a run answers. */
+interface Asked {
+  askedAt: number;
+}
+
 export class RetainedSessionQuery {
   private readonly sql: SessionCollectionSql;
   private checkpoint?: SessionQueryCheckpoint;
@@ -181,8 +186,14 @@ export class RetainedSessionQuery {
   /** Identical list reads still waiting their turn on `chain`, by request. */
   private readonly waitingReads = new Map<
     string,
-    { task?: Promise<unknown>; relationships: unknown; now: number }
+    { task?: Promise<unknown>; relationships: unknown; now: number } & Asked
   >();
+  /** Orders requests against synchronization starts. */
+  private sequence = 0;
+  /** When the running query was last asked for; runs never overlap. */
+  private askedAt = 0;
+  /** The last completed full synchronization: its start, and its cutoff. */
+  private synchronized?: { startedAt: number; cutoff: number | undefined };
   /** The running query's synchronization cost; runs never overlap. */
   private synchronizeMs = 0;
   private rebuilt = false;
@@ -266,6 +277,7 @@ export class RetainedSessionQuery {
   private run<T>(
     operation: RetainedQueryOperation,
     read: () => Promise<T>,
+    asked: Asked = { askedAt: ++this.sequence },
   ): Promise<T> {
     const queuedAt = performance.now();
     const task = this.chain.then(async () => {
@@ -276,10 +288,12 @@ export class RetainedSessionQuery {
       let failed = false;
       this.synchronizeMs = 0;
       this.rebuilt = false;
+      this.askedAt = asked.askedAt;
       try {
         return await read();
       } catch (error) {
         failed = true;
+        this.synchronized = undefined;
         this.token = undefined;
         this.projectRows = undefined;
         throw error;
@@ -318,20 +332,26 @@ export class RetainedSessionQuery {
     const waiting = this.waitingReads.get(request);
     if (waiting?.task && waiting.relationships === relationships) {
       waiting.now = Math.max(waiting.now, now);
+      waiting.askedAt = ++this.sequence;
       return waiting.task as Promise<T>;
     }
-    const entry: { task?: Promise<T>; relationships: unknown; now: number } = {
-      relationships,
-      now,
-    };
+    const entry: {
+      task?: Promise<T>;
+      relationships: unknown;
+      now: number;
+    } & Asked = { relationships, now, askedAt: ++this.sequence };
     const started = () => {
       if (this.waitingReads.get(request) === entry)
         this.waitingReads.delete(request);
     };
-    const task = this.run(operation, () => {
-      started();
-      return read(entry.now);
-    });
+    const task = this.run(
+      operation,
+      () => {
+        started();
+        return read(entry.now);
+      },
+      entry,
+    );
     entry.task = task;
     this.waitingReads.set(request, entry);
     // A retired or aborted owner rejects before the read starts.
@@ -345,10 +365,26 @@ export class RetainedSessionQuery {
     )?.activeAfterMs;
     return value !== undefined && Number.isFinite(value) ? value : undefined;
   }
+  /**
+   * Bring the index up to date for the running query. A synchronization that
+   * began after the query was asked for already covers it, so different reads
+   * that queued together cost one between them. Without this, a slow one
+   * multiplies by the queue it caused.
+   */
   private async synchronize(now: number, scheduleDiscovery = true) {
+    const cutoff = this.cutoff(now);
+    if (
+      this.synchronized &&
+      this.synchronized.startedAt > this.askedAt &&
+      this.synchronized.cutoff === cutoff
+    )
+      return;
     const startedAt = performance.now();
+    const order = ++this.sequence;
     try {
       await this.synchronizeIndex(now, scheduleDiscovery);
+      // One that did not schedule discovery cannot stand in for one that does.
+      if (scheduleDiscovery) this.synchronized = { startedAt: order, cutoff };
     } finally {
       this.synchronizeMs += performance.now() - startedAt;
     }

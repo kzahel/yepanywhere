@@ -152,8 +152,8 @@ async function retainedFixture() {
   sql.attach(collections.queryDatabase);
   cleanups.push(() => sql.restoreAll());
 
-  // Every retained list run passes this read exactly once, after it has left
-  // the waiting set. Holding its answer keeps one run in flight.
+  // Every synchronization passes this read exactly once, after its run has
+  // left the waiting set. Holding its answer keeps one run in flight.
   const readChanges = collections.readChanges.bind(collections);
   let release: (() => void) | undefined;
   const runs = vi
@@ -275,6 +275,47 @@ it.each(RETAINED_ROUTES)(
   },
 );
 
+it("synchronizes once for different reads that queued together", async () => {
+  const f = await retainedFixture();
+  const page = (limit: number) =>
+    f.get(`/api/sessions?summaryMode=retained&limit=${limit}`);
+  await page(1);
+  const { leader, release } = await f.holdRunning(() => page(1));
+  const waiting = [2, 3, 4, 5].map(page);
+  await nextTurn();
+  await f.metadata.setTitle("session-0", "Renamed while queued");
+  const late = [6, 40].map(page);
+  await nextTurn();
+  release();
+  await Promise.all([leader, ...waiting]);
+  const [, full] = await Promise.all(late);
+  // The leader's, then one that began after every other read was asked for.
+  expect(f.runs).toHaveBeenCalledTimes(2);
+  expect(JSON.stringify(full)).toContain("Renamed while queued");
+
+  // A read asked for later still synchronizes for itself.
+  await page(7);
+  expect(f.runs).toHaveBeenCalledTimes(3);
+});
+
+it("synchronizes again for a caller that joined after the last one began", async () => {
+  const f = await retainedFixture();
+  const page = (limit: number) =>
+    f.get(`/api/sessions?summaryMode=retained&limit=${limit}`);
+  await page(1);
+  const first = await f.holdRunning(() => page(1));
+  const early = page(40);
+  await nextTurn();
+  // Joins the waiting read while the leader's synchronization is under way.
+  await f.metadata.setTitle("session-0", "Renamed after it began");
+  const joined = page(40);
+  await nextTurn();
+  first.release();
+  await Promise.all([first.leader, early]);
+  expect(JSON.stringify(await joined)).toContain("Renamed after it began");
+  expect(f.runs).toHaveBeenCalledTimes(2);
+});
+
 it("keeps distinct grants, queues and visibility in separate Inbox runs", async () => {
   const f = await retainedFixture();
   const url = "/api/inbox?summaryMode=retained";
@@ -310,7 +351,8 @@ it("keeps distinct grants, queues and visibility in separate Inbox runs", async 
   expect((await owner[0])!.active).toEqual([]);
   expect((await queued[0])!.active).toMatchObject([{ sessionId: "session-3" }]);
   // The held run, then one shared run for each of the seven distinct views.
-  expect(f.runs).toHaveBeenCalledTimes(8);
+  // Separate reads, one synchronization between those that waited.
+  expect(f.runs).toHaveBeenCalledTimes(2);
 });
 
 it("keeps distinct grants in separate sidebar runs", async () => {
@@ -331,7 +373,8 @@ it("keeps distinct grants in separate sidebar runs", async () => {
       expect(new Set(rowsOf(body).map((row) => row.projectId))).toEqual(
         new Set([project]),
       );
-  expect(f.runs).toHaveBeenCalledTimes(3);
+  // Separate reads, one synchronization between those that waited.
+  expect(f.runs).toHaveBeenCalledTimes(2);
 });
 
 it("shares an Inbox run between nearby clocks at the latest one, never distant ones", async () => {
@@ -353,7 +396,8 @@ it("shares an Inbox run between nearby clocks at the latest one, never distant o
   }
   // A day later the same rows have left every recency tier.
   expect((await distant).sessions).toEqual([]);
-  expect(f.runs).toHaveBeenCalledTimes(3);
+  // Separate reads, one synchronization between those that waited.
+  expect(f.runs).toHaveBeenCalledTimes(2);
 });
 
 it("reads one transcript suffix for a session-detail catch-up herd", async () => {
