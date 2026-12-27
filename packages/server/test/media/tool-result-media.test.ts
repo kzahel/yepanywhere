@@ -27,6 +27,7 @@ import {
   type SessionsDeps,
 } from "../../src/routes/sessions.js";
 import { createToolResultMediaRoutes } from "../../src/routes/tool-result-media.js";
+import { createLocalResourcePathPolicy } from "../../src/routes/local-resource-policy.js";
 import { normalizeSession } from "../../src/sessions/normalization.js";
 import type {
   ISessionReader,
@@ -38,6 +39,8 @@ import { encodeProjectId, type Project } from "../../src/supervisor/types.js";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
 import { ProjectStoragePolicy } from "../../src/projects/projectStoragePolicy.js";
 import { MessageQueue } from "../../src/sdk/messageQueue.js";
+import { projectForPath } from "../routes/route-fixtures.js";
+import { stalledDiscovery } from "../support/stalled-discovery.js";
 
 type RawToolResultMessage = Pick<
   SDKMessage,
@@ -699,6 +702,77 @@ describe("tool-result media storage", () => {
     await expect(access(join(projectDir, ".yep"))).rejects.toMatchObject({
       code: "ENOENT",
     });
+  });
+
+  it("lets one-shot live capture wait for a project that permits the source", async () => {
+    const project = projectForPath(projectDir);
+    const discovered = projectForPath(join(tempDir, "discovered"));
+    const source = join(discovered.path, "live.png");
+    await mkdir(discovered.path);
+    await writeFile(source, PNG_BYTES);
+    const discovery = stalledDiscovery([project]);
+    const policy = createLocalResourcePathPolicy({
+      allowedPaths: [],
+      scanner: discovery,
+    });
+    const store = new ToolResultMediaStore({
+      dataDir,
+      resolveSourcePath: async (path, discovery) => {
+        const result = await (discovery === "known"
+          ? policy.resolveKnownFilePath(path)
+          : policy.resolveAllowedFilePath(path));
+        return result.ok ? result.file.resolvedPath : null;
+      },
+    });
+    const sessionId = "live-under-discovery";
+    const messages: RawToolResultMessage[] = [
+      {
+        type: "assistant",
+        message: {
+          content: [
+            {
+              type: "tool_use",
+              id: "call",
+              name: "ViewImage",
+              input: { path: source },
+            },
+          ],
+        },
+      },
+      {
+        type: "user",
+        message: {
+          content: [
+            { type: "tool_result", tool_use_id: "call", content: "Image read" },
+          ],
+        },
+      },
+    ];
+    const capture = store
+      .createMaterializer(
+        {
+          provider: "claude",
+          projectId: project.id,
+          projectPath: project.path,
+          getSessionId: () => sessionId,
+        },
+        { live: true },
+      )
+      .materializeMessages(messages);
+    try {
+      expect(await discovery.outcome(capture)).toBe("waits");
+      discovery.settle([project, discovered]);
+      const media = (await capture)[1]?.toolResultMedia?.[0];
+      expect(media).toMatchObject({ state: "stored", mimeType: "image/png" });
+      if (media?.state !== "stored") throw new Error("Expected stored media");
+      expect(
+        await store.getMediaFile(project.path, project.id, sessionId, media.id),
+      ).toMatchObject({ bytes: PNG_BYTES, persistent: false });
+    } finally {
+      discovery.settle([project, discovered]);
+      await capture.catch(() => {});
+      store.close();
+    }
   });
 
   it("preserves Claude Read image behavior through the shared materializer", async () => {

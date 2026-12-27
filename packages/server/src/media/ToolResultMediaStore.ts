@@ -14,6 +14,7 @@ import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import type { ProcessEvent } from "../supervisor/types.js";
 import type { ToolResultMediaCandidate } from "./inlineImageData.js";
 import {
+  type ToolResultMediaCaptureOptions,
   type ToolResultMediaContext,
   ToolResultMediaMessageMaterializer,
 } from "./ToolResultMediaMessageMaterializer.js";
@@ -76,7 +77,10 @@ export interface ToolResultMediaStoreOptions {
   dataDir?: string;
   maxImageBytes?: number;
   maxVideoBytes?: number;
-  resolveSourcePath?: (absolutePath: string) => Promise<string | null>;
+  resolveSourcePath?: (
+    absolutePath: string,
+    discovery: "known" | "complete",
+  ) => Promise<string | null>;
   providerSourceRoots?: (
     context: ToolResultMediaProviderSourceContext,
   ) => readonly string[] | Promise<readonly string[]>;
@@ -104,9 +108,7 @@ export class ToolResultMediaStore {
   private readonly dataDir: string | undefined;
   private readonly maxImageBytes: number;
   private readonly maxVideoBytes: number;
-  private readonly resolveSourcePath:
-    | ((absolutePath: string) => Promise<string | null>)
-    | undefined;
+  private readonly resolveSourcePath: ToolResultMediaStoreOptions["resolveSourcePath"];
   private readonly providerSourceRoots: ToolResultMediaStoreOptions["providerSourceRoots"];
   private readonly storagePolicy: ProjectStoragePolicy | undefined;
   private readonly shouldPreserveLiveMediaValue: () => boolean;
@@ -212,7 +214,7 @@ export class ToolResultMediaStore {
     context: ToolResultMediaContext,
     toolCallId: string,
     mediaIndex: number,
-    options: { preserve: boolean } = { preserve: false },
+    options: ToolResultMediaCaptureOptions = { preserve: false },
   ): Promise<ToolResultMedia> {
     const sessionId = context.getSessionId();
     const filename =
@@ -246,11 +248,15 @@ export class ToolResultMediaStore {
       bytes = decoded.bytes;
     } else if (originalPath) {
       if (context.unreadable) return rejected("source-unavailable");
-      const sourcePath = await this.resolvePermittedSourcePath(originalPath, {
-        provider: context.provider,
-        projectPath: context.projectPath,
-        sessionId,
-      });
+      const sourcePath = await this.resolvePermittedSourcePath(
+        originalPath,
+        {
+          provider: context.provider,
+          projectPath: context.projectPath,
+          sessionId,
+        },
+        options.live === true || options.preserve,
+      );
       if (!sourcePath) return rejected("source-unavailable");
       originalPath = sourcePath;
       const sourceStats = await stat(sourcePath).catch(() => null);
@@ -399,14 +405,16 @@ export class ToolResultMediaStore {
   private async resolvePermittedSourcePath(
     sourcePath: string,
     context: ToolResultMediaProviderSourceContext,
+    waitForDiscovery: boolean,
   ): Promise<string | null> {
     const absolutePath = isAbsolute(sourcePath)
       ? sourcePath
       : resolve(context.projectPath, sourcePath);
     if (this.resolveSourcePath) {
-      const generallyAllowed = await this.resolveSourcePath(absolutePath).catch(
-        () => null,
-      );
+      const generallyAllowed = await this.resolveSourcePath(
+        absolutePath,
+        "known",
+      ).catch(() => null);
       if (generallyAllowed) return generallyAllowed;
     }
 
@@ -421,7 +429,12 @@ export class ToolResultMediaStore {
       }
     }
 
-    if (this.resolveSourcePath) return null;
+    // Transcript projections retry from the source on the next read. Live
+    // capture gets one chance before the result goes into replay.
+    if (this.resolveSourcePath)
+      return waitForDiscovery
+        ? this.resolveSourcePath(absolutePath, "complete").catch(() => null)
+        : null;
     const resolvedProject = await realpath(context.projectPath).catch(
       () => null,
     );

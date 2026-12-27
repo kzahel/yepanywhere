@@ -12,7 +12,7 @@ import {
 } from "../projects/worktree-file-folder.js";
 
 /**
- * Without a retained read, every check waits for complete discovery; without a
+ * Without a retained read, `known-only` checks admit no project; without a
  * settled read, `settled` checks admit no project.
  * Files are granted by folder, so every read lists a worktree as its own.
  */
@@ -57,7 +57,7 @@ type LocalResourceDirectoryResult =
   | LocalResourceRefusal;
 
 /** Which project list may admit a path; see `admit`. */
-type ProjectDiscoveryEvidence = "retained" | "settled";
+type ProjectDiscoveryEvidence = "retained" | "known-only" | "settled";
 
 export type LocalResourcePathPolicy = ReturnType<
   typeof createLocalResourcePathPolicy
@@ -361,13 +361,12 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
    * What `locate` finds, once an allowed root contains it.
    *
    * `retained` accepts on a project already known, and waits for complete
-   * discovery only before refusing. `settled` takes only projects discovery
-   * confirms, never one a saved list alone names. Both take a configured folder
-   * without reading projects at all. A refusal made while the project list is
-   * known to lack some is marked `provisional`.
+   * discovery only before refusing. `known-only` answers from the retained
+   * list. `settled` takes only projects discovery confirms. Every check takes
+   * a configured folder without reading projects at all.
    *
-   * `retained` also takes a linked worktree of an allowed project, so a file
-   * opens the same whether or not discovery has seen a session there.
+   * `retained` and `known-only` also take a linked worktree of an allowed
+   * project, so a file opens whether or not discovery has seen a session there.
    */
   async function admit<T extends { ok: true }>(
     discovery: ProjectDiscoveryEvidence,
@@ -380,12 +379,12 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
       contains(pathOf(located), root),
     );
     if (inConfigured) return located;
-    if (discovery === "retained") {
+    if (discovery !== "settled") {
       const roots = await getProjectAllowedPaths(readRetainedProjects);
       if (await inProjectOrWorktree(pathOf(located), roots, contains))
         return located;
     }
-    if (!projectsIncluded()) return NOT_ALLOWED;
+    if (discovery === "known-only" || !projectsIncluded()) return NOT_ALLOWED;
 
     let provisional = false;
     const projectRoots = await getProjectAllowedPaths(
@@ -608,6 +607,8 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     resolveAllowedPath: known.resolveAllowedPath,
     resolveAllowedDirectory: known.resolveAllowedDirectory,
     resolveAllowedFilePath: known.resolveAllowedFilePath,
+    /** For reads that retry file admission when they next project history. */
+    resolveKnownFilePath: openingChecks("known-only").resolveAllowedFilePath,
     /** The same checks for an unauthenticated reader. */
     settled: openingChecks("settled"),
   };

@@ -21,6 +21,11 @@ export interface ToolResultMediaContext {
   getSessionId: () => string;
 }
 
+export interface ToolResultMediaCaptureOptions {
+  preserve: boolean;
+  live?: boolean;
+}
+
 /** Where a materializer files the media it finds in tool results. */
 export interface ToolResultMediaSink {
   shouldPreserveLiveMedia(): boolean;
@@ -29,7 +34,7 @@ export interface ToolResultMediaSink {
     context: ToolResultMediaContext,
     toolCallId: string,
     mediaIndex: number,
-    options: { preserve: boolean },
+    options: ToolResultMediaCaptureOptions,
   ): Promise<ToolResultMedia>;
 }
 
@@ -142,6 +147,7 @@ export class ToolResultMediaMessageMaterializer {
         ...(await Promise.all(
           normalizedCandidates.map((candidate, index) =>
             this.store.capture(candidate, this.context, toolCallId, index, {
+              live: this.live,
               preserve: this.live && this.store.shouldPreserveLiveMedia(),
             }),
           ),

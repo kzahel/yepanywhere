@@ -513,9 +513,11 @@ export function createApp(options: AppOptions): AppResult {
       options.serverSettingsService?.getSetting(
         "toolResultMediaPreservation",
       ) === "preserve",
-    resolveSourcePath: async (absolutePath) => {
+    resolveSourcePath: async (absolutePath, discovery) => {
       const resolved =
-        await localResourcePathPolicy.resolveAllowedFilePath(absolutePath);
+        discovery === "known"
+          ? await localResourcePathPolicy.resolveKnownFilePath(absolutePath)
+          : await localResourcePathPolicy.resolveAllowedFilePath(absolutePath);
       return resolved.ok ? resolved.file.resolvedPath : null;
     },
     providerSourceRoots,

@@ -78,6 +78,13 @@ A path-only result is available while its permitted source path exists. When
 the source disappears and preservation was not enabled, the media ref becomes
 unavailable with an explicit reason. YA does not snapshot it silently.
 
+Transcript reads check configured folders, projects already known to the
+server, and the session's provider-owned media folders without waiting for
+project discovery. If discovery has yet to find a project containing the
+source, the result is unavailable for that read and can become available on
+the next read. Live capture can wait for discovery after those checks, since
+the emitted result may only be captured once.
+
 For a bound Grok session, native image/video permission resolves the recorded
 root, original project and actual native directory. A YA id or moved working
 project is never substituted into a native path. Media handles are fetchable

@@ -10,6 +10,7 @@ import type { FSWatcher } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  nativeSessionRef,
   parseNativeSessionId,
   toUrlProjectId,
   type ToolResultMedia,
@@ -27,6 +28,8 @@ import { listSessionsAcrossProviders } from "../../src/sessions/provider-resolut
 import { handleSessionWatchSubscribe } from "../../src/routes/ws-relay-subscriptions.js";
 import * as sharedWatches from "../../src/watcher/SharedDirectoryWatcher.js";
 import { createApp } from "../setup/create-app.js";
+import { projectForPath } from "../routes/route-fixtures.js";
+import { stalledDiscovery } from "../support/stalled-discovery.js";
 
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -41,19 +44,24 @@ function text(text: string) {
     content: { type: "text", text },
   });
 }
-function image(id: string, path: string) {
+function generatedMedia(
+  id: string,
+  path: string,
+  kind: "image" | "video" = "image",
+) {
+  const variant = kind === "image" ? "ImageGen" : "VideoGen";
   return (
     update({
       sessionUpdate: "tool_call",
       toolCallId: id,
-      rawInput: { variant: "ImageGen", prompt: "fixture" },
+      rawInput: { variant, prompt: "fixture" },
       _meta: {
         "x.ai/tool": {
           version: 1,
-          name: "image_gen",
-          kind: "image.generate",
+          name: `${kind}_gen`,
+          kind: `${kind}.generate`,
           namespace: "xai",
-          label: "Generate Image",
+          label: `Generate ${kind}`,
           read_only: false,
           input: {},
         },
@@ -63,10 +71,153 @@ function image(id: string, path: string) {
       sessionUpdate: "tool_call_update",
       toolCallId: id,
       status: "completed",
-      rawOutput: { type: "ImageGen", path, filename: "fixture.png" },
+      rawOutput: {
+        type: variant,
+        path,
+        filename: kind === "image" ? "fixture.png" : "fixture.mp4",
+      },
     })
   );
 }
+
+it("loads Grok tool media while project discovery is stalled and retries unknown folders", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "ya-grok-media-")));
+  const project = projectForPath(join(root, "project"));
+  const discovered = projectForPath(join(root, "discovered"));
+  const discovery = stalledDiscovery([project]);
+  const store = join(root, "store");
+  const dataDir = join(root, "data");
+  const nativeId = parseNativeSessionId("native-grok");
+  const nativeDir = join(store, encodeURIComponent(project.path), nativeId);
+  const ownImage = join(nativeDir, "images", "own.png");
+  const ownVideo = join(nativeDir, "videos", "own.mp4");
+  const outside = join(root, "outside.png");
+  const later = join(discovered.path, "later.png");
+  const video = Buffer.from(
+    "000000186674797069736f6d0000000069736f6d6d703431",
+    "hex",
+  );
+  let app: ReturnType<typeof createApp> | undefined;
+  let storage: DiscoverySqliteService | undefined;
+  let firstRead: Promise<ToolResultMedia[]> | undefined;
+  try {
+    await Promise.all(
+      [
+        project.path,
+        discovered.path,
+        join(nativeDir, "images"),
+        join(nativeDir, "videos"),
+      ].map((path) => mkdir(path, { recursive: true })),
+    );
+    await Promise.all([
+      writeFile(ownImage, png),
+      writeFile(ownVideo, video),
+      writeFile(outside, png),
+      writeFile(later, png),
+      writeFile(
+        join(nativeDir, "summary.json"),
+        JSON.stringify({
+          info: { id: nativeId, cwd: project.path },
+          created_at: "2026-11-01T00:00:00Z",
+          updated_at: "2026-11-01T00:00:01Z",
+          generated_title: "Media during discovery",
+          num_messages: 9,
+        }),
+      ),
+      writeFile(
+        join(nativeDir, "updates.jsonl"),
+        text("Show the files") +
+          generatedMedia("outside", outside) +
+          generatedMedia("own-image", ownImage) +
+          generatedMedia("own-video", ownVideo, "video") +
+          generatedMedia("discovered", later),
+      ),
+    ]);
+    storage = new DiscoverySqliteService({
+      dataDir,
+      probeNetworkFilesystem: () => undefined,
+    });
+    const metadata = new SessionMetadataService({
+      dataDir,
+      database: storage.getDatabase(),
+    });
+    await metadata.initialize();
+    const { sessionId } = metadata.identities.adoptCopiedNative({
+      native: nativeSessionRef("grok", store, nativeId),
+      provider: "grok",
+      projectId: project.id,
+      createdAt: "2026-11-01T00:00:00.000Z",
+    });
+    const fixture = createApp({
+      dataDir,
+      grokSessionsDir: store,
+      projectsDir: join(root, "no-claude"),
+      allowedImagePaths: [],
+      discoverySqlite: storage,
+      sessionMetadataService: metadata,
+    });
+    app = fixture;
+    const list = vi
+      .spyOn(app.scanner, "listProjects")
+      .mockImplementation(discovery.listProjects);
+    const retained = vi
+      .spyOn(app.scanner, "readRetainedProjects")
+      .mockImplementation(discovery.readRetainedProjects);
+    const url = `/api/projects/${project.id}/sessions/${sessionId}`;
+    const read = async () => {
+      const response = await fixture.app.request(url);
+      expect(response.status).toBe(200);
+      const body: { messages: { toolResultMedia?: ToolResultMedia[] }[] } =
+        await response.json();
+      return body.messages.flatMap((message) => message.toolResultMedia ?? []);
+    };
+    const expectBytes = async (
+      media: ToolResultMedia[],
+      call: string,
+      mimeType: string,
+      bytes: Buffer,
+    ) => {
+      const stored = media.find((item) => item.toolCallId === call);
+      expect(stored).toMatchObject({ state: "stored", mimeType });
+      if (stored?.state !== "stored")
+        throw new Error(`Missing handle for ${call}`);
+      const response = await fixture.app.request(`${url}/media/${stored.id}`);
+      expect(response.status).toBe(200);
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+    };
+    const refused = (toolCallId: string) =>
+      expect.objectContaining({
+        state: "rejected",
+        toolCallId,
+        reason: "source-unavailable",
+      });
+    firstRead = read();
+    expect(await discovery.outcome(firstRead)).toBe("answers");
+    const media = await firstRead;
+    expect(media).toEqual(
+      expect.arrayContaining([refused("outside"), refused("discovered")]),
+    );
+    await expectBytes(media, "own-image", "image/png", png);
+    await expectBytes(media, "own-video", "video/mp4", video);
+
+    discovery.settle([project, discovered]);
+    retained.mockResolvedValue({
+      projects: [project, discovered],
+      complete: true,
+      refreshing: false,
+    });
+    const after = await read();
+    expect(after).toContainEqual(refused("outside"));
+    await expectBytes(after, "discovered", "image/png", png);
+    expect(list).not.toHaveBeenCalled();
+  } finally {
+    discovery.settle([project, discovered]);
+    await firstRead?.catch(() => {});
+    await app?.disposeSessionReaders();
+    storage?.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 it("keeps Grok native ids, late replay, child and media sources scoped behind public identity through reopen", async () => {
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -303,8 +454,8 @@ it("keeps Grok native ids, late replay, child and media sources scoped behind pu
         await writeFile(
           join(parentDir, "updates.jsonl"),
           text("late-created exact replay") +
-            image("own-image", ownImage) +
-            image("foreign-image", foreignImage),
+            generatedMedia("own-image", ownImage) +
+            generatedMedia("foreign-image", foreignImage),
         );
         for (const event of await Promise.all(changes)) {
           expect(event.type).toBe("event");
