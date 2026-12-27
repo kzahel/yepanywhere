@@ -1,10 +1,11 @@
-# Some catalog work still grows with the whole session store
+# Some catalog work still grows with the whole store, and lists miss outside changes
 
 A changed session no longer rewrites the catalog. Known file changes are point
 updates, and lists, Inbox and project counts read from SQL
 ([catalog ownership](../docs/research/190-catalog-sql-ownership.md),
 [publication contract](../topics/session-catalog-observation.md#sql-catalog-ownership-and-partial-publication)).
-These cases still cost work in proportion to the number of sessions.
+These cases still cost work in proportion to the number of sessions, or leave
+the lists out of date.
 
 **Full rebuilds**
 
@@ -25,6 +26,15 @@ YA activity on a Grok session rescans every Grok session. The adapter can
 update one reported file, but that scan is also the only thing that reveals
 sessions started outside YA. Grok's watcher events must reach the catalog
 first. Sessions kept only in OpenCode's legacy tree have the same cost.
+
+**Lists miss changes made outside YA to OpenCode and Grok sessions**
+
+A change made outside YA to an OpenCode session in its database, or to a Grok
+session, reaches that session when it is open. The retained lists do not show it
+until YA itself touches the store. The nightly profile therefore checks only
+detail catch-up for these two providers
+([nightly profile](../topics/performance-regression-suite.md#layer-2-nightly-profile)).
+Changes made before a watcher started also still need reliable reconciliation.
 
 **Provider lookups**
 

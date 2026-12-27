@@ -30,8 +30,10 @@ and can be rebuilt. Rows in the discovery database would replace them, or
   after a restart. They share the day files, so neither rereads headers.
 - **Reattaching retained providers.** `reattachProviderRuntimes` is awaited
   during startup. It took 6.3 s of a 10.4 s startup with eight runtimes on
-  2026-11-04, on a busy host and including discovery work since made cheaper.
-  It has not been measured again.
+  2026-11-04, and 8.9 s for 20 on 2026-12-10, when the server listened 19 s
+  after the reload signal
+  ([slow sidebar after restart](sidebar-slow-after-server-restart.md)). Both
+  hosts were busy, so neither figure is a baseline for an idle one.
 - **First build in a new wrapper.** An unchanged client build is reused within
   one wrapper, but a fresh wrapper still builds once, about 16–22 s when
   measured.
