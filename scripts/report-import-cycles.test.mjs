@@ -37,6 +37,20 @@ test("groups files through type-only imports and re-exports", () => {
   ]);
 });
 
+test("counts inline import types but not dynamic imports", () => {
+  const graph = graphOf({
+    a: `interface A { nested?: { list: readonly import("./b.js").B.Inner[] } }`,
+    b: `let load: typeof import("./c.js");`,
+    c: `import type { A } from "./a.js"; const lazy = () => import("./d.js");`,
+    d: `import { c } from "./c.js";`,
+  });
+  assert.deepEqual(findCycleGroups(graph), [[at("a"), at("b"), at("c")]]);
+  assert.deepEqual(graph.get(at("a")).get(at("b")), {
+    names: ["B"],
+    erased: true,
+  });
+});
+
 test("suggests moving a type, never a runtime import", () => {
   const graph = graphOf({
     base: `import type { Sub } from "./sub.js";`,

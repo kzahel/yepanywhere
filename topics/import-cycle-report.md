@@ -23,8 +23,9 @@ the program runs, and a small group between closely related files is fine. The
 report watches size and growth, and sets no target for the number of layers.
 
 Files are grouped by workspace package (`server`, `client`, `shared`). Only
-relative `import` and `export … from` statements count; `import("…")` types and
-dynamic imports do not.
+relative specifiers count: `import` and `export … from` statements, and inline
+`import("…")` types, which tie files together just as `import type` does. Dynamic
+imports, which load a module at run time, do not count.
 
 ## Thresholds
 

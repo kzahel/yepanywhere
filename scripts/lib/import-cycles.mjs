@@ -20,7 +20,28 @@ function isErased(statement, clause, bindings) {
   );
 }
 
-/** Relative imports and re-exports in one file, with the names they use. */
+/** `import("./x.js").Name` types anywhere in a file. TypeScript erases them. */
+function findInlineImportTypes(sourceFile) {
+  const found = [];
+  const visit = (node) => {
+    if (ts.isImportTypeNode(node)) {
+      const specifier = node.argument.literal?.text;
+      if (specifier?.startsWith(".")) {
+        let name = node.qualifier;
+        while (name && ts.isQualifiedName(name)) name = name.left;
+        found.push({ specifier, names: [name?.text ?? "*"], erased: true });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return found;
+}
+
+/**
+ * Relative imports, re-exports and inline `import("…")` types in one file, with
+ * the names they use.
+ */
 export function findImports(file, source) {
   const sourceFile = ts.createSourceFile(
     file,
@@ -29,7 +50,7 @@ export function findImports(file, source) {
     false,
     TYPESCRIPT_JSX.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
-  return sourceFile.statements.flatMap((statement) => {
+  const declared = sourceFile.statements.flatMap((statement) => {
     const isExport = ts.isExportDeclaration(statement);
     if (!isExport && !ts.isImportDeclaration(statement)) return [];
     const specifier = statement.moduleSpecifier?.text;
@@ -46,6 +67,10 @@ export function findImports(file, source) {
       { specifier, names, erased: isErased(statement, clause, bindings) },
     ];
   });
+  // Walking every node is slow, and few files have an inline import.
+  return /\bimport\s*\(/.test(source)
+    ? [...declared, ...findInlineImportTypes(sourceFile)]
+    : declared;
 }
 
 function resolveImport(from, specifier, files) {
