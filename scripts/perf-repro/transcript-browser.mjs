@@ -13,15 +13,15 @@ import { resolve, extname, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import { assessHostEligibility } from "../perf-suite/host-profile.mjs";
-import { fingerprintTree } from "./active-session-build.mjs";
+import { fingerprintTree } from "../perf-suite/active-session-build.mjs";
 import {
   startHostEvidence,
   measuredHostSample,
   hostWindow,
-} from "./active-session-metrics.mjs";
-import { verifyTranscriptProbe } from "./transcript-browser-integrity.mjs";
-import { installTranscriptProbe } from "./transcript-browser-probe.mjs";
-import { summarizeTranscriptProbe } from "./transcript-browser-metrics.mjs";
+} from "../perf-suite/active-session-metrics.mjs";
+import { verifyTranscriptProbe } from "../perf-suite/transcript-browser-integrity.mjs";
+import { installTranscriptProbe } from "../perf-suite/transcript-browser-probe.mjs";
+import { summarizeTranscriptProbe } from "../perf-suite/transcript-browser-metrics.mjs";
 
 const clientRequire = createRequire(
   new URL("../../packages/client/package.json", import.meta.url),
@@ -87,11 +87,11 @@ async function run(options) {
   const harness = Object.fromEntries(
     [
       "transcript-browser.mjs",
-      "transcript-browser-integrity.mjs",
-      "transcript-browser-probe.mjs",
-      "transcript-browser-metrics.mjs",
-      "active-session-build.mjs",
-      "active-session-metrics.mjs",
+      "../perf-suite/transcript-browser-integrity.mjs",
+      "../perf-suite/transcript-browser-probe.mjs",
+      "../perf-suite/transcript-browser-metrics.mjs",
+      "../perf-suite/active-session-build.mjs",
+      "../perf-suite/active-session-metrics.mjs",
       "../perf-suite/host-profile.mjs",
       "../perf-suite/ratchet-evaluation.mjs",
       "../perf-suite/core.mjs",

@@ -542,11 +542,14 @@ clock. Network data events account for bytes while NDJSON streams remain open;
 finished-request sizes alone do not measure authoritative collection updates.
 
 `--check-targets` is an explicit numeric-subset guard, not full acceptance or
-a historical ratchet. It rejects missing metrics/phase resource evidence,
-ineligible hosts, optional profiler runs and missing/changed runtime artifact
-identity (including shared resolved from the actual server). Qualitative idle/no-rescan/retention
-and repeated flatness/extra-tab gates remain open. Fast helper tests are part
-of the normal root test command; the full expensive fixture remains opt-in.
+a historical ratchet. It judges the targets the
+[performance contract](performance-contract.md#disposition-of-plan-190-targets)
+retains; CPU per write and idle RSS are recorded as diagnostics. It rejects
+missing metrics/phase resource evidence, ineligible hosts, optional profiler
+runs and missing/changed runtime artifact identity (including shared resolved
+from the actual server). Qualitative idle/no-rescan/retention and repeated
+flatness gates remain open. Fast helper tests are part of the normal root test
+command; the full expensive fixture remains opt-in.
 Recorded runs predate the final driver's additional lists/restart host windows
 detail-fetch count guard and automatic runtime fingerprints. Shared runtime
 identity was verified only retrospectively for those runs; preserve their

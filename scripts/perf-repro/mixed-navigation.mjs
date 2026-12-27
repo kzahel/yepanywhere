@@ -25,16 +25,19 @@ import {
   readCodexRolloutMetadata,
 } from "../../packages/server/src/sessions/codex-discovery.ts";
 import { catalogFileVersion } from "../../packages/server/src/sessions/catalog-adapters/row.ts";
-import { measuredHostSample, hostWindow } from "./active-session-metrics.mjs";
+import {
+  measuredHostSample,
+  hostWindow,
+} from "../perf-suite/active-session-metrics.mjs";
 import { readHostCapacity } from "../perf-suite/host-profile.mjs";
-import { fingerprintTree } from "./active-session-build.mjs";
+import { fingerprintTree } from "../perf-suite/active-session-build.mjs";
 import { typeThroughRelease } from "./mixed-navigation-typing.mjs";
 import { replayNavigationRequests } from "./mixed-navigation-requests.mjs";
 import { replayFreshness } from "./mixed-navigation-freshness.mjs";
 import {
   mixedFixture,
   mixedProfilePaths,
-} from "./mixed-navigation-fixture.mjs";
+} from "../perf-suite/mixed-navigation-fixture.mjs";
 
 const { chromium, expect } = createRequire(
   new URL("../../packages/client/package.json", import.meta.url),
@@ -131,8 +134,8 @@ const result = {
       "mixed-navigation-freshness.mjs",
       "mixed-navigation-requests.mjs",
       "mixed-navigation-freshness-probe.mjs",
-      "mixed-navigation-fixture.mjs",
-      "scenario-transcripts.mjs",
+      "../perf-suite/mixed-navigation-fixture.mjs",
+      "../perf-suite/scenario-transcripts.mjs",
     ].map((name) => [
       name,
       createHash("sha256")

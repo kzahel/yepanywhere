@@ -1,7 +1,7 @@
 import { gzipSync } from "node:zlib";
 import type { CDPSession, Page } from "@playwright/test";
 import type { CorpusSession } from "../../server/test/utils/trimmed-session-corpus.js";
-import { parseServerTiming } from "../../../scripts/perf-repro/active-session-metrics.mjs";
+import { parseServerTiming } from "../../../scripts/perf-suite/active-session-metrics.mjs";
 import type {} from "./trimmed-detail-probe";
 
 /** What the client asks for when a session opens, and for each older page. */

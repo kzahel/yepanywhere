@@ -58,17 +58,14 @@ test("missing phases, missing typing and host failure never pass qualification",
   assert.equal(empty.pass, false);
   assert.equal(empty.hostEligible, false);
   assert.ok(empty.checks.every((check) => check.status === "unmeasured"));
+  assert.ok(Object.values(empty.diagnostics).every((value) => value === null));
   const summary = {
     args: {},
     host: { eligibility: { pass: true } },
     phases: {
       active: {
-        server: {
-          mainThreadMsPerWrite: 6,
-          processMsPerWrite: 16,
-          loopDelayMs: { p99: 51 },
-        },
-        tabs: { session: { taskS: 0.2, taskMsPerWrite: 7 } },
+        server: { loopDelayMs: { p99: 51 } },
+        tabs: {},
         wallS: 10,
         writeToVisibleMs: { p95: 251, missing: 1 },
         typing: {
@@ -90,8 +87,6 @@ test("missing phases, missing typing and host failure never pass qualification",
   assert.equal(result.hostEligible, false);
   assert.equal(result.baselineHostEligible, true);
   for (const metric of [
-    "server.mainThreadMsPerWrite",
-    "server.processMsPerWrite",
     "server.loopDelayP99Ms",
     "collections.listReloads",
     "typing.maxMs",
@@ -184,6 +179,28 @@ test("numeric subset can pass without certifying the goal; profilers and missing
   delete summary.phases.restart.host;
   assert.equal(targetChecks(summary, []).resourceWindowsPass, false);
   assert.equal(targetChecks(summary, []).observedGatePass, false);
+});
+test("CPU per write and idle RSS are recorded but never judged", () => {
+  const summary = eligibleNumericExample();
+  const { active, idle, additionalTab } = summary.phases;
+  active.server.mainThreadMsPerWrite = 80;
+  active.server.processMsPerWrite = 100;
+  active.tabs.session = { taskS: 6, taskMsPerWrite: 60 };
+  additionalTab.server.processMsPerWrite = 140;
+  idle.server.rssMB = 900;
+  const result = targetChecks(summary, []);
+  assert.equal(result.observedGatePass, true);
+  assert.deepEqual(result.diagnostics, {
+    "server.mainThreadMsPerWrite": 80,
+    "server.processMsPerWrite": 100,
+    "additionalTab.processMsPerWriteDelta": 40,
+    "tab.taskMsPerWrite": 60,
+    "tab.cpuPercent": 60,
+    "idle.rssMiB": 900,
+  });
+  const judged = new Set(result.checks.map((check) => check.metric));
+  for (const metric of Object.keys(result.diagnostics))
+    assert.equal(judged.has(metric), false, metric);
 });
 test("duplicate incremental detail fetches fail the request budget despite zero list reloads", () => {
   const summary = eligibleNumericExample();

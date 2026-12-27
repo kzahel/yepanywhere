@@ -53,9 +53,9 @@ has an explicit status under this contract:
 | Restart with nothing changed (~1 s usable lists; 0 rescan) | **Retained** as controlled-host target, alongside a separate **under 4 s recovery budget** for already-known facts under load. |
 | Idle server memory (~300 MiB at 50,000 sessions) | **Diagnostic RSS baseline** on the controlled-host fixture; separated from enforceable cache/DOM retention bounds below. |
 
-Legacy pass/fail threshold checks (including the four CPU targets and idle RSS)
-remain in the opt-in Plan 190 metrics helper until updated by
-[Plan 204](../docs/tactical/204-performance-lock-in-and-cleanup.md).
+The opt-in Plan 190 profile (`active-session.mjs --check-targets`) judges only
+the retained targets. It reports the four CPU figures and idle RSS under
+`diagnostics` and never fails a run on them.
 
 ## Provider tiers
 

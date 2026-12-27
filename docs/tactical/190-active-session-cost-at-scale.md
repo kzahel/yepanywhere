@@ -9,10 +9,10 @@ Topic: catalog-identity-projection-cost
 > [Performance Contract](../../topics/performance-contract.md#disposition-of-plan-190-targets),
 > which retains them — alongside the ~300 MiB idle RSS baseline — only as
 > diagnostic telemetry while keeping the requests-per-write, responsiveness,
-> list, cold-open, typing, and restart budgets. Note that
-> `scripts/perf-repro/active-session-metrics.mjs` still enforces those legacy
-> CPU and `idle.rssMiB` thresholds until updated in
-> [Plan 204](204-performance-lock-in-and-cleanup.md) Stage 7. Remaining
+> list, cold-open, typing, and restart budgets. Since
+> [Plan 204](204-performance-lock-in-and-cleanup.md) Stage 7,
+> `scripts/perf-suite/active-session-metrics.mjs` reports those figures without
+> judging them. Remaining
 > hot-path fixes, automated Layer-1/Layer-2 lock-in, and script cleanup continue
 > in [Plan 204](204-performance-lock-in-and-cleanup.md).
 
@@ -525,7 +525,7 @@ reader/SQL measurements do not certify the original CPU or full scenario targets
 One host, one YA server, one browser tab open on the active session. It is
 built by `scripts/perf-repro/active-session.mjs` (synthetic world, the
 default) with the transcript shapes in
-`scripts/perf-repro/scenario-transcripts.mjs`.
+`scripts/perf-suite/scenario-transcripts.mjs`.
 
 - **50,000 idle sessions, half Claude and half Codex.** 25,000 Claude
   transcripts and 25,000 Codex rollouts (date directories, as Codex writes

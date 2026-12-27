@@ -95,7 +95,7 @@ import {
   codexRollout,
   codexSession,
   GENERATOR_VERSION,
-} from "./scenario-transcripts.mjs";
+} from "../perf-suite/scenario-transcripts.mjs";
 
 import {
   startHostEvidence,
@@ -104,9 +104,9 @@ import {
   observePageNetwork,
   typeDuringWrites,
   targetChecks,
-} from "./active-session-metrics.mjs";
+} from "../perf-suite/active-session-metrics.mjs";
 import { createHash } from "node:crypto";
-import { runtimeIdentity } from "./active-session-build.mjs";
+import { runtimeIdentity } from "../perf-suite/active-session-build.mjs";
 
 const repo = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -1107,9 +1107,9 @@ const summary = {
   harnessSha256: Object.fromEntries(
     [
       "scripts/perf-repro/active-session.mjs",
-      "scripts/perf-repro/active-session-metrics.mjs",
-      "scripts/perf-repro/active-session-build.mjs",
-      "scripts/perf-repro/scenario-transcripts.mjs",
+      "scripts/perf-suite/active-session-metrics.mjs",
+      "scripts/perf-suite/active-session-build.mjs",
+      "scripts/perf-suite/scenario-transcripts.mjs",
       "scripts/perf-suite/core.mjs",
       "scripts/perf-suite/host-profile.mjs",
       "scripts/perf-suite/ratchet-evaluation.mjs",

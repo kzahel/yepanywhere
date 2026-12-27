@@ -29,7 +29,7 @@ import {
   hostWindow,
   measuredHostSample,
   startHostEvidence,
-} from "../../../scripts/perf-repro/active-session-metrics.mjs";
+} from "../../../scripts/perf-suite/active-session-metrics.mjs";
 import { InstallService } from "../../server/src/services/InstallService.js";
 import {
   CORPUS_PROVIDERS,

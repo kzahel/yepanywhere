@@ -19,11 +19,14 @@ import {
   disposeYaServerProcess,
 } from "../../packages/client/e2e/support/ya-server-process.ts";
 import { readHostCapacity } from "../perf-suite/host-profile.mjs";
-import { hostWindow, measuredHostSample } from "./active-session-metrics.mjs";
+import {
+  hostWindow,
+  measuredHostSample,
+} from "../perf-suite/active-session-metrics.mjs";
 import {
   mixedFixture,
   mixedProfilePaths,
-} from "./mixed-navigation-fixture.mjs";
+} from "../perf-suite/mixed-navigation-fixture.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -81,9 +84,9 @@ const result = {
   harnessSha256: Object.fromEntries(
     [
       "v0-scale.mjs",
-      "mixed-navigation-fixture.mjs",
+      "../perf-suite/mixed-navigation-fixture.mjs",
       "mixed-navigation-probe.mjs",
-      "scenario-transcripts.mjs",
+      "../perf-suite/scenario-transcripts.mjs",
     ].map((file) => [
       file,
       createHash("sha256")

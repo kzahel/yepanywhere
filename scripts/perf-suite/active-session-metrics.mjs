@@ -6,8 +6,8 @@ import {
   readHostSample,
   summarizeHostWindow,
   assessHostEligibility,
-} from "../perf-suite/host-profile.mjs";
-import { resolveHostEligibilityPolicy } from "../perf-suite/ratchet-evaluation.mjs";
+} from "./host-profile.mjs";
+import { resolveHostEligibilityPolicy } from "./ratchet-evaluation.mjs";
 
 export function parseDarwinSwap(text) {
   const bytes = (name) => {
@@ -48,7 +48,7 @@ export async function measuredHostSample(capacity) {
 export async function startHostEvidence(large) {
   const capacity = await readHostCapacity();
   const config = JSON.parse(
-    readFileSync(new URL("../perf-suite/config.json", import.meta.url), "utf8"),
+    readFileSync(new URL("./config.json", import.meta.url), "utf8"),
   );
   const policy = resolveHostEligibilityPolicy(config, "built-client");
   if (large)
@@ -185,7 +185,11 @@ export async function typeDuringWrites(page, seconds) {
   };
 }
 
-/** Missing clocks or an ineligible host cannot become a passing performance gate. */
+/**
+ * Missing clocks or an ineligible host cannot become a passing performance gate.
+ * CPU per write and idle RSS are reported as `diagnostics` and never judged;
+ * see topics/performance-contract.md#disposition-of-plan-190-targets.
+ */
 export function targetChecks(summary, requests) {
   const active = summary.phases.active,
     idle = summary.phases.idle;
@@ -225,21 +229,9 @@ export function targetChecks(summary, requests) {
     .map((value) => value.medianMs)
     .filter((value) => typeof value === "number");
   const checks = [
-    check(
-      "server.mainThreadMsPerWrite",
-      active?.server.mainThreadMsPerWrite,
-      5,
-    ),
-    check("server.processMsPerWrite", active?.server.processMsPerWrite, 15),
     check("server.loopDelayP99Ms", active?.server.loopDelayMs.p99, 50),
     check("collections.listReloads", listReloads, 0),
     check("transcript.detailFetchesPerWrite", detailFetches, 1),
-    check("tab.taskMsPerWrite", active?.tabs.session?.taskMsPerWrite, 5),
-    check(
-      "tab.cpuPercent",
-      active ? (active.tabs.session?.taskS / active.wallS) * 100 : undefined,
-      1,
-    ),
     check("writeToVisible.p95Ms", active?.writeToVisibleMs?.p95, 250),
     check("writeToVisible.missing", active?.writeToVisibleMs?.missing, 0),
     check(
@@ -257,7 +249,6 @@ export function targetChecks(summary, requests) {
         : undefined,
       0,
     ),
-    check("idle.rssMiB", idle?.server.rssMB, 300),
     check(
       "lists.loopbackMedianMaxMs",
       listTimes.length ? Math.max(...listTimes) : undefined,
@@ -290,15 +281,23 @@ export function targetChecks(summary, requests) {
     ),
   );
   const extra = summary.phases.additionalTab;
-  checks.push(
-    check(
-      "additionalTab.processMsPerWriteDelta",
-      extra && active
-        ? extra.server.processMsPerWrite - active.server.processMsPerWrite
+  const diagnostics = Object.fromEntries(
+    Object.entries({
+      "server.mainThreadMsPerWrite": active?.server.mainThreadMsPerWrite,
+      "server.processMsPerWrite": active?.server.processMsPerWrite,
+      "additionalTab.processMsPerWriteDelta":
+        extra && active
+          ? extra.server.processMsPerWrite - active.server.processMsPerWrite
+          : undefined,
+      "tab.taskMsPerWrite": active?.tabs.session?.taskMsPerWrite,
+      "tab.cpuPercent": active
+        ? (active.tabs.session?.taskS / active.wallS) * 100
         : undefined,
-      1,
-      "Sequential one/two-tab diagnostic; repeat before certifying a 1 ms delta.",
-    ),
+      "idle.rssMiB": idle?.server.rssMB,
+    }).map(([metric, actual]) => [
+      metric,
+      Number.isFinite(actual) ? actual : null,
+    ]),
   );
   const phaseWindows = [
     "idle",
@@ -327,6 +326,7 @@ export function targetChecks(summary, requests) {
   );
   return {
     checks,
+    diagnostics,
     baselineHostEligible: summary.host?.eligibility.pass === true,
     resourceWindowsPass,
     hostEligible:
@@ -346,7 +346,6 @@ export function targetChecks(summary, requests) {
       "Idle CPU has no numeric target; compare scale and attribute recurring work.",
       "Flatness needs repeated controls across session count/history length.",
       "Live-stream few-KB delivery and no whole-history parse need source/byte attribution.",
-      "Sequential additional-tab deltas need interleaved repetitions.",
       "No list discovery/rescan on restart needs source attribution.",
       "Cold server-only critical path and parsed long-session peak retention need separate attribution.",
     ],
