@@ -59,23 +59,29 @@ const selectedWith = (fixture, role) =>
     key.startsWith(`${role}-`),
   );
 
-/** Wait until every seeded session is listed; the cost of the first index. */
+/**
+ * Wait until every seeded session is listed; the cost of the first index. An
+ * answer that arrives past the ceiling fails, even if the list is complete.
+ */
 export async function measureCatalogBuild(context, expected) {
   const { get, profile, server } = context;
-  const deadline = server.spawnedAt + profile.ceilings.catalogBuildMs;
+  const { catalogBuildMs } = profile.ceilings;
   let total = 0;
+  let completeMs = 0;
   while (true) {
     const { body } = await get(
       "/api/sessions?summaryMode=retained&limit=1&includeStats=true",
     );
+    completeMs = performance.now() - server.spawnedAt;
     total = body.stats?.totalCount ?? 0;
+    if (completeMs > catalogBuildMs)
+      throw new Error(
+        `Listed ${total} of ${expected} sessions after ${round(completeMs, 0)} ms; the ceiling is ${catalogBuildMs} ms`,
+      );
     if (body.catalog?.complete && !body.catalog.refreshing && total >= expected)
       break;
-    if (performance.now() > deadline)
-      throw new Error(`Listed ${total} of ${expected} sessions in time`);
     await wait(100);
   }
-  const completeMs = performance.now() - server.spawnedAt;
   const during = await server.takeWork();
   const after = await settleWork(
     server,

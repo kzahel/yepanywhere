@@ -309,7 +309,7 @@ The ceilings and job timeouts were set from the first hosted run,
 
 | Job | Whole job | Timeout | Slowest measurements |
 | --- | ---: | ---: | --- |
-| Mixed-provider scale, restart herd and slow storage | 4 min 50 s | 15 min | Server listening 1.71 s at 1,000 sessions and 1.86 s at 10,000; 10,000-session catalog built in 13.2 s. After a restart, one client had its sidebar in 1.78 s, Inbox in 1.80 s and detail in 2.60 s; the last of 20 had them in 2.02, 2.03 and 2.74 s. The held request drained in 257 ms and the queued update in 784 ms. |
+| Mixed-provider scale, restart herd and slow storage | 4 min 50 s | 15 min | Server listening 1.71 s at 1,000 sessions and 1.86 s at 10,000; 10,000-session catalog complete 13.5 s after the server was spawned, the clock its ceiling uses. After a restart, one client had its sidebar in 1.78 s, Inbox in 1.80 s and detail in 2.60 s; the last of 20 had them in 2.02, 2.03 and 2.74 s. The held request drained in 257 ms and the queued update in 784 ms. |
 | Built client beside a herd | 3 min 41 s | 15 min | First sidebar 1.97 s, after a reload 0.99 s; slowest key 52.8 ms. |
 | SQLite parity on Node and Bun | 1 min 25 s | 10 min | |
 | macOS focused watch on Node and Bun | 1 min 58 s | 10 min | |
@@ -544,7 +544,9 @@ finished-request sizes alone do not measure authoritative collection updates.
 `--check-targets` is an explicit numeric-subset guard, not full acceptance or
 a historical ratchet. It judges the targets the
 [performance contract](performance-contract.md#disposition-of-plan-190-targets)
-retains; CPU per write and idle RSS are recorded as diagnostics. It rejects
+retains; CPU per write and idle RSS are recorded as diagnostics. A list route
+fails if any of its samples failed. Detail fetches per write are an average over
+the phase, because recorded requests do not name a write. It rejects
 missing metrics/phase resource evidence, ineligible hosts, optional profiler
 runs and missing/changed runtime artifact identity (including shared resolved
 from the actual server). Qualitative idle/no-rescan/retention and repeated

@@ -225,13 +225,25 @@ export function targetChecks(summary, requests) {
         ).length / active.writes
       : undefined;
   const typing = summary.phases.typing?.typing ?? active?.typing;
-  const listTimes = Object.values(summary.phases.lists ?? {})
-    .map((value) => value.medianMs)
-    .filter((value) => typeof value === "number");
+  // `host` is the phase's resource window; every other key is a route.
+  const listRoutes = Object.entries(summary.phases.lists ?? {}).filter(
+    ([key]) => key !== "host",
+  );
+  const failedLists = listRoutes
+    .filter(([, route]) => route?.error || !Number.isFinite(route?.medianMs))
+    .map(([key]) => key);
+  const listTimes = listRoutes
+    .map(([, route]) => route?.medianMs)
+    .filter(Number.isFinite);
   const checks = [
     check("server.loopDelayP99Ms", active?.server.loopDelayMs.p99, 50),
     check("collections.listReloads", listReloads, 0),
-    check("transcript.detailFetchesPerWrite", detailFetches, 1),
+    check(
+      "transcript.detailFetchesPerWrite",
+      detailFetches,
+      1,
+      "Phase average: recorded requests name no write, so a burst after one write can hide among quiet ones.",
+    ),
     check("writeToVisible.p95Ms", active?.writeToVisibleMs?.p95, 250),
     check("writeToVisible.missing", active?.writeToVisibleMs?.missing, 0),
     check(
@@ -248,6 +260,14 @@ export function targetChecks(summary, requests) {
             .length + typing.errors.length
         : undefined,
       0,
+    ),
+    check(
+      "lists.failedRoutes",
+      listRoutes.length ? failedLists.length : undefined,
+      0,
+      failedLists.length
+        ? `Failed or untimed: ${failedLists.join(", ")}`
+        : undefined,
     ),
     check(
       "lists.loopbackMedianMaxMs",

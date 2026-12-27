@@ -202,6 +202,34 @@ test("CPU per write and idle RSS are recorded but never judged", () => {
   for (const metric of Object.keys(result.diagnostics))
     assert.equal(judged.has(metric), false, metric);
 });
+test("a list route that failed cannot hide behind the ones that answered", () => {
+  const { host } = eligibleNumericExample().phases.lists;
+  const answered = { medianMs: 3 };
+  const checksFor = (routes) => {
+    const summary = eligibleNumericExample();
+    summary.phases.lists = { host, ...routes };
+    const result = targetChecks(summary, []);
+    return {
+      pass: result.observedGatePass,
+      failed: result.checks.find((c) => c.metric === "lists.failedRoutes"),
+    };
+  };
+  assert.equal(checksFor({ inbox: answered }).pass, true);
+  for (const sessions of [
+    { error: "ECONNRESET" },
+    { ...answered, error: "HTTP 500" },
+    { medianMs: null },
+  ]) {
+    const { pass, failed } = checksFor({ inbox: answered, sessions });
+    assert.equal(pass, false);
+    assert.equal(failed.status, "miss");
+    assert.equal(failed.actual, 1);
+    assert.match(failed.note, /sessions/);
+  }
+  // A phase that timed no route at all is missing evidence, not a pass.
+  assert.equal(checksFor({}).pass, false);
+  assert.equal(checksFor({}).failed.status, "unmeasured");
+});
 test("duplicate incremental detail fetches fail the request budget despite zero list reloads", () => {
   const summary = eligibleNumericExample();
   const requests = Array.from({ length: 11 }, () => ({

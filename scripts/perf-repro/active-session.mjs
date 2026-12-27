@@ -1255,23 +1255,29 @@ if (phases.has("lists")) {
   const timings = {};
   for (const [key, url] of seen) {
     const ms = [];
+    let failure;
     for (let i = 0; i < 5; i++) {
       const t0 = performance.now();
       try {
-        await (
-          await fetch(server.base + url, {
-            headers: { "X-Yep-Anywhere": "true" },
-          })
-        ).arrayBuffer();
+        const response = await fetch(server.base + url, {
+          headers: { "X-Yep-Anywhere": "true" },
+        });
+        await response.arrayBuffer();
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
         ms.push(performance.now() - t0);
       } catch (error) {
-        timings[key] = { error: String(error.cause ?? error) };
+        failure = String(error.cause ?? error);
       }
     }
-    if (!ms.length) continue;
+    // One failed sample fails the route, whatever the others took.
     timings[key] = {
-      medianMs: round(percentile(ms, 0.5)),
-      maxMs: round(Math.max(...ms)),
+      ...(ms.length
+        ? {
+            medianMs: round(percentile(ms, 0.5)),
+            maxMs: round(Math.max(...ms)),
+          }
+        : {}),
+      ...(failure ? { error: failure } : {}),
     };
   }
   summary.phases.lists = {

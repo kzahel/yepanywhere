@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parseArgs, readJson } from "./core.mjs";
 import { createDetailClient } from "./layer2-clients.mjs";
-import { distinctRequests, herdPlan } from "./layer2-phases.mjs";
+import {
+  distinctRequests,
+  herdPlan,
+  measureCatalogBuild,
+} from "./layer2-phases.mjs";
 import { isNightlyDriver, resolveNightlyProfile } from "./layer2-run.mjs";
 import { layer2ServerEnvironment } from "./layer2-server.mjs";
 import { resolveHostEligibilityPolicy } from "./ratchet-evaluation.mjs";
@@ -89,6 +93,34 @@ test("the measured server inherits no credentials, stores or barrier", () => {
     environment({ barrierDir: "/run/barrier" }).YA_PERF_LAYER2_BARRIER,
     "/run/barrier",
   );
+});
+
+test("a catalog that completes past its ceiling fails with the time it took", async () => {
+  // The poll starts inside the ceiling; only its answer can come too late.
+  const build = (catalogBuildMs) =>
+    measureCatalogBuild(
+      {
+        get: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          return {
+            body: {
+              stats: { totalCount: 5 },
+              catalog: { complete: true, refreshing: false },
+            },
+          };
+        },
+        profile: { ceilings: { catalogBuildMs, requestMs: 1_000 } },
+        server: {
+          spawnedAt: performance.now(),
+          takeWork: async () => {
+            throw new Error("build accepted");
+          },
+        },
+      },
+      5,
+    );
+  await assert.rejects(build(10), /5 of 5 sessions after \d+ ms.* 10 ms/);
+  await assert.rejects(build(60_000), /build accepted/);
 });
 
 test("a herd mixes shared and private windows and every followed history", () => {
