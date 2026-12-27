@@ -106,6 +106,11 @@ owns the exact code, that project is automatically assigned the first available
 result from the same default-allocation recipe. Regeneration checks the complete
 reserved set, so resolving one conflict cannot create another.
 
+Adding or editing a code name can finish while project discovery is still
+running. Saved assignments take part even for projects discovery has yet to
+list. A newly discovered project receives an available code around those
+assignments, including any explicit edit saved during discovery.
+
 The edit and any displaced-project reassignment are one atomic server-owned
 metadata change. Every connected client should observe the same pair of
 updates, and a reconnect should retain them. Automatic reconciliation has the

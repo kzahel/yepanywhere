@@ -326,9 +326,11 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
     });
   }
 
-  /** Every listed project plus `project` when it is not listed yet. */
+  /** Known projects plus the target. The registry also reserves every saved
+   * assignment, so later discovery can allocate around this edit. */
   async function codeNameScope(project: Project): Promise<Project[]> {
-    const visibleProjects = (await deps.scanner.listProjects()).filter(
+    const { projects } = await deps.scanner.readRetainedProjects();
+    const visibleProjects = projects.filter(
       (candidate) => !isDetachedProjectPath(candidate.path),
     );
     if (!visibleProjects.some((candidate) => candidate.id === project.id)) {
