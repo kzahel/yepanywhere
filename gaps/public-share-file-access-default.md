@@ -10,11 +10,14 @@ now supplies the file grants. There is still no server setting to disable
 them. A live file request checks at most 16 older pages beyond the recent
 window. A viewer reading further back can see a link that no longer opens.
 
-Reported but not yet reproduced: on kzahel's yepanywhere.com shares, project
-relative links do not open for graehl as a viewer. Possibly a server setting on
-that instance or a version difference. Diagnose against a
-real share before changing the rule. Widening authorization is
-security-relevant, so it needs its own commit and reasoning in
-`topics/relay-origin-and-share-gating.md`.
+Diagnosed (2026-12-27): on macOS (`darwin`, including kzahel's MacBook) and
+Windows (`win32`), project-relative public-share file reads (`strictProjectFileAccess: true`),
+live render-asset reads, and live file shares all return `404` by design because
+`openProjectRelativeFile()` in `packages/server/src/utils/projectFileAccess.ts`
+uses Linux `/proc/self/fd` directory-descriptor traversal and fails closed
+elsewhere (see [path-check-races-folder-swap.md](path-check-races-folder-swap.md)).
+Enabling project-relative public-share file reads on macOS or Windows requires
+either native `openat(2)`-equivalent traversal or an explicitly reviewed
+containment design documented in `topics/relay-origin-and-share-gating.md`.
 
 Found 2026-10-15 while fixing public-share attachment thumbnails.

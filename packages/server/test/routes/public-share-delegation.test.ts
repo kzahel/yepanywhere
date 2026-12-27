@@ -472,19 +472,24 @@ describe("a live link to delegated work", () => {
     },
   );
 
-  it("refuses a member key on a link to one file", async () => {
-    const { secret } = await service.createFileShare({
-      projectId: projects.one,
-      path: "docs/notes.md",
-      title: "notes.md",
-      buildPublicUrl: (value) => `https://viewer.example/share/${value}`,
-    });
-    const read = async (query: Record<string, string>) =>
-      (await get(secret, "/files/raw", { path: "docs/notes.md", ...query }))
-        .status;
-    expect(await read({})).toBe(200);
-    expect(await read({ member: "w-unknown" })).toBe(404);
-  });
+  // Live file shares walk the project through Linux descriptor-bound reads
+  // (`openProjectRelativeFile`) and fail closed on other hosts.
+  it.skipIf(process.platform !== "linux")(
+    "refuses a member key on a link to one file",
+    async () => {
+      const { secret } = await service.createFileShare({
+        projectId: projects.one,
+        path: "docs/notes.md",
+        title: "notes.md",
+        buildPublicUrl: (value) => `https://viewer.example/share/${value}`,
+      });
+      const read = async (query: Record<string, string>) =>
+        (await get(secret, "/files/raw", { path: "docs/notes.md", ...query }))
+          .status;
+      expect(await read({})).toBe(200);
+      expect(await read({ member: "w-unknown" })).toBe(404);
+    },
+  );
 
   it("rejects a key it did not list on every route", async () => {
     subagent("alpha", "alpha found it");

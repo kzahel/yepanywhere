@@ -1412,7 +1412,11 @@ describe("public share public routes", () => {
     expect(shown).toContain("Go on");
     expect(shown).not.toContain("noted.md");
     expect(await status("shown.md")).toBe(200);
-    expect(await status("shown.png")).toBe(200);
+    // Live render-asset reads walk the project through Linux descriptor-bound
+    // access (`openProjectRelativeFile`) and fail closed on other hosts.
+    expect(await status("shown.png")).toBe(
+      process.platform === "linux" ? 200 : 404,
+    );
     expect(await status("noted.md")).toBe(404);
     expect(await status("noted.png")).toBe(404);
   });

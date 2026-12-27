@@ -166,8 +166,14 @@ it("opens the subagents Claude's own records place under a shared session", asyn
   const file = (path: string, member?: string) =>
     read(`/files/raw?path=${encodeURIComponent(path)}`, member);
   const found = await file("docs/found.md", child!.key);
-  expect(found.status).toBe(200);
-  expect(await found.text()).toBe("what it found\n");
+  if (process.platform === "linux") {
+    expect(found.status).toBe(200);
+    expect(await found.text()).toBe("what it found\n");
+  } else {
+    // Public share project reads use Linux descriptor-bound traversal
+    // (`openProjectRelativeFile`) and fail closed on other hosts.
+    expect(found.status).toBe(404);
+  }
   expect((await file("docs/other.md", child!.key)).status).toBe(404);
   // The parent's transcript does not show the file its subagent wrote.
   expect((await file("docs/found.md")).status).toBe(404);
