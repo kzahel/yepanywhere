@@ -209,14 +209,16 @@ compaction) is **speculative** rather than a clear win:
 
 - Pi Roam owns both compaction and system-prompt assembly, so its `context`
   plugin injects a `history` prompt section cueing the model to search right
-  after compaction. YA supervises external harnesses whose compaction is
-  provider-owned and has no general boot-insertion surface beyond the small
-  `[Yep Anywhere API]` bootstrap block (pointing to `/v0/help`).
-- Without the compaction boundary itself cueing the model (or user-configured
-  boot instructions), agents rarely reach for an out-of-band recall command—and
-  human/ad-hoc recall is already covered by `sessions` (`search` /
-  `read --around-seq`). Keep this low priority unless human cross-session
-  search already justifies the derived index.
+  after compaction. YA *does* have boot-level instruction channels that
+  survive compaction and cold resume (Global Instructions plus the
+  `[Yep Anywhere API]` bootstrap fragment via Claude system-prompt append,
+  Codex `developerInstructions`, and Antigravity ACP system-prompt append;
+  see [agent-context-injection](../../topics/agent-context-injection.md#http-v0-bootstrap-placement)),
+  but provider compaction itself remains external to YA.
+- Without the compaction boundary itself cueing the model, agents rarely reach
+  for an out-of-band recall command—and human/ad-hoc recall is already covered
+  by `sessions` (`search` / `read --around-seq`). Keep this low priority unless
+  human cross-session search already justifies the derived index.
 
 ### 6. Scoped agent-to-agent inbox (`open` vs `replies`) and time-bounded elevations (`plugins/agent-to-agent`, `src/things/elevations.ts`)
 
