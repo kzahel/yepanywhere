@@ -293,14 +293,33 @@ A held job gives up after 12 s, short of the worker's 15 s stall limit.
 
 Every check is hard. A failed host baseline changes only how the clock times
 are labelled, `diagnostic` instead of `comparable`: it excuses no failure and
-fails no sound run. Clock times fail a run only at the hang ceilings (60 s to
-usable, 30 s a request) and the 5 s drain. A phase that left no evidence fails.
+fails no sound run. Clock times fail a run only at the hang ceilings (30 s to
+usable, 60 s to list every seeded session, 15 s a request) and the 5 s drain. A
+phase that left no evidence fails.
 `result.json`, `history.jsonl` and the server logs are written on both
 outcomes, and the final sweep must find nothing.
 
 Outside changes to OpenCode and Grok sessions reach an open session but not the
 retained lists until YA itself touches them, so for those two the run checks
 detail catch-up only.
+
+The ceilings and job timeouts were set from the first hosted run,
+[52008652775](https://github.com/kzahel/yepanywhere/actions/runs/52008652775)
+(2026-12-26, commit `91e6121cd`), in which all five jobs passed:
+
+| Job | Whole job | Timeout | Slowest measurements |
+| --- | ---: | ---: | --- |
+| Mixed-provider scale, restart herd and slow storage | 4 min 50 s | 15 min | Server listening 1.71 s at 1,000 sessions and 1.86 s at 10,000; 10,000-session catalog built in 13.2 s. After a restart, one client had its sidebar in 1.78 s, Inbox in 1.80 s and detail in 2.60 s; the last of 20 had them in 2.02, 2.03 and 2.74 s. The held request drained in 257 ms and the queued update in 784 ms. |
+| Built client beside a herd | 3 min 41 s | 15 min | First sidebar 1.97 s, after a reload 0.99 s; slowest key 52.8 ms. |
+| SQLite parity on Node and Bun | 1 min 25 s | 10 min | |
+| macOS focused watch on Node and Bun | 1 min 58 s | 10 min | |
+| Windows file watching and SQLite locking | 1 min 41 s | 15 min | Every check passed on Node 22.23.4 and Bun 1.3.14. |
+
+One run shows what a hosted runner can do, not how much it varies, so each
+ceiling is at least four times the slowest time in the table. The request
+ceiling also bounds the wait for the server to go quiet after a phase, which
+took up to about 5 s, a third of it. These times do not certify the restart budgets, which need a
+controlled host.
 
 Three scripts qualify runtimes and systems the Linux jobs cannot. Each needs
 only a built server:
@@ -369,9 +388,10 @@ ratchets run only on dispatch with `profile: manual-ratchets`, the default, and
 stay diagnostic. They upload result, history, and logs on failure as well as
 success and emit the capacity registration needed for later review. Small cloud
 hosts follow the same eligibility, marker, teardown, and deletion rules.
-No nightly job has run on a hosted runner yet; its timeouts and ceilings are
-starting values
-([Plan 204](../docs/tactical/204-performance-lock-in-and-cleanup.md) Stage 6).
+The nightly ceilings and timeouts come from its
+[first hosted run](#layer-2-nightly-profile). Only controlled-host restart
+verification remains open in
+[Plan 204](../docs/tactical/204-performance-lock-in-and-cleanup.md) Stage 6.
 Ordinary `.github/workflows/ci.yml` separately runs the small retained-sidebar
 scenario as a push/PR gate.
 

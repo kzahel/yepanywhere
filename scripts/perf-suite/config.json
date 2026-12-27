@@ -241,9 +241,9 @@
         "retentionCycles": 4,
         "cacheBudgetMiB": 3,
         "ceilings": {
-          "startupMs": 60000,
-          "catalogBuildMs": 180000,
-          "requestMs": 30000,
+          "startupMs": 30000,
+          "catalogBuildMs": 60000,
+          "requestMs": 15000,
           "drainMs": 5000
         }
       },
@@ -258,9 +258,9 @@
         "retentionCycles": 3,
         "cacheBudgetMiB": 3,
         "ceilings": {
-          "startupMs": 60000,
-          "catalogBuildMs": 180000,
-          "requestMs": 30000,
+          "startupMs": 30000,
+          "catalogBuildMs": 60000,
+          "requestMs": 15000,
           "drainMs": 5000
         }
       },
@@ -277,9 +277,9 @@
         "windowReplies": 8,
         "transcriptCacheMiB": 1,
         "ceilings": {
-          "startupMs": 60000,
-          "catalogBuildMs": 180000,
-          "requestMs": 30000,
+          "startupMs": 30000,
+          "catalogBuildMs": 60000,
+          "requestMs": 15000,
           "drainMs": 5000
         }
       }

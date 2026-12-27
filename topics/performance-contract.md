@@ -138,7 +138,7 @@ measurable criteria below hold simultaneously:
 | **Session open and switch** | Retained sidebar switch stays `<= 200 ms` p95 with reused retained layer identity. Warm paged list and Inbox server time stays `<= 10 ms` on controlled hosts. Eligible Tier-1 cold-process open stays `<= 300 ms` server time on controlled hosts and maintains a `<= 1.2×` native-byte scaling ratio across 1× vs. 10× backing history length. |
 | **Active streaming, typing, and retention** | Controlled-host write-to-visible stays `<= 250 ms` p95 with zero missed or duplicate markers, zero list reloads, at most one incremental fetch or pushed update per write, and event-loop p99 `<= 50 ms`. Sequential typing stays `<= 100 ms` per keystroke on controlled hosts with zero dropped or corrupted prefixes, stable focus, and stable input identity in all environments. Enforceable retention bounds (distinct from the ~300 MiB diagnostic RSS baseline): on the fixed qualification fixture across `>= 3` repeated open/append/evict cycles, process caches stay within declared entry/byte ceilings with flat post-GC retention (zero monotonic growth), active-window trimming keeps mounted DOM rows within the render-window ceiling, and repeated identical catch-up reads produce zero unexpected augment cache misses. |
 | **Idle quiescence** | Over a settled 30–60 s idle observation window with zero file or client activity: zero full-store scans, zero SQLite write transactions, zero per-session or per-project timers ([architecture mandates](architecture-mandates.md)), zero self-induced periodic profiler stalls, and quiet-host maximum event-loop delay `< 50 ms`. |
-| **Hostile or slow storage** | While one provider discovery pass or provider-SQLite query is held behind an explicit barrier, the **main event loop and all non-provider-DB / retained list and detail requests** still complete before barrier release without event-loop freeze. Because provider-owned SQLite currently shares a single-worker FIFO with a 15 s stall recycle, distinct queued provider-DB jobs complete cleanly after barrier release or worker recycle (cross-provider-DB worker isolation is not claimed today and remains an explicit follow-up only if measured contention warrants it). Once storage unblocks, queued updates drain to fresh state within a `<= 5 s` starting deadline (calibrated from hosted samples) with zero leaked processes or handles. |
+| **Hostile or slow storage** | While one provider discovery pass or provider-SQLite query is held behind an explicit barrier, the **main event loop and all non-provider-DB / retained list and detail requests** still complete before barrier release without event-loop freeze. Because provider-owned SQLite currently shares a single-worker FIFO with a 15 s stall recycle, distinct queued provider-DB jobs complete cleanly after barrier release or worker recycle (cross-provider-DB worker isolation is not claimed today and remains an explicit follow-up only if measured contention warrants it). Once storage unblocks, queued updates drain to fresh state within a `<= 5 s` deadline (784 ms at most in the first hosted run) with zero leaked processes or handles. |
 
 Every controlled-host qualification run must use a fixed, versioned fixture and
 record host capacity, CPU pressure, memory/swap headroom, phase work counts,
@@ -261,28 +261,29 @@ what is **enforced today** separately from **pending work tracked in
 ### Layer 2 — Nightly GitHub Actions free runners and manual dispatch
 
 - **Enforced today:**
+  - The [nightly profile](performance-regression-suite.md#layer-2-nightly-profile),
+    scheduled daily and available as `profile: nightly-scale`. All five jobs
+    passed on their first hosted run,
+    [52008652775](https://github.com/kzahel/yepanywhere/actions/runs/52008652775)
+    (2026-12-26), which set their hang ceilings:
+    - Mixed-provider scale across all Tier-1 and Tier-2 providers with fixed
+      offered work across 1k→10k sessions and 1→100 MiB history, a genuine
+      persisted-state backend restart with a 20-client reconnect herd, an explicit
+      slow-storage barrier with `<= 5 s` queue-drain verification, `>= 3`
+      repeated retention cycles, and a compact built-client Chromium leg.
+    - Noise-tolerant gating: **hard-fail** on correctness, missed/duplicate
+      updates, work counts, retention bounds, surviving processes, missing
+      evidence, and coarse hang ceilings, whether or not the runner qualifies for
+      timing; record wall-clock latency, CPU, event-loop delay, capacity, and RSS
+      as **trend/advisory telemetry**.
+    - Focused runtime and platform qualification covering Node and Bun SQLite
+      parity, macOS focused-watch behavior, and Windows watcher/locking behavior.
   - Manual dispatch runs of the performance workflow's four timing ratchets
     (`profile: manual-ratchets`), plus opt-in controlled-host qualification
     runs on registered
     [performance measurement hosts](performance-regression-suite.md#performance-measurement-hosts).
-- **Implemented, awaiting its first hosted run** (the
-  [nightly profile](performance-regression-suite.md#layer-2-nightly-profile),
-  scheduled daily and available as `profile: nightly-scale`):
-  - Mixed-provider scale across all Tier-1 and Tier-2 providers with fixed
-    offered work across 1k→10k sessions and 1→100 MiB history, a genuine
-    persisted-state backend restart with a 20-client reconnect herd, an explicit
-    slow-storage barrier with `<= 5 s` queue-drain verification, `>= 3`
-    repeated retention cycles, and a compact built-client Chromium leg.
-  - Noise-tolerant gating: **hard-fail** on correctness, missed/duplicate
-    updates, work counts, retention bounds, surviving processes, missing
-    evidence, and coarse hang ceilings, whether or not the runner qualifies for
-    timing; record wall-clock latency, CPU, event-loop delay, capacity, and RSS
-    as **trend/advisory telemetry**.
-  - Focused runtime and platform qualification covering Node and Bun SQLite
-    parity, macOS focused-watch behavior, and Windows watcher/locking behavior.
-- **Pending in Plan 204 (Stage 6):** calibrating the job timeouts, drain
-  deadline and hang ceilings from hosted samples, the first Windows run, and
-  controlled-host restart verification.
+- **Pending in Plan 204 (Stage 6):** controlled-host restart verification.
+  Hosted timings do not certify the restart budgets.
 
 ### Layer 3 — Live-host dogfood and production tripwires
 

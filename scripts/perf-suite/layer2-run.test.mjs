@@ -24,7 +24,7 @@ test("every configured nightly scenario suits its driver", () => {
     config.layer2.scenarios["nightly-scale"];
   assert.deepEqual(
     [populations, historyMiB, clients, ceilings.startupMs, ceilings.requestMs],
-    [[1_000, 10_000], [1, 100], 20, 60_000, 30_000],
+    [[1_000, 10_000], [1, 100], 20, 30_000, 15_000],
   );
 });
 

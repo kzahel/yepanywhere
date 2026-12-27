@@ -13,7 +13,9 @@ nothing for the missed file until something else touches it, unless the
 provider has a periodic rescan, which only Codex does by default. The second
 case is how the first session of a new Claude project appears, so a macOS
 server under Bun, as in the desktop app, may list one started outside YA late.
-That has not been reproduced end to end, and Windows has not been checked.
+That has not been reproduced end to end. Windows is not affected: both checks
+passed there under Bun 1.3.14 in
+[run 52008652775](https://github.com/kzahel/yepanywhere/actions/runs/52008652775).
 
 A likely fix is to rescan a directory when it is created or when a rename in
 it names a file that is gone.

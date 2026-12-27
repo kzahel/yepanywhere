@@ -374,25 +374,21 @@ Extend [.github/workflows/performance.yml](../../.github/workflows/performance.y
 and `scripts/perf-suite/` for nightly hosted scale/chaos enforcement, and cover
 runtime and OS paths that Ubuntu/Node cannot qualify alone.
 
-**Status (2026-12-26):** items 1–4 and the three runtime and platform lanes of
-item 5 are implemented; [Layer-2 nightly
+**Status (2026-12-27):** items 1–4 and the three runtime and platform lanes of
+item 5 are implemented and have passed on GitHub Actions; [Layer-2 nightly
 profile](../../topics/performance-regression-suite.md#layer-2-nightly-profile)
-describes them. The headless and browser jobs, the Node and Bun parity check
-and the macOS focused-watch check have passed on a development Mac. The
-headless job also passed in a 4-CPU Linux container on the workflow's Node
-version, in 3 min 20 s after the build. Building it found one amplification,
+describes them. All five jobs passed on the first hosted run,
+[52008652775](https://github.com/kzahel/yepanywhere/actions/runs/52008652775)
+(2026-12-26), including the Windows checks on both Node and Bun. The same
+section records its measurements and the ceilings set from them: startup 60 →
+30 s, catalog build 180 → 60 s, request 30 → 15 s. The 5 s drain and the 15- and
+10-minute job timeouts stay. Building the profile found one amplification,
 fixed with a Layer-1 test: retained lists treated every OpenCode row as
 unsettled and resolved each again on every read.
 
-Still open before this stage is done:
-
-- No job has run on GitHub Actions. The 15-minute timeouts, the 5 s drain and
-  the 60 s and 30 s hang ceilings are starting values to calibrate there.
-- The Windows script has run only on macOS and Linux, where it checks the
-  shared logic. There it skips two changes that Bun's directory watch
-  [misses](../../gaps/bun-watch-misses-replaced-and-nested-files.md); on
-  Windows it checks them, and the Bun step may fail for the same reason.
-- Controlled-host restart verification.
+**Only controlled-host restart verification remains open** before this stage is
+done. [sidebar-slow-after-server-restart.md](../../gaps/sidebar-slow-after-server-restart.md)
+stays open until it passes.
 
 1. **Schedule and profile selection in `.github/workflows/performance.yml`:**
    - Add a daily off-hour `schedule:` cron (for example `23 3 * * *`) and a
@@ -400,7 +396,7 @@ Still open before this stage is done:
      manual timing arms).
    - Keep standard `ubuntu-24.04` hosted runners, dependency caching, short
      artifact retention, zero paid provider calls, and ~10-minute target budgets
-     per nightly job (calibrated from hosted samples).
+     per nightly job.
 2. **Headless mixed-provider scale, reload-herd, and slow-storage job:**
    - In `scripts/perf-suite/layer2-*.mjs`, beside the timing drivers, keep
      offered work fixed (fixed page sizes, fixed detail IDs, one changed
@@ -415,7 +411,7 @@ Still open before this stage is done:
      - Explicit slow-storage barrier holding one provider discovery or
        SQLite-worker op, proving independent non-provider-DB / retained requests
        complete before release and queued updates drain within a `<= 5 s`
-       starting deadline (calibrated from hosted samples) after release.
+       deadline after release.
      - Retention check across `>= 3` repeated open/append/evict cycles asserting
        flat post-GC cache retention within declared ceilings.
 3. **Compact built-client browser job:**
@@ -427,8 +423,8 @@ Still open before this stage is done:
    - Hard-fail on correctness, missed/duplicate updates, work counts (native
      bytes, fs walks, SQL queries/writes, request-amplified scans, herd
      coalescing, DOM/cache retention, surviving processes, missing evidence),
-     and coarse hang ceilings (starting at 60 s startup / 30 s request and
-     tightening from hosted samples).
+     and coarse hang ceilings (30 s startup, 60 s catalog build and 15 s request,
+     set from the first hosted run).
    - Decouple work-count pass/fail from noisy-runner host-eligibility checks so
      an ineligible runner still enforces hard work-count failures while marking
      wall-clock timing comparisons diagnostic-grade. Upload compact results,
