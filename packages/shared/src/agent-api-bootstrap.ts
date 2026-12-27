@@ -49,8 +49,8 @@ function previousAgentApiBootstrapInstructions(windows: boolean): string {
   ].join("\n");
 }
 
-/** Local discovery needs no peer listing; identity-only tasks need no reference. */
-export function agentApiBootstrapInstructions(windows: boolean): string {
+/** Shipped until 2026-12-27; still present in transcripts. */
+function agentApiBootstrapInstructions20261227(windows: boolean): string {
   return previousAgentApiBootstrapInstructions(windows)
     .replace(
       "Read GET /v0/help for operations and examples.",
@@ -62,18 +62,30 @@ export function agentApiBootstrapInstructions(windows: boolean): string {
     );
 }
 
+/** Local discovery needs no peer listing; identity-only tasks need no reference. */
+export function agentApiBootstrapInstructions(windows: boolean): string {
+  const command = windows
+    ? 'curl.exe -H "Authorization: $env:AGENT_YA_V0_AUTHORIZATION" "$env:AGENT_YA_V0_URL/v0/me"'
+    : 'curl --unix-socket "$AGENT_YA_V0_SOCKET" -H "Authorization: $AGENT_YA_V0_AUTHORIZATION" "$AGENT_YA_V0_URL/v0/me"';
+  return [
+    "[Yep Anywhere API]",
+    "You run inside Yep Anywhere. Inspect your session, server and API access with:",
+    command,
+    "For more than identity, read GET /v0/help; it says how to focus on one operation.",
+    "This supersedes earlier Yep Anywhere API instructions. Determine current launch authority from /v0/me, never from memory or session titles. Acceptance is not delivery or completion: follow the receipt, then the conversation.",
+    "Use serverId=self, or a peer id from /v0/servers after checking its /access and /capabilities. Never copy peer credentials, guess a port or reuse another credential; missing variables mean no API access. Child environments inherit the owning session's identity.",
+    "[/Yep Anywhere API]",
+  ].join("\n");
+}
+
 /** Set beside the connection, so the instructions can name a fixed command. */
 export const AGENT_API_COMMAND_ENV = {
   runtime: "AGENT_YA_V0_NODE",
   script: "AGENT_YA_V0_CLI",
 } as const;
 
-/**
- * The same introduction through the `ya-v0` command, whose help and output
- * are shorter than the API's. The path differs by machine, so it stays in the
- * environment: history display recognizes only fixed text.
- */
-export function agentApiCommandInstructions(windows: boolean): string {
+/** Shipped until 2026-12-27; still present in transcripts. */
+function agentApiCommandInstructions20261227(windows: boolean): string {
   const command = windows
     ? '& "$env:AGENT_YA_V0_NODE" "$env:AGENT_YA_V0_CLI" status'
     : '"$AGENT_YA_V0_NODE" "$AGENT_YA_V0_CLI" status';
@@ -93,6 +105,31 @@ export function agentApiCommandInstructions(windows: boolean): string {
   ].join("\n");
 }
 
+/**
+ * The same introduction through the `ya-v0` command, whose help and output
+ * are shorter than the API's. The path differs by machine, so it stays in the
+ * environment: history display recognizes only fixed text.
+ */
+export function agentApiCommandInstructions(windows: boolean): string {
+  const command = windows
+    ? '& "$env:AGENT_YA_V0_NODE" "$env:AGENT_YA_V0_CLI" status'
+    : '"$AGENT_YA_V0_NODE" "$AGENT_YA_V0_CLI" status';
+  const help = windows
+    ? 'curl.exe -H "Authorization: $env:AGENT_YA_V0_AUTHORIZATION" "$env:AGENT_YA_V0_URL/v0/help"'
+    : 'curl --unix-socket "$AGENT_YA_V0_SOCKET" -H "Authorization: $AGENT_YA_V0_AUTHORIZATION" "$AGENT_YA_V0_URL/v0/help"';
+  return [
+    "[Yep Anywhere API]",
+    "You run inside Yep Anywhere. Inspect your session, server and API access with:",
+    command,
+    "For more than identity, run it with --help in place of status.",
+    "This supersedes earlier Yep Anywhere API instructions. Determine current launch authority from status, never from memory or session titles. Acceptance is not delivery or completion: follow the conversation.",
+    "It acts on this server; --server takes a peer from its servers command. Never copy peer credentials, guess a port or reuse another credential; no connection means no API access. Child environments inherit the owning session's identity.",
+    "Only if the command cannot run:",
+    help,
+    "[/Yep Anywhere API]",
+  ].join("\n");
+}
+
 const currentFragments = [false, true].flatMap((windows) => [
   agentApiCommandInstructions(windows),
   agentApiBootstrapInstructions(windows),
@@ -104,9 +141,11 @@ const legacyFragments = [false, true].flatMap((windows) =>
     ),
   ),
 );
-const previousFragments = [false, true].map(
-  previousAgentApiBootstrapInstructions,
-);
+const previousFragments = [false, true].flatMap((windows) => [
+  agentApiCommandInstructions20261227(windows),
+  agentApiBootstrapInstructions20261227(windows),
+  previousAgentApiBootstrapInstructions(windows),
+]);
 const knownFragments = [
   ...currentFragments,
   ...previousFragments,

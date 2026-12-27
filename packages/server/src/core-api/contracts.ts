@@ -32,10 +32,17 @@ import {
 } from "./attachment-contracts.js";
 import { pendingInputsSchema } from "./input-contracts.js";
 import {
-  scheduleHelpSection,
+  buildApiSchema,
+  helpTopicQuery,
+  renderApiHelp,
+  type ApiCatalog,
+  type HelpTopic,
+} from "./documentation.js";
+import {
   scheduleOperationDocumentation,
   scheduleOperationQueries,
   scheduleOperations,
+  scheduleRecordSchema,
 } from "./schedule-contracts.js";
 import { z } from "zod";
 import { SESSION_INBOX_VISIBILITIES } from "@yep-anywhere/shared";
@@ -334,9 +341,6 @@ const page = <Item extends z.ZodType>(item: Item) =>
       ),
     catalog: catalogSchema.optional(),
   });
-const errorSchema = z.object({
-  error: z.object({ code: z.string(), message: z.string() }),
-});
 const capabilitiesSchema = z.object({
   revision: z
     .string()
@@ -863,367 +867,64 @@ export const operationDocumentation: Record<
   ...scheduleOperationDocumentation,
 };
 
-const errorDescriptions = {
-  400: "invalid_request: malformed pagination/conversation window or unsupported query parameters.",
-  401: "Authentication missing, invalid or expired. Host authentication may return its existing error format.",
-  403: "Request denied by host, origin, custom-header or principal policy. The hosting security layer may use its existing error format.",
-  404: "Unknown resource/server, schedule_not_found, or session absent/inaccessible/ambiguous in a complete catalog; anchor_unavailable means choose another history window explicitly. No target fallback.",
-  409: "request_id_conflict: retry key names a different payload; identity_pending: owning session is not bound yet; schedule_limit_reached: 50 schedules are already active; schedule_completed: set a future time before resuming a completed one-shot; schedule_revision_conflict: the schedule changed during this edit, so read it and retry; session_not_ready: target is launching (follow its creation receipt) or the previous provider shutdown is unverified; session_not_running: use resumeSession for a stopped session; session_already_running: resume requires a stopped session without a queued resume; compaction_unsupported: this session cannot queue compaction; compaction_continuation_unsupported: afterCompaction does not match the harness; input_not_pending/input_not_cancellable: the queued input can no longer be removed.",
-  500: "internal_error: unexpected read failure; private exception details are not returned.",
-  503: "catalog_not_ready: session absence is uncertain in an incomplete catalog; controller_unavailable: the catalog owner is detached/reloading. Retry reads later; neither means the session was deleted. conversation_unavailable means history could not be acquired or projected, including unsupported/unreadable sources or the acquisition deadline. Usable size-limited windows return partial coverage instead; do not infer successful completion.",
+const operationQuery = z
+  .enum(operationIds)
+  .optional()
+  .describe(
+    "Select one operation by operationId to avoid fetching the full reference/schema.",
+  );
+const helpQuery = { operation: operationQuery, topic: helpTopicQuery };
+
+const operationQueries: Partial<
+  Record<Operation, Readonly<Record<string, z.ZodType>>>
+> = {
+  help: helpQuery,
+  targetHelp: helpQuery,
+  schema: { operation: operationQuery },
+  targetSchema: { operation: operationQuery },
+  uploadAttachment: { offset: attachmentUploadOffset },
+  selection: selectionQueryFields.shape,
+  providerUsage: usageQueryFields.shape,
+  followReceipt: receiptFollowQuery.shape,
+  schedules: scheduleOperationQueries.schedules.shape,
+  scheduleRuns: scheduleOperationQueries.scheduleRuns.shape,
+  followSession: sessionFollowQuery.shape,
+  followInbox: inboxFollowQuery.shape,
+  conversation: conversationQuery.shape,
+  followConversation: followQuery.shape,
+  projects: paginationQuery.shape,
+  providers: paginationQuery.shape,
+  sessions: pageQuery.shape,
+  relationships: { ...paginationQuery.shape, ...relatedQuery.shape },
 };
 
-export function apiHelp(selected?: Operation, targetServerId?: string) {
-  const docsRoot = targetServerId
-    ? `/v0/servers/${encodeURIComponent(targetServerId)}`
-    : "/v0";
-  if (selected) {
-    const operation = operations.find(
-      (operation) => operation.id === selected,
-    )!;
-    const doc = operationDocumentation[selected];
-    return [
-      `# ${doc.summary}`,
-      `${operationMethod(operation)} /v0${operation.path.replace(/:([A-Za-z]+)/g, "{$1}")}`,
-      doc.description,
-      `Example: ${operationMethod(operation)} ${doc.example}`,
-      `Exact schema: GET ${docsRoot}/schema?operation=${selected}`,
-    ].join("\n\n");
-  }
-  return [
-    "# Yep Anywhere HTTP API v0",
-    "",
-    `Revision: ${API_REVISION}. Unstable: routes, fields and behavior may change.`,
-    "",
-    "Use read-only launch credentials for inspection. Commands require management (off by default). Agents also need a launch grant. For peers check servers, access and capabilities.peerRouting.",
-    "",
-    "## Connect and discover",
-    "",
-    "TCP uses host authentication and header policy. Desktop uses cookies. Agent requests (even help/schema) require the launch bearer. Use AGENT_YA_V0_SOCKET for Unix HTTP or the supplied loopback AGENT_YA_V0_URL on Windows. Never guess a port, profile or credential.",
-    "",
-    "GET /v0 gives serverId, GET /v0/me identifies you and GET /v0/schema defines requests and responses. Use returned ids, URL-encoding path ids and query values. Sessions, projects and paths are server-local.",
-    "",
-    "For peers use /v0/servers/{serverId}/help and /schema. Top-level docs describe the receiving server. Append ?operation={operationId} to focus either document.",
-    "",
-    "Use serverId=self locally (including creates and receipts) or a discovered peer id. Responses give canonical ids. Use exact operation ids from the index.",
-    "",
-    "## Operation index",
-    "",
-    "| Operation | Method | Path | Docs |",
-    "| --- | --- | --- | --- |",
-    ...operations.map(
-      (operation) =>
-        `| \`${operation.id}\` | ${operationMethod(operation)} | \`/v0${operation.path.replace(/:([A-Za-z]+)/g, "{$1}")}\` | [help](${docsRoot}/help?operation=${operation.id}) · [schema](${docsRoot}/schema?operation=${operation.id}) |`,
-    ),
-    "",
-    "## Find a project and its sessions",
-    "",
-    ...[
-      "projects",
-      "sessions",
-      "session",
-      "conversation",
-      "followConversation",
-    ].flatMap((id) => {
-      const doc = operationDocumentation[id as Operation];
-      return [`GET ${doc.example}`, doc.description, ""];
-    }),
-    "Use projectId and sessionId from the target's collections. sessionScope gives a file with a session's whole conversation.",
-    "",
-    "Collections return {items, nextCursor, catalog?}. Follow non-null nextCursor using cursor with the same filters and limit. Limit defaults to 50, maximum 100. Cursors are offsets, not snapshots: concurrent changes can shift pages. Grants filter before paging. catalog.complete=false means missing entries are uncertain; refreshing reports shared background observation, not work your request must poll forever.",
-    "",
-    "## Create, send and verify",
-    "",
-    "Stage files with uploadAttachment, then pass the returned IDs in attachmentIds. For a file-only turn, use empty prompt/text. See focused uploadAttachment help for chunking.",
-    "",
-    "POST /v0/servers/{serverId}/sessions with JSON {projectId,provider?,model?,prompt} and an 8–128 character Idempotency-Key. Retry with the same key and body. Read selection?provider=<id> for models. Pi, Claude Gateway and other direct-only providers need no router fields.",
-    "",
-    'Claude, Codex and Antigravity default to AAR discovery. Query routing=direct for their direct catalog. A local routed caller inherits its selection on the same provider. To skip inheritance or use a different AAR provider, send "routing":"direct" or specify a pool/account and model. Optional routerId pins the router; an ambiguous selection requires it.',
-    "",
-    "Creation returns 202 with a receipt {id,sessionId,state,delivery,completion,...} that lasts until the server restarts. A receipt can name a reserved sessionId during dispatching or queued. Session detail can report state=launching during that window. GET /v0/servers/{serverId}/receipts/{receiptId}/follow?waitMs=4000 to observe admission. Reissue with after={cursor}; changed replies replace the receipt. Once accepted, read /sessions/{sessionId} (or /sessions/{sessionId}/follow for state-only waits) for effective settings, routing and state. Read /sessions/{sessionId}/conversation or /conversation/follow for the actual answer.",
-    "",
-    'POST /v0/servers/{serverId}/sessions/{sessionId}/inputs with Idempotency-Key and JSON {type:"prompt",text,attachmentIds?,delivery?:"deferred"|"patient"|"steer"} or {type:"compact",instructions?,afterCompaction?,delivery?:"deferred"|"patient"}. Input uses YA\'s queue on an active owner and changes no settings. Repeat the identical key/body to recover the same receipt. GET the same path for pending input, and POST .../inputs/{inputId}/cancel to remove one. Follow the receipt for input.status, delivery=consumed and compaction completion, and the conversation for the reply. To compact yourself and continue, queue a deferred compact, then your continuation prompt, then end your turn; compaction starts at turn end even while background tasks run. Antigravity: continuation as compact instructions, afterCompaction:"continue". GET /sessions/{sessionId}/relationships under the same server prefix for trusted creator session/server and initiated receipts. Prompt completion remains unknown; inspect the requested result in the conversation.',
-    "",
-    "## Resume a stopped session",
-    "",
-    `POST ${operationDocumentation.resumeSession.example} with Idempotency-Key and JSON {prompt,attachmentIds?}. Resume inherits saved settings and the current router pin. Use createInput for a running session.`,
-    "",
-    "## Switch an existing session's router account",
-    "",
-    `POST ${operationDocumentation.switchRouterAccount.example} with Idempotency-Key. Send {routerId?,routerPoolId,routerAccountId} or {direct:true}. Omit routerId to use the connected router that offers the pool. A changed pin stops a running provider. Follow the receipt for the new pin or failure.`,
-    "",
-    "## Errors and observation",
-    "",
-    ...Object.entries(errorDescriptions).map(
-      ([status, description]) => `- ${status}: ${description}`,
-    ),
-    "",
-    "V0 handler errors use {error: {code, message}}. Host authentication/policy errors can use JSON/text formats. Responses are no-store. Session state is an observation, not proof of turn completion. Reads start no model call, scanner or retry loop. Explicitly authorized commands use native ownership and retry receipts that last for the server process; a restart forgets them.",
-    "",
-    "Use the operation index links for focused semantics, examples and schemas; selection is an observation and launch rechecks eligibility.",
-    "",
-    scheduleHelpSection(),
-  ].join("\n");
+const catalog: ApiCatalog = {
+  revision: API_REVISION,
+  operations,
+  documentation: operationDocumentation,
+  queries: operationQueries,
+  receipt: receiptSchema,
+  sharedSchemas: {
+    CatalogState: catalogSchema,
+    Principal: principalSchema,
+    Server: serverSchema,
+    Session: sessionSchema,
+    SessionDetail: sessionDetailSchema,
+    Receipt: receiptSchema,
+    Conversation: conversationSchema,
+    BackingStore: backingStoreSchema,
+    Schedule: scheduleRecordSchema,
+  },
+};
+
+export function apiHelp(
+  selected?: Operation,
+  targetServerId?: string,
+  topic?: HelpTopic,
+) {
+  return renderApiHelp(catalog, { operation: selected, targetServerId, topic });
 }
 
 export function apiSchema(launchBound = false, selected?: Operation) {
-  return {
-    openapi: "3.1.0",
-    ...(launchBound
-      ? {
-          security: [{ launchBearer: [] }],
-          components: {
-            securitySchemes: {
-              launchBearer: {
-                type: "http",
-                scheme: "bearer",
-                description:
-                  "Launch-scoped Authorization header from AGENT_YA_V0_AUTHORIZATION. Required for every request on the dedicated agent listener, including help/schema. Never use the desktop master credential.",
-              },
-            },
-          },
-        }
-      : {}),
-    info: {
-      title: "YA HTTP API",
-      version: API_REVISION,
-      description:
-        "Unstable v0: incompatible changes are permitted. Provider descriptors are configured harnesses, not an installed/authenticated model catalog. Session lists are retained summaries and may be incomplete while refreshing. Cursors are offsets, not snapshot handles.",
-    },
-    paths: operations
-      .filter((operation) => !selected || operation.id === selected)
-      .reduce(
-        (paths, operation) => {
-          const path = `/v0${operation.path.replace(/:([A-Za-z]+)/g, "{$1}")}`;
-          const entry = {
-            [operationMethod(operation).toLowerCase()]: {
-              operationId: operation.id,
-              summary: operationDocumentation[operation.id].summary,
-              description: operationDocumentation[operation.id].description,
-              "x-example-request": {
-                method: operationMethod(operation),
-                path: operationDocumentation[operation.id].example,
-              },
-              ...("request" in operation
-                ? {
-                    requestBody: {
-                      required: true,
-                      content: {
-                        "application/json": {
-                          schema: z.toJSONSchema(operation.request),
-                        },
-                      },
-                    },
-                  }
-                : {}),
-              parameters: [
-                ...(operationMethod(operation) === "POST"
-                  ? [
-                      {
-                        name: "Idempotency-Key",
-                        in: "header",
-                        required: true,
-                        description:
-                          operation.id === "uploadAttachment"
-                            ? "Use one key for all chunks of this file. Repeat the identical offset and body after response loss."
-                            : "Unique retry key; reuse identical key and body after response loss. Never generate a new key to retry uncertain work.",
-                        schema: {
-                          type: "string",
-                          minLength: 8,
-                          maxLength: 128,
-                        },
-                      },
-                    ]
-                  : []),
-                ...(operation.id === "uploadAttachment"
-                  ? [
-                      {
-                        name: "offset",
-                        in: "query",
-                        required: true,
-                        description: attachmentUploadOffset.description,
-                        schema: z.toJSONSchema(attachmentUploadOffset),
-                      },
-                    ]
-                  : []),
-                ...(operation.id === "selection"
-                  ? Object.entries(selectionQueryFields.shape).map(
-                      ([name, schema]) => ({
-                        name,
-                        in: "query",
-                        required: name === "provider",
-                        description: schema.description,
-                        schema: z.toJSONSchema(schema),
-                      }),
-                    )
-                  : []),
-                ...(operation.id === "providerUsage"
-                  ? Object.entries(usageQueryFields.shape).map(
-                      ([name, schema]) => ({
-                        name,
-                        in: "query",
-                        required: false,
-                        description: schema.description,
-                        schema: z.toJSONSchema(schema),
-                      }),
-                    )
-                  : []),
-                ...(operation.id === "followReceipt"
-                  ? Object.entries(receiptFollowQuery.shape).map(
-                      ([name, schema]) => ({
-                        name,
-                        in: "query",
-                        required: false,
-                        description: schema.description,
-                        schema: z.toJSONSchema(schema),
-                      }),
-                    )
-                  : []),
-                ...(operation.id === "schedules" ||
-                operation.id === "scheduleRuns"
-                  ? Object.entries(
-                      scheduleOperationQueries[operation.id].shape,
-                    ).map(([name, schema]) => ({
-                      name,
-                      in: "query",
-                      required: false,
-                      description: schema.description,
-                      schema: z.toJSONSchema(schema),
-                    }))
-                  : []),
-                ...(operation.id === "followSession" ||
-                operation.id === "followInbox"
-                  ? Object.entries(
-                      operation.id === "followInbox"
-                        ? inboxFollowQuery.shape
-                        : sessionFollowQuery.shape,
-                    ).map(([name, schema]) => ({
-                      name,
-                      in: "query",
-                      required: false,
-                      description: schema.description,
-                      schema: z.toJSONSchema(schema),
-                    }))
-                  : []),
-                ...(["help", "schema", "targetHelp", "targetSchema"].includes(
-                  operation.id,
-                )
-                  ? [
-                      {
-                        name: "operation",
-                        in: "query",
-                        required: false,
-                        description:
-                          "Select one operation by operationId to avoid fetching the full reference/schema.",
-                        schema: { type: "string", enum: operationIds },
-                      },
-                    ]
-                  : []),
-                ...(operation.id === "conversation" ||
-                operation.id === "followConversation"
-                  ? Object.entries(
-                      operation.id === "followConversation"
-                        ? followQuery.shape
-                        : conversationQuery.shape,
-                    ).map(([name, schema]) => ({
-                      name,
-                      in: "query",
-                      required: false,
-                      description: schema.description,
-                      schema: z.toJSONSchema(schema),
-                    }))
-                  : []),
-                ...[...operation.path.matchAll(/:([A-Za-z]+)/g)].map(
-                  (match) => ({
-                    name: match[1],
-                    in: "path",
-                    required: true,
-                    description:
-                      match[1] === "serverId"
-                        ? "Public server id from GET /v0/servers, or self for the receiving access server. Unknown targets fail without local fallback."
-                        : match[1] === "inputId"
-                          ? "Pending input id from this session's inputs list."
-                          : match[1] === "scheduleId"
-                            ? "Schedule id from this target's schedules collection."
-                            : match[1] === "projectId"
-                              ? "Canonical project id from this target's projects collection."
-                              : "Canonical YA session id from this target's session collection.",
-                    schema: { type: "string", minLength: 1 },
-                  }),
-                ),
-                ...("paginated" in operation
-                  ? Object.entries(
-                      operation.id === "sessions"
-                        ? pageQuery.shape
-                        : paginationQuery.shape,
-                    ).map(([name, schema]) => ({
-                      name,
-                      in: "query",
-                      required: false,
-                      description: schema.description,
-                      schema: z.toJSONSchema(schema),
-                    }))
-                  : []),
-                ...(operation.id === "relationships"
-                  ? Object.entries(relatedQuery.shape).map(
-                      ([name, schema]) => ({
-                        name,
-                        in: "query",
-                        required: false,
-                        description: schema.description,
-                        schema: z.toJSONSchema(schema),
-                      }),
-                    )
-                  : []),
-              ],
-              responses: Object.fromEntries(
-                [
-                  operationMethod(operation) === "POST" ? 202 : 200,
-                  400,
-                  401,
-                  403,
-                  404,
-                  409,
-                  500,
-                  503,
-                ].map((status) => [
-                  status,
-                  {
-                    description:
-                      status === 200 || status === 202
-                        ? "Success"
-                        : errorDescriptions[
-                            status as keyof typeof errorDescriptions
-                          ],
-                    content: {
-                      [["help", "targetHelp"].includes(operation.id) &&
-                      (status === 200 || status === 202)
-                        ? "text/markdown"
-                        : "application/json"]: {
-                        schema: z.toJSONSchema(
-                          status === 200 || status === 202
-                            ? operation.response
-                            : status === 401 || status === 403
-                              ? z.union([
-                                  errorSchema,
-                                  z.object({
-                                    error: z.string(),
-                                    setupRequired: z.boolean().optional(),
-                                  }),
-                                ])
-                              : errorSchema,
-                        ),
-                      },
-                    },
-                  },
-                ]),
-              ),
-            },
-          };
-          paths[path] = { ...(paths[path] ?? {}), ...entry };
-          return paths;
-        },
-        {} as Record<string, Record<string, unknown>>,
-      ),
-  };
+  return buildApiSchema(catalog, { launchBound, operation: selected });
 }

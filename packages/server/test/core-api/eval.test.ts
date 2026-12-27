@@ -7,6 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { z } from "zod";
+import {
+  apiHelp,
+  apiSchema,
+  operationIds,
+} from "../../src/core-api/contracts.js";
+import { receiptSchema } from "../../src/core-api/command-contracts.js";
+import { helpTopics } from "../../src/core-api/documentation.js";
 import { createFixture } from "../../../../scripts/agent-api-eval/fixture.js";
 import {
   providerLimitReached,
@@ -386,21 +394,24 @@ it("discovers, creates and verifies a routed worker through the private HTTP ada
     expect(help.body).toContain("/v0/schema?operation=createSession");
     expect(help.body).toContain("| `selection` | GET |");
     expect(help.body).toContain('"routing":"direct"');
-    // The prior shipped help was 15,884 UTF-8 bytes (same bootstrap).
-    // Keep discovery below that observed baseline, including the new index.
-    // Raised from 15,884 for v0 Schedules (2026-12-14, maintainer-approved):
-    // 9 index rows and a compact guardrail section measured 18,015 bytes.
-    // Raised from 18,200 for sessionScope (2026-12-25): one index row and a
-    // sentence saying when to use it measured 18,403 bytes.
-    expect(Buffer.byteLength(help.body)).toBeLessThan(18450);
+    // Discovery is read in full by every supervising agent. It was 18,264
+    // bytes before topics and focused help took over its prose (2026-12-27).
+    expect(Buffer.byteLength(help.body)).toBeLessThan(4600);
     const focused = await read(
       fixture.environment,
       "/v0/schema?operation=createSession",
     );
     const full = await read(fixture.environment, "/v0/schema");
-    expect(Buffer.byteLength(focused.body)).toBeLessThan(
-      Buffer.byteLength(full.body),
+    // Were 560,109, 21,185 and 11,753 bytes with every schema inlined; agents
+    // refetched createSession when their shells cut it off (2026-12-27). Each
+    // command schema includes the whole Receipt structure, about 2,500 bytes.
+    expect(Buffer.byteLength(full.body)).toBeLessThan(120_000);
+    expect(Buffer.byteLength(focused.body)).toBeLessThan(9500);
+    const cancel = await read(
+      fixture.environment,
+      "/v0/schema?operation=cancel",
     );
+    expect(Buffer.byteLength(cancel.body)).toBeLessThan(5600);
     const schema = JSON.parse(focused.body);
     expect(Object.keys(schema.paths)).toHaveLength(1);
     const properties =
@@ -485,6 +496,137 @@ it("discovers, creates and verifies a routed worker through the private HTTP ada
     expect(
       grade("operation", { ...empty, answer: "createSession" }, fixture.trace),
     ).toBe(false);
+  } finally {
+    await fixture.close();
+  }
+});
+
+it("serves topic guides and refuses topics it cannot answer", async () => {
+  const fixture = await createFixture("selection");
+  const get = (path: string) => read(fixture.environment, path);
+  try {
+    const index = (await get("/v0/help")).body;
+    const target = (await get(`/v0/servers/${SERVER_ID}/help`)).body;
+    expect(Buffer.byteLength(target)).toBeLessThan(4600);
+    expect(target).toContain(
+      `/v0/servers/${SERVER_ID}/schema?operation=createSession`,
+    );
+    expect(index).toContain("serverId=self is this server");
+    expect(target).not.toContain("serverId=self is this server");
+    expect(target).toContain("serverId=self is the access server");
+    for (const topic of helpTopics) {
+      const { body } = await get(
+        `/v0/servers/${SERVER_ID}/help?topic=${topic}`,
+      );
+      expect(body, topic).toContain(`/v0/servers/${SERVER_ID}/help`);
+      expect(body, topic).not.toMatch(/\/v0\/(?:help|schema)\b/);
+    }
+    for (const [topic, expected] of [
+      ["sessions", "catalog.complete=false"],
+      ["create", '"routing":"direct"'],
+      ["control", "{routerId?,routerPoolId,routerAccountId}"],
+      ["schedules", "NEVER create schedules opportunistically"],
+      ["errors", "session_already_running"],
+    ] as const) {
+      expect(index).toContain(`- ${topic}: `);
+      const guide = await get(`/v0/help?topic=${topic}`);
+      expect(guide.status, topic).toBe(200);
+      expect(guide.body, topic).toContain(expected);
+      expect(
+        (await get(`/v0/servers/self/help?topic=${topic}`)).body,
+      ).toContain(expected);
+    }
+    for (const path of [
+      "/v0/help?topic=unknown",
+      "/v0/help?topic=",
+      "/v0/help?operation=",
+      "/v0/schema?operation=",
+      "/v0/servers/self/help?operation=",
+      "/v0/servers/self/schema?operation=",
+      "/v0/help?topic=create&operation=",
+      "/v0/help?topic=&operation=createSession",
+      "/v0/help?topic=create&operation=createSession",
+      "/v0/servers/self/help?topic=create&operation=createSession",
+      "/v0/schema?topic=create",
+      "/v0/servers/self/sessions?topic=create",
+      "/v0/servers/self/schedules?topic=schedules",
+      "/v0/servers/self/inbox?topic=errors",
+    ]) {
+      const refused = await get(path);
+      expect(refused.status, path).toBe(400);
+      expect(JSON.parse(refused.body).error.code, path).toBe("invalid_request");
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
+it("resolves every schema reference and ships only the components it uses", () => {
+  for (const selected of [undefined, ...operationIds]) {
+    const at = selected ?? "full";
+    const document = apiSchema(true, selected);
+    const { components } = document;
+    const text = JSON.stringify(document);
+    const references = new Set(
+      [...text.matchAll(/"\$ref":"([^"]*)"/g)].map((match) => match[1]!),
+    );
+    const defined = [
+      ...Object.keys(components.schemas).map((name) => `schemas/${name}`),
+      ...Object.keys(components.responses).map((name) => `responses/${name}`),
+    ].map((path) => `#/components/${path}`);
+    const ordered = (paths: Iterable<string>) =>
+      [...paths].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    expect(ordered(references), at).toEqual(ordered(defined));
+    expect(text, at).not.toContain('"$schema"');
+  }
+});
+
+it("points a focused command schema at the prose and receipt it shortens", async () => {
+  const fixture = await createFixture("selection");
+  const operation = async (id: string, path: string, method: string) =>
+    JSON.parse(
+      (await read(fixture.environment, `/v0/schema?operation=${id}`)).body,
+    ).paths[path][method];
+  try {
+    const create = await operation(
+      "createSession",
+      "/v0/servers/{serverId}/sessions",
+      "post",
+    );
+    const rule = "Cannot be combined with routerId, routerPoolId";
+    expect(create.description).toContain("help?operation=createSession");
+    expect(JSON.stringify(create.requestBody)).not.toContain(rule);
+    expect(apiHelp("createSession")).toContain(rule);
+
+    // A client validating replies needs the whole contract, not an excerpt.
+    const cancel = JSON.parse(
+      (await read(fixture.environment, "/v0/schema?operation=cancel")).body,
+    );
+    const { Receipt } = cancel.components.schemas;
+    expect(
+      cancel.paths["/v0/servers/{serverId}/sessions/{sessionId}/cancel"].post
+        .responses[202].content["application/json"].schema,
+    ).toEqual({ $ref: "#/components/schemas/Receipt" });
+    expect(create.responses[202].content["application/json"].schema).toEqual({
+      $ref: "#/components/schemas/Receipt",
+    });
+    const wire = z.toJSONSchema(receiptSchema);
+    expect(Receipt.required).toEqual(wire.required);
+    const structure = (value: unknown) =>
+      JSON.parse(
+        JSON.stringify(value, (key, item) =>
+          key === "$schema" ||
+          (key === "description" && typeof item === "string")
+            ? undefined
+            : item,
+        ),
+      );
+    expect(structure(Receipt)).toEqual(structure(wire));
+    expect(Receipt.properties).toMatchObject({
+      delivery: { enum: expect.arrayContaining(["consumed"]) },
+      completion: { enum: expect.arrayContaining(["unconfirmed"]) },
+      failure: { required: ["code", "message"] },
+    });
   } finally {
     await fixture.close();
   }
