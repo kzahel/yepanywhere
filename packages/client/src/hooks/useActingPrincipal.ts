@@ -39,7 +39,7 @@ export interface ActingPrincipalState {
  */
 export function useActingPrincipal(): ActingPrincipalState {
   const sourceKey = useClientSummarySourceKey();
-  const { settings, isLoading: settingsLoading } = useServerSettings();
+  const { settings } = useServerSettings();
   const enabled = settings?.limitedUsersEnabled === true;
   const snapshot = useSyncExternalStore(
     subscribeActingPrincipalSnapshots,
@@ -67,10 +67,9 @@ export function useActingPrincipal(): ActingPrincipalState {
     ? (snapshot.principal ?? SUPERUSER_PRINCIPAL)
     : SUPERUSER_PRINCIPAL;
   const loading = enabled && queryLoading;
+  // Answers already held for this source stand while they are read again.
   const resolved =
-    settings !== null &&
-    !settingsLoading &&
-    (!enabled || snapshot.principal != null);
+    settings !== null && (!enabled || snapshot.principal != null);
 
   return { principal, loading, resolved, refresh };
 }

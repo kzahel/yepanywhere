@@ -54,6 +54,7 @@ import {
   type InboxLineage,
 } from "../lib/inboxLineage";
 import { INBOX_TIERS, type InboxTier } from "../lib/inboxTiers";
+import { withStableRowOrder } from "../lib/stableRowOrder";
 import { useOptionalRemoteConnection } from "./RemoteConnectionContext";
 import { useCurrentSourceRuntime } from "./SourceRuntimeContext";
 import { useCollectionUpdates } from "../hooks/useCollectionUpdates";
@@ -111,30 +112,11 @@ function mergeWithStableOrder(
   };
 
   for (const tier of INBOX_TIERS) {
-    const newItems = newData[tier];
-    const existingOrder = currentOrder[tier];
-
-    // Build lookup map for quick access
-    const newItemsMap = new Map(newItems.map((item) => [item.sessionId, item]));
-
-    // First, add existing items that are still in this tier (preserving order)
-    const orderedItems: InboxItem[] = [];
-    for (const sessionId of existingOrder) {
-      const item = newItemsMap.get(sessionId);
-      if (item) {
-        orderedItems.push(item);
-      }
-    }
-
-    // Then, append new items that weren't in the existing order
-    const existingSet = new Set(existingOrder);
-    for (const item of newItems) {
-      if (!existingSet.has(item.sessionId)) {
-        orderedItems.push(item);
-      }
-    }
-
-    result[tier] = orderedItems;
+    result[tier] = withStableRowOrder(
+      newData[tier],
+      currentOrder[tier],
+      (item) => item.sessionId,
+    );
   }
 
   return result;

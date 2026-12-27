@@ -370,23 +370,49 @@ nothing. A refusal (HTTP 401, 403 or 404, on either read) hides the control
 and shows Local without an error, including when Fleet was requested. It also
 ends the stream and its reconnects.
 
-Fleet follows `GET /api/fleet/events` over direct HTTP or the encrypted
-relay stream. The first snapshot shows at once. A host status event replaces
-that host alone. Row updates are answered by one snapshot read at a time: any
-that arrive during a read cost one more read, and a revision already shown
-costs none. A closed stream reconnects after 1 second, doubling to 30 and
-starting over once a snapshot arrives. A failed stream also reads the snapshot
-once per attempt. If that read fails too, the last rows stay on screen under
-a warning. Leaving Fleet or the page ends the stream and any pending
-reconnect.
+Fleet follows `GET /api/fleet/events` over direct HTTP or the encrypted relay
+stream. The first snapshot shows at once. A host status event replaces that
+host alone. Row updates are answered by one snapshot read at a time: any that
+arrive during a read cost one more read, and a revision already shown costs
+none. The page stays on Fleet, with its filters, open trees and scroll
+position, while server settings or the viewer's identity are only read again,
+as after a reconnect. A closed stream reconnects after 1 second, doubling to
+30 and starting over once a snapshot arrives. A failed stream also reads the
+snapshot once per attempt. If that read fails too, the last rows stay on
+screen under a warning. Leaving Fleet or the page ends the stream and any
+pending reconnect.
+
+Each tier opens in the hub's order, most recently updated first. After that,
+live updates and reconnects keep its rows where they are, so sessions that
+work at the same time do not trade places: a row new to a tier goes at its
+end, a row that is gone leaves, and a row that changes tier moves at once.
+Cards hold their place in a section the same way: a tree stays put when the
+member that placed it there finishes and others still keep it in that section.
+**Refresh** in the toolbar reads the snapshot again and sorts every tier into
+the hub's order; pressed while another read is under way, it gets a read of
+its own, even if that one fails. Entering Fleet, however briefly it was left,
+or viewing another server also starts from the hub's order. Changing the
+layout or a filter places cards by the current row order again.
+
+The page turns browser scroll anchoring off, so its scroll offset stays the
+same when rows move, arrive or leave, above the visible ones too. The one
+exception is ordinary clamping, when the page becomes too short for the
+offset.
 
 The host strip lists **All** and each server: its emoji (a generic mark when
-it has none), its label or else hostname, the live session count it reports
-(or the loaded attention and active rows), and `load/CPUs · GiB free` while
-it is current. A server whose rows are not current has a dashed chip that
-says `reconnecting`, `cached`, `offline`, `unsupported` or `sign-in needed`,
-with a **Retry** that asks the hub to retry that peer alone. Choosing a chip
-keeps the rows that run on that server. The strip scrolls sideways on a
+it has none), its label or else hostname, a count of its loaded live rows, and
+`load 1.3/24` while it is current. The count covers the server's rows in the
+Needs Attention and Active tiers (Active includes Background here), whatever
+the filters. While any need attention it is a filled badge with their number;
+otherwise it is a muted badge with the active number, and a server with
+neither has none. Its tooltip and accessible name spell out both
+(`1 needs attention · 2 active`). It does not use the session count a server reports,
+which includes idle processes with no live row. The load is the 1-minute CPU
+load over the core count, as its tooltip says, and is left out when either is
+unknown. Memory is not shown. A server whose rows are not current has a dashed
+chip that says `reconnecting`, `cached`, `offline`, `unsupported` or
+`sign-in needed`, with a **Retry** that asks the hub to retry that peer alone. Choosing
+a chip keeps the rows that run on that server. The strip scrolls sideways on a
 phone and wraps on a wide page. Beside the layout control, a summary counts
 current servers (`5/5 warm`, `4/5 warm · 1 reconnecting`).
 

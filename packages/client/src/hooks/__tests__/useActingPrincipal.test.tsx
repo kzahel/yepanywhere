@@ -7,7 +7,11 @@ import {
 } from "../useActingPrincipal";
 import { resetServerSettingsForTests } from "../useServerSettings";
 import { activityBus } from "../../lib/activityBus";
-import { resetClientQueryControllerForTests } from "../../lib/clientQueryController";
+import {
+  invalidateClientQuery,
+  resetClientQueryControllerForTests,
+} from "../../lib/clientQueryController";
+import { SERVER_SETTINGS_QUERY_KEY } from "../../lib/serverSettingsQuery";
 import { resetClientQueryBootstrapForTests } from "../../lib/clientQueryBootstrap";
 import {
   asClientSummarySourceKey,
@@ -15,7 +19,17 @@ import {
   setCurrentClientSummarySourceKey,
 } from "../../lib/clientSummarySourceKey";
 
-const { sourceFetch } = vi.hoisted(() => ({ sourceFetch: vi.fn() }));
+const { sourceFetch, remote } = vi.hoisted(() => ({
+  sourceFetch: vi.fn(),
+  remote: { client: false, connection: null as object | null },
+}));
+vi.mock("../../contexts/RemoteConnectionContext", () => ({
+  useOptionalRemoteConnection: () => (remote.client ? remote : null),
+}));
+vi.mock("../../lib/connection", async (importActual) => ({
+  ...(await importActual<typeof import("../../lib/connection")>()),
+  isRemoteClient: () => remote.client,
+}));
 vi.mock("../../api/client", () => ({
   api: {
     getActingPrincipal: () =>
@@ -55,6 +69,8 @@ beforeEach(() => {
   resetClientQueryBootstrapForTests();
   setCurrentClientSummarySourceKey(asClientSummarySourceKey("local"));
   sourceFetch.mockReset();
+  remote.client = false;
+  remote.connection = null;
 });
 afterEach(() => {
   cleanup();
@@ -118,6 +134,52 @@ describe("acting principal identity boundary", () => {
       sourceFetch.mock.calls.every(([, path]) => path === "/settings"),
     ).toBe(true);
   });
+
+  it.each([
+    ["off", false, null],
+    ["on", true, "alice"],
+  ])(
+    "stays resolved while a reconnect reads settings again, limited users %s",
+    async (_state, limitedUsersEnabled, username) => {
+      setCurrentClientSummarySourceKey(asClientSummarySourceKey("host:hub"));
+      remote.client = true;
+      remote.connection = {};
+      const settings = { settings: { limitedUsersEnabled } };
+      sourceFetch.mockImplementation(async (_source, path) =>
+        path === "/settings" ? settings : alice,
+      );
+      const seen: boolean[] = [];
+      const { result, rerender } = renderHook(() => {
+        const state = useActingPrincipal();
+        seen.push(state.resolved);
+        return state;
+      });
+      await waitFor(() => expect(result.current.resolved).toBe(true));
+
+      const reads = () =>
+        sourceFetch.mock.calls.filter(([, path]) => path === "/settings")
+          .length;
+      const before = reads();
+      const again = deferred<typeof settings>();
+      sourceFetch.mockImplementation((_source, path) =>
+        path === "/settings" ? again.promise : Promise.resolve(alice),
+      );
+      seen.length = 0;
+      // The answer has aged out by the time the connection returns.
+      invalidateClientQuery(
+        getCurrentClientSummarySourceKey(),
+        SERVER_SETTINGS_QUERY_KEY,
+      );
+      remote.connection = null;
+      rerender();
+      remote.connection = {};
+      rerender();
+      await waitFor(() => expect(reads()).toBeGreaterThan(before));
+      await act(async () => again.resolve(settings));
+      expect(new Set(seen)).toEqual(new Set([true]));
+      expect(result.current.principal.username).toBe(username);
+    },
+  );
 
   it("ignores a previous source response that arrives after switching", async () => {
     const previous = deferred<ActingPrincipal>();

@@ -1,3 +1,11 @@
+/*
+ * Rows arrive, leave and change section above the reader all the time. Browser
+ * scroll anchoring would follow a moved row and drag the page along with it.
+ */
+.scroller {
+  overflow-anchor: none;
+}
+
 .toolbar {
   display: flex;
   flex-wrap: wrap;

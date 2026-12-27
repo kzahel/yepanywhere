@@ -22,6 +22,7 @@ import {
 } from "./inboxHierarchy";
 import { splitInboxSections } from "./inboxSections";
 import { INBOX_TIERS, type InboxTier } from "./inboxTiers";
+import { withStableRowOrder } from "./stableRowOrder";
 
 export const fleetSessionKey = (serverId: string, sessionId: string) =>
   `${serverId}:${sessionId}`;
@@ -105,6 +106,27 @@ export function indexFleetInbox(response: FleetInboxResponse): FleetInboxIndex {
   };
 }
 
+const itemKey = (item: FleetInboxItem) =>
+  fleetSessionKey(item.serverId, item.sessionId);
+
+/**
+ * `next` with each tier's rows in the order `shown` has them: rows new to a
+ * tier go at its end, and a row that changed tier is new to the other one.
+ */
+export function keepFleetRowOrder(
+  shown: FleetInboxResponse,
+  next: FleetInboxResponse,
+): FleetInboxResponse {
+  const ordered = { ...next };
+  for (const tier of INBOX_TIERS)
+    ordered[tier] = withStableRowOrder(
+      next[tier],
+      shown[tier].map(itemKey),
+      itemKey,
+    );
+  return ordered;
+}
+
 /** No snapshot yet. */
 export const EMPTY_FLEET_INDEX: FleetInboxIndex = indexFleetInbox({
   revision: 0,
@@ -179,6 +201,37 @@ export function buildFleetSections(
   });
 }
 
+/** The root keys of each section's cards. */
+export type FleetCardOrder = Record<keyof FleetTreeSections, string[]>;
+
+const cardKey = (group: FleetTreeGroup) => group.root.sessionId;
+
+export function fleetCardOrder(sections: FleetTreeSections): FleetCardOrder {
+  const order = {} as FleetCardOrder;
+  for (const section of Object.keys(sections) as (keyof FleetTreeSections)[])
+    order[section] = sections[section].map(cardKey);
+  return order;
+}
+
+/**
+ * `next` with the cards that `shown` lists in each section kept in that order.
+ * Row order alone does not do this: a tree sits where its first listed member
+ * does, so it would move down when that member finished before the others.
+ */
+export function keepFleetCardOrder(
+  shown: FleetCardOrder,
+  next: FleetTreeSections,
+): FleetTreeSections {
+  const ordered = { ...next };
+  for (const section of Object.keys(next) as (keyof FleetTreeSections)[])
+    ordered[section] = withStableRowOrder(
+      next[section],
+      shown[section],
+      cardKey,
+    );
+  return ordered;
+}
+
 /**
  * The servers a tree's sessions run on, the root's first. A single entry
  * means the tree stays on one server.
@@ -231,13 +284,23 @@ export function fleetProjectOptions(
   return options;
 }
 
-/** Sessions needing attention or running on each server, from loaded rows. */
+export type FleetLiveCount = Record<"needsAttention" | "active", number>;
+
+/** Each server's loaded rows in the two live tiers; none for a quiet server. */
 export function fleetLiveCounts(
   index: FleetInboxIndex,
-): ReadonlyMap<string, number> {
-  const counts = new Map<string, number>();
-  for (const { item } of [...index.tiers.needsAttention, ...index.tiers.active])
-    counts.set(item.serverId, (counts.get(item.serverId) ?? 0) + 1);
+): ReadonlyMap<string, FleetLiveCount> {
+  const counts = new Map<string, FleetLiveCount>();
+  for (const tier of ["needsAttention", "active"] as const) {
+    for (const { item } of index.tiers[tier]) {
+      const count = counts.get(item.serverId) ?? {
+        needsAttention: 0,
+        active: 0,
+      };
+      count[tier] += 1;
+      counts.set(item.serverId, count);
+    }
+  }
   return counts;
 }
 

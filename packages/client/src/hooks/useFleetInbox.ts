@@ -4,7 +4,7 @@ import {
   SERVER_CAPABILITIES,
   serverHasCapability,
 } from "@yep-anywhere/shared";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getFleetInbox,
   isFleetRefused,
@@ -13,6 +13,7 @@ import {
 import { useOptionalAuth } from "../contexts/AuthContext";
 import { useClientSummarySourceKey } from "../lib/clientSummarySourceKey";
 import { isRemoteClient } from "../lib/connection";
+import { keepFleetRowOrder } from "../lib/fleetInboxHierarchy";
 import { useActingPrincipal } from "./useActingPrincipal";
 import { useVersion } from "./useVersion";
 
@@ -24,7 +25,10 @@ import { useVersion } from "./useVersion";
 type FleetInboxMode = "off" | "probe" | "live";
 
 export interface FleetInboxState {
+  /** Live updates keep each tier's rows in the order they were shown. */
   snapshot: FleetInboxResponse | null;
+  /** Changes when `snapshot` takes the server's row order instead. */
+  orderVersion: number;
   /** No snapshot yet and one is on its way. */
   loading: boolean;
   /** A failure while live. The last snapshot stays on screen. */
@@ -34,12 +38,19 @@ export interface FleetInboxState {
    * is not its authenticated owner. Nothing is retried.
    */
   unavailable: boolean;
+  /**
+   * Read the snapshot now and take the server's row order, most recent first.
+   * Settles once the read has answered or failed; a failure is in `error`.
+   */
+  refresh: () => Promise<void>;
+  refreshing: boolean;
 }
 
 /** What one server's feed has shown so far. */
 interface Feed {
   sourceKey: string;
   snapshot: FleetInboxResponse | null;
+  orderVersion: number;
   error: Error | null;
   unavailable: boolean;
   /** The current attempt has answered or failed. */
@@ -52,6 +63,7 @@ const MAX_RETRY_MS = 30000;
 const emptyFeed = (sourceKey: string): Feed => ({
   sourceKey,
   snapshot: null,
+  orderVersion: 0,
   error: null,
   unavailable: false,
   settled: false,
@@ -85,6 +97,10 @@ export function useFleetInbox(mode: FleetInboxMode): FleetInboxState {
   const [stored, setFeed] = useState(() => emptyFeed(sourceKey));
   // Another server's rows never stand in for this one's.
   const feed = stored.sourceKey === sourceKey ? stored : emptyFeed(sourceKey);
+  const refreshRef = useRef(async () => {});
+  const [pendingRefreshes, setPendingRefreshes] = useState(0);
+  // Never reused, so another server's order cannot pass for this one's.
+  const orderVersionRef = useRef(0);
 
   useEffect(() => {
     if (mode === "off") return;
@@ -95,6 +111,24 @@ export function useFleetInbox(mode: FleetInboxMode): FleetInboxState {
     let revision = -1;
     let reading = false;
     let rereadWanted = false;
+    /** This visit has shown a live snapshot, whose row order updates keep. */
+    let ordered = false;
+    /** Refreshes the read in flight answers, and those waiting for the next. */
+    let answering: Array<() => void> = [];
+    let waiting: Array<() => void> = [];
+    const settleAnswered = () => {
+      for (const settle of answering) settle();
+      answering = [];
+    };
+    signal.addEventListener(
+      "abort",
+      () => {
+        settleAnswered();
+        for (const settle of waiting) settle();
+        waiting = [];
+      },
+      { once: true },
+    );
 
     const patch = (change: (feed: Feed) => Partial<Feed>) => {
       if (signal.aborted) return;
@@ -104,9 +138,18 @@ export function useFleetInbox(mode: FleetInboxMode): FleetInboxState {
         return { ...base, ...change(base) };
       });
     };
-    const accept = (snapshot: FleetInboxResponse) => {
-      revision = snapshot.revision;
-      patch(() => ({ snapshot, error: null, settled: true }));
+    const accept = (next: FleetInboxResponse, serverOrder = false) => {
+      revision = next.revision;
+      const settled = { error: null, settled: true };
+      if (serverOrder || !ordered) {
+        ordered = mode === "live";
+        const orderVersion = ++orderVersionRef.current;
+        patch(() => ({ snapshot: next, orderVersion, ...settled }));
+      } else
+        patch(({ snapshot: shown }) => ({
+          snapshot: shown ? keepFleetRowOrder(shown, next) : next,
+          ...settled,
+        }));
     };
     patch(() => ({ error: null, settled: false }));
     /** Neither the stream nor a read is tried again. */
@@ -116,32 +159,45 @@ export function useFleetInbox(mode: FleetInboxMode): FleetInboxState {
       abort.abort();
     };
 
-    /** One snapshot read at a time; updates during it cost one more read. */
+    /**
+     * One snapshot read at a time. Updates during it cost one more read, and
+     * so does a refresh, even when the read before it fails.
+     */
     const read = async (): Promise<void> => {
       if (reading) {
         rereadWanted = true;
         return;
       }
       reading = true;
-      try {
-        do {
-          rereadWanted = false;
+      do {
+        rereadWanted = false;
+        answering = waiting;
+        waiting = [];
+        try {
           const next = await getFleetInbox(signal);
           if (signal.aborted) return;
-          accept(next);
-        } while (rereadWanted);
-      } catch (failure) {
-        if (isFleetRefused(failure)) refuse();
-        // A probe that fails leaves the Local Inbox as it was.
-        else
-          patch(() => ({
-            settled: true,
-            ...(mode === "live" ? { error: asError(failure) } : {}),
-          }));
-      } finally {
-        reading = false;
-      }
+          accept(next, answering.length > 0);
+        } catch (failure) {
+          if (signal.aborted) return;
+          if (isFleetRefused(failure)) return refuse();
+          rereadWanted = waiting.length > 0;
+          // A probe that fails leaves the Local Inbox as it was.
+          if (!rereadWanted)
+            patch(() => ({
+              settled: true,
+              ...(mode === "live" ? { error: asError(failure) } : {}),
+            }));
+        }
+        settleAnswered();
+      } while (rereadWanted);
+      reading = false;
     };
+    refreshRef.current = () =>
+      new Promise<void>((settle) => {
+        if (signal.aborted) return settle();
+        waiting.push(settle);
+        void read();
+      });
 
     if (mode === "probe") {
       void read();
@@ -195,11 +251,20 @@ export function useFleetInbox(mode: FleetInboxMode): FleetInboxState {
     };
   }, [mode, sourceKey]);
 
+  const refresh = useCallback(async () => {
+    setPendingRefreshes((count) => count + 1);
+    await refreshRef.current();
+    setPendingRefreshes((count) => count - 1);
+  }, []);
+
   return {
     snapshot: feed.snapshot,
+    orderVersion: feed.orderVersion,
     loading: mode !== "off" && !feed.snapshot && !feed.settled,
     error: feed.error,
     unavailable: feed.unavailable,
+    refresh,
+    refreshing: pendingRefreshes > 0,
   };
 }
 

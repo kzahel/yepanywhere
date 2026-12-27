@@ -3,10 +3,12 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type {
   FleetHostSummary,
+  FleetInboxItem,
   FleetInboxResponse,
 } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FleetEventHandlers, FleetEventsExit } from "../../api/fleetInbox";
+import { resetActingPrincipalForTests } from "../useActingPrincipal";
 import { useFleetInbox, useFleetInboxScope } from "../useFleetInbox";
 
 interface OpenStream {
@@ -16,7 +18,8 @@ interface OpenStream {
   fail: (error: unknown) => void;
 }
 
-const { api, server } = vi.hoisted(() => ({
+const { api, server, getActingPrincipal } = vi.hoisted(() => ({
+  getActingPrincipal: vi.fn(),
   api: {
     getFleetInbox: vi.fn(),
     subscribeFleetEvents: vi.fn(),
@@ -24,6 +27,8 @@ const { api, server } = vi.hoisted(() => ({
       [401, 403, 404].includes((error as { status?: number }).status ?? 0),
   },
   server: {
+    sourceKey: "local",
+    settingsLoading: false,
     capabilities: ["fleet-inbox"] as string[],
     username: null as string | null,
     remoteClient: false,
@@ -48,7 +53,14 @@ vi.mock("../../contexts/AuthContext", () => ({
   useOptionalAuth: () => server.auth,
 }));
 vi.mock("../../lib/clientSummarySourceKey", () => ({
-  useClientSummarySourceKey: () => "local",
+  useClientSummarySourceKey: () => server.sourceKey,
+}));
+vi.mock("../../lib/sourceRuntime", () => ({
+  getSourceRuntimeRegistry: () => ({
+    getOrCreateSourceRuntime: () => ({
+      transport: { fetch: getActingPrincipal },
+    }),
+  }),
 }));
 vi.mock("../../lib/connection", () => ({
   isRemoteClient: () => server.remoteClient,
@@ -56,10 +68,10 @@ vi.mock("../../lib/connection", () => ({
 vi.mock("../useVersion", () => ({
   useVersion: () => ({ version: { capabilities: server.capabilities } }),
 }));
-vi.mock("../useActingPrincipal", () => ({
-  useActingPrincipal: () => ({
-    principal: { username: server.username },
-    resolved: true,
+vi.mock("../useServerSettings", () => ({
+  useServerSettings: () => ({
+    settings: { limitedUsersEnabled: server.username !== null },
+    isLoading: server.settingsLoading,
   }),
 }));
 
@@ -87,10 +99,46 @@ const snapshot = (
   unread24h: [],
 });
 
+const row = (serverId: string, sessionId: string): FleetInboxItem => ({
+  serverId,
+  sessionId,
+  projectId: "p",
+  projectName: "yep",
+  sessionTitle: sessionId,
+  updatedAt: "2026-12-26T00:00:00.000Z",
+});
+
+/** A snapshot whose tiers list `server:session` keys in the server's order. */
+const ordered = (
+  revision: number,
+  tiers: { active?: string[]; needsAttention?: string[] },
+): FleetInboxResponse => {
+  const rows = (keys: string[] = []) =>
+    keys.map((key) => {
+      const [serverId = "", sessionId = ""] = key.split(":");
+      return row(serverId, sessionId);
+    });
+  return {
+    ...snapshot(revision),
+    active: rows(tiers.active),
+    needsAttention: rows(tiers.needsAttention),
+  };
+};
+
+const keys = (rows: FleetInboxItem[] | undefined) =>
+  rows?.map(({ serverId, sessionId }) => `${serverId}:${sessionId}`);
+
 let streams: OpenStream[];
 
 beforeEach(() => {
   streams = [];
+  resetActingPrincipalForTests();
+  getActingPrincipal.mockReset();
+  getActingPrincipal.mockImplementation(async () => ({
+    username: server.username,
+  }));
+  server.sourceKey = "local";
+  server.settingsLoading = false;
   server.capabilities = ["fleet-inbox"];
   server.username = null;
   server.remoteClient = false;
@@ -282,7 +330,227 @@ describe("useFleetInbox live", () => {
   });
 });
 
+describe("useFleetInbox row order", () => {
+  /** Live, showing `first`, with a helper that publishes one update. */
+  async function follow(first: FleetInboxResponse) {
+    const view = renderHook(() => useFleetInbox("live"));
+    act(() => streams.at(-1)?.handlers.onSnapshot(first));
+    const update = async (next: FleetInboxResponse) => {
+      api.getFleetInbox.mockResolvedValueOnce(next);
+      await act(async () => streams.at(-1)?.handlers.onUpdated(next.revision));
+    };
+    const active = () => keys(view.result.current.snapshot?.active);
+    return { ...view, update, active };
+  }
+
+  it("keeps rows in place while updates reorder them on the server", async () => {
+    // The same session id on two servers is two rows.
+    const { active, update } = await follow(
+      ordered(1, { active: ["hub:a", "gym:a", "hub:b"] }),
+    );
+    await update(ordered(2, { active: ["hub:b", "gym:a", "hub:a"] }));
+    expect(active()).toEqual(["hub:a", "gym:a", "hub:b"]);
+
+    // New rows go last, in the server's order; a missing one leaves its place.
+    await update(ordered(3, { active: ["gym:y", "hub:b", "hub:x", "hub:a"] }));
+    expect(active()).toEqual(["hub:a", "hub:b", "gym:y", "hub:x"]);
+  });
+
+  it("moves a row between tiers at once and to the end on its return", async () => {
+    const { active, update, result } = await follow(
+      ordered(1, { active: ["hub:a", "hub:b"], needsAttention: ["gym:q"] }),
+    );
+    await update(
+      ordered(2, { active: ["hub:b"], needsAttention: ["hub:a", "gym:q"] }),
+    );
+    expect(active()).toEqual(["hub:b"]);
+    expect(keys(result.current.snapshot?.needsAttention)).toEqual([
+      "gym:q",
+      "hub:a",
+    ]);
+    await update(
+      ordered(3, { active: ["hub:a", "hub:b"], needsAttention: ["gym:q"] }),
+    );
+    expect(active()).toEqual(["hub:b", "hub:a"]);
+  });
+
+  it("keeps the order across a reconnect", async () => {
+    vi.useFakeTimers();
+    const { active } = await follow(ordered(7, { active: ["hub:a", "gym:b"] }));
+    await act(async () => streams[0]?.end({ kind: "closed" }));
+    await act(async () => vi.advanceTimersByTime(1000));
+    // The hub restarted, so its revisions start over.
+    act(() =>
+      streams[1]?.handlers.onSnapshot(
+        ordered(1, { active: ["gym:b", "hub:a"] }),
+      ),
+    );
+    expect(active()).toEqual(["hub:a", "gym:b"]);
+  });
+
+  it("takes the server's order when Fleet is entered from Local", async () => {
+    api.getFleetInbox.mockResolvedValueOnce(
+      ordered(1, { active: ["hub:a", "gym:b"] }),
+    );
+    const { result, rerender } = renderHook(
+      ({ mode }: { mode: "probe" | "live" }) => useFleetInbox(mode),
+      { initialProps: { mode: "probe" } },
+    );
+    await waitFor(() => expect(result.current.snapshot).not.toBeNull());
+    rerender({ mode: "live" });
+    act(() =>
+      streams[0]?.handlers.onSnapshot(
+        ordered(2, { active: ["gym:b", "hub:a"] }),
+      ),
+    );
+    expect(keys(result.current.snapshot?.active)).toEqual(["gym:b", "hub:a"]);
+  });
+
+  it("takes the server's order on a return that outruns the probe", async () => {
+    const { result, rerender } = renderHook(
+      ({ mode }: { mode: "probe" | "live" }) => useFleetInbox(mode),
+      { initialProps: { mode: "live" } },
+    );
+    act(() =>
+      streams[0]?.handlers.onSnapshot(
+        ordered(1, { active: ["hub:a", "gym:b"] }),
+      ),
+    );
+    const version = result.current.orderVersion;
+    pendingRead();
+    rerender({ mode: "probe" });
+    rerender({ mode: "live" });
+    act(() =>
+      streams[1]?.handlers.onSnapshot(
+        ordered(2, { active: ["gym:b", "hub:a"] }),
+      ),
+    );
+    expect(keys(result.current.snapshot?.active)).toEqual(["gym:b", "hub:a"]);
+    expect(result.current.orderVersion).toBeGreaterThan(version);
+  });
+
+  it("starts over for another server", async () => {
+    const { active, rerender, result } = await follow(
+      ordered(1, { active: ["hub:a", "gym:b"] }),
+    );
+    server.sourceKey = "host:second";
+    rerender();
+    expect(result.current.snapshot).toBeNull();
+    act(() =>
+      streams[1]?.handlers.onSnapshot(
+        ordered(1, { active: ["gym:b", "hub:a"] }),
+      ),
+    );
+    expect(active()).toEqual(["gym:b", "hub:a"]);
+  });
+
+  it("re-sorts to the server's order on refresh, then keeps that", async () => {
+    const { active, update, result } = await follow(
+      ordered(1, { active: ["hub:a", "hub:b", "hub:c"] }),
+    );
+    await update(ordered(2, { active: ["hub:c", "hub:b", "hub:a"] }));
+    expect(active()).toEqual(["hub:a", "hub:b", "hub:c"]);
+
+    const answer = pendingRead();
+    act(() => void result.current.refresh());
+    expect(result.current.refreshing).toBe(true);
+    await act(async () =>
+      answer(ordered(2, { active: ["hub:c", "hub:b", "hub:a"] })),
+    );
+    expect(result.current.refreshing).toBe(false);
+    expect(active()).toEqual(["hub:c", "hub:b", "hub:a"]);
+
+    await update(ordered(3, { active: ["hub:a", "hub:b", "hub:c"] }));
+    expect(active()).toEqual(["hub:c", "hub:b", "hub:a"]);
+  });
+
+  it("answers a refresh during a read with a read of its own", async () => {
+    const { active, result } = await follow(
+      ordered(1, { active: ["hub:a", "hub:b"] }),
+    );
+    const live = pendingRead();
+    const refreshed = pendingRead();
+    act(() => streams[0]?.handlers.onUpdated(2));
+    act(() => void result.current.refresh());
+    await act(async () => live(ordered(2, { active: ["hub:b", "hub:a"] })));
+    expect(active()).toEqual(["hub:a", "hub:b"]);
+    expect(result.current.refreshing).toBe(true);
+    await act(async () =>
+      refreshed(ordered(2, { active: ["hub:b", "hub:a"] })),
+    );
+    expect(active()).toEqual(["hub:b", "hub:a"]);
+    expect(result.current.refreshing).toBe(false);
+  });
+
+  it("still reads for a refresh queued behind a read that fails", async () => {
+    const { active, result } = await follow(
+      ordered(1, { active: ["hub:a", "hub:b"] }),
+    );
+    let failLive!: (error: Error) => void;
+    api.getFleetInbox.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => (failLive = reject)),
+    );
+    const refreshed = pendingRead();
+    act(() => streams[0]?.handlers.onUpdated(2));
+    act(() => void result.current.refresh());
+    await act(async () => failLive(new Error("hub unreachable")));
+    expect(api.getFleetInbox).toHaveBeenCalledTimes(2);
+    expect(result.current.refreshing).toBe(true);
+    expect(result.current.error).toBeNull();
+    await act(async () =>
+      refreshed(ordered(2, { active: ["hub:b", "hub:a"] })),
+    );
+    expect(active()).toEqual(["hub:b", "hub:a"]);
+    expect(result.current.refreshing).toBe(false);
+  });
+
+  it("is refreshing until every overlapping refresh is answered", async () => {
+    const { active, result } = await follow(ordered(1, { active: ["hub:a"] }));
+    const first = pendingRead();
+    const second = pendingRead();
+    act(() => void result.current.refresh());
+    act(() => void result.current.refresh());
+    await act(async () => first(ordered(1, { active: ["hub:a", "hub:b"] })));
+    expect(active()).toEqual(["hub:a", "hub:b"]);
+    expect(result.current.refreshing).toBe(true);
+    await act(async () => second(ordered(1, { active: ["hub:b", "hub:a"] })));
+    expect(active()).toEqual(["hub:b", "hub:a"]);
+    expect(result.current.refreshing).toBe(false);
+  });
+
+  it("ends a refresh that fails or whose server is left", async () => {
+    const { active, result, rerender } = await follow(
+      ordered(1, { active: ["hub:a"] }),
+    );
+    api.getFleetInbox.mockRejectedValueOnce(new Error("hub unreachable"));
+    await act(async () => result.current.refresh());
+    expect(result.current.refreshing).toBe(false);
+    expect(result.current.error?.message).toBe("hub unreachable");
+    expect(active()).toEqual(["hub:a"]);
+
+    pendingRead();
+    act(() => void result.current.refresh());
+    expect(result.current.refreshing).toBe(true);
+    server.sourceKey = "host:second";
+    await act(async () => rerender());
+    expect(result.current.refreshing).toBe(false);
+  });
+});
+
 describe("useFleetInboxScope", () => {
+  it("keeps following Fleet while server settings are read again", () => {
+    const { result, rerender } = renderHook(() => useFleetInboxScope(true));
+    act(() => streams[0]?.handlers.onSnapshot(snapshot(4)));
+    server.settingsLoading = true;
+    rerender();
+    expect(result.current).toMatchObject({ offered: true, active: true });
+    expect(streams[0]?.signal.aborted).toBe(false);
+    server.settingsLoading = false;
+    rerender();
+    expect(result.current.fleet.snapshot?.revision).toBe(4);
+    expect(streams).toHaveLength(1);
+  });
+
   it("asks an unsupporting server nothing", () => {
     server.capabilities = [];
     const { result } = renderHook(() => useFleetInboxScope(true));
@@ -291,9 +559,11 @@ describe("useFleetInboxScope", () => {
     expect(api.subscribeFleetEvents).not.toHaveBeenCalled();
   });
 
-  it("asks nothing for a limited user", () => {
+  it("asks nothing for a limited user", async () => {
     server.username = "guest";
     const { result } = renderHook(() => useFleetInboxScope(true));
+    await waitFor(() => expect(getActingPrincipal).toHaveBeenCalled());
+    await act(async () => {});
     expect(result.current.offered).toBe(false);
     expect(api.getFleetInbox).not.toHaveBeenCalled();
     expect(api.subscribeFleetEvents).not.toHaveBeenCalled();

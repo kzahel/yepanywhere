@@ -3,6 +3,7 @@ import { useFleetViewer } from "../hooks/useFleetViewer";
 import type { FleetInboxState } from "../hooks/useFleetInbox";
 import { useFleetInboxLayout } from "../hooks/useFleetInboxLayout";
 import { useInboxTreeExpansion } from "../hooks/useInboxTreeExpansion";
+import { useStableFleetCards } from "../hooks/useStableFleetCards";
 import { useI18n } from "../i18n";
 import {
   buildFleetSections,
@@ -98,7 +99,7 @@ function ConnectionSummary({
 export function FleetInboxView({ fleet }: { fleet: FleetInboxState }) {
   const { t } = useI18n();
   const viewer = useFleetViewer();
-  const { snapshot, loading, error } = fleet;
+  const { snapshot, orderVersion, loading, error, refresh, refreshing } = fleet;
   const [layout, setLayout] = useFleetInboxLayout();
   const [hostFilter, setHostFilter] = useState<string>();
   const [projectFilter, setProjectFilter] = useState<string>();
@@ -112,13 +113,17 @@ export function FleetInboxView({ fleet }: { fleet: FleetInboxState }) {
   const serverId = hosts?.some((host) => host.serverId === hostFilter)
     ? hostFilter
     : undefined;
-  const sections = useMemo(
+  const grouped = useMemo(
     () =>
       buildFleetSections(index, layout, {
         serverId,
         projectName: projectFilter,
       }),
     [index, layout, serverId, projectFilter],
+  );
+  const sections = useStableFleetCards(
+    grouped,
+    JSON.stringify([orderVersion, layout, serverId, projectFilter]),
   );
   const trees = useInboxTreeExpansion(sections, index.tiers.needsAttention);
   const context = useMemo(
@@ -143,7 +148,7 @@ export function FleetInboxView({ fleet }: { fleet: FleetInboxState }) {
 
   return (
     <main
-      className={pageStyles.pageScrollContainer}
+      className={`${pageStyles.pageScrollContainer} ${styles.scroller}`}
       data-page-scroll-container
       data-testid="fleet-inbox"
     >
@@ -174,6 +179,15 @@ export function FleetInboxView({ fleet }: { fleet: FleetInboxState }) {
                 {t(trees.allExpanded ? "inboxCollapseAll" : "inboxExpandAll")}
               </Button>
             )}
+            <Button
+              size="small"
+              busy={refreshing}
+              title={t("fleetRefreshTooltip")}
+              onClick={() => void refresh()}
+              data-testid="fleet-refresh"
+            >
+              {t("inboxRefresh")}
+            </Button>
             <span className={styles.summary}>
               <ConnectionSummary hosts={hosts} />
             </span>

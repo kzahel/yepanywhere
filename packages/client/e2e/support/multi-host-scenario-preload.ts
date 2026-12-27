@@ -14,6 +14,9 @@
  *   activity stream over the relay for as long as the turn runs. (Transcript
  *   appends would depend on the platform file watcher's coalescing, which on
  *   macOS delivers them seconds apart.)
+ * - `[scenario:held]` replies and holds the turn open (`Active`), silently:
+ *   only a further message makes it reply again, which makes it the most
+ *   recently updated session.
  * - anything else replies once and ends the turn.
  *
  * Fixture-only: no production entry imports this module.
@@ -34,6 +37,7 @@ import {
   FLEET_LAUNCH_SCENARIO,
   MULTI_HOST_APPROVAL_DONE,
   MULTI_HOST_APPROVAL_SCENARIO,
+  MULTI_HOST_HELD_SCENARIO,
   MULTI_HOST_REPLY,
   MULTI_HOST_STREAM_PARTIAL,
   MULTI_HOST_STREAM_SCENARIO,
@@ -193,6 +197,17 @@ MockServerClaudeProvider.prototype.startSession = async function startSession(
             once: true,
           });
         });
+        break;
+      }
+
+      if (prompt.includes(MULTI_HOST_HELD_SCENARIO)) {
+        while (!lifetime.signal.aborted) {
+          yield assistantText(sessionId, MULTI_HOST_REPLY);
+          const more = await input.next();
+          if (more.done) break;
+          if (more.value.uuid)
+            options.onNativeInputConsumed?.(sessionId, more.value.uuid);
+        }
         break;
       }
 

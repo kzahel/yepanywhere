@@ -56,7 +56,8 @@ const hosts: FleetHostSummary[] = [
     icon: "☁️",
     label: "work-desktop",
     status: "connected",
-    health: { load1: 1.26, nproc: 24, memAvailGiB: 61.7, activeSessions: 2 },
+    // Warm idle processes count here and have no row in a live tier.
+    health: { load1: 1.26, nproc: 24, memAvailGiB: 61.7, activeSessions: 9 },
   },
   {
     serverId: GYM,
@@ -64,6 +65,7 @@ const hosts: FleetHostSummary[] = [
     icon: "🏋️",
     hostname: "gym.lan",
     status: "connected",
+    health: { load1: 0.5, memAvailGiB: 7.1, activeSessions: 0 },
     webTarget: { directUrl: "http://gym.lan:3400", relayUsername: "gym" },
   },
   {
@@ -132,15 +134,25 @@ const crossHost = () =>
     ],
   });
 
-const fleetView = (response: FleetInboxResponse | null, error?: Error) => (
+const refresh = vi.fn(async () => {});
+
+const fleetView = (
+  response: FleetInboxResponse | null,
+  error?: Error,
+  refreshing = false,
+  orderVersion = 1,
+) => (
   <I18nProvider>
     <MemoryRouter>
       <FleetInboxView
         fleet={{
           snapshot: response,
+          orderVersion,
           loading: response === null && !error,
           error: error ?? null,
           unavailable: false,
+          refresh,
+          refreshing,
         }}
       />
     </MemoryRouter>
@@ -164,26 +176,61 @@ const treeKeys = () =>
 beforeEach(() => {
   localStorage.clear();
   invalidateLocalStorageValues();
-  for (const mock of Object.values(api)) mock.mockClear();
+  for (const mock of [...Object.values(api), refresh]) mock.mockClear();
 });
 afterEach(cleanup);
 
 describe("FleetInboxView host strip", () => {
-  it("shows each server with its emoji, name, live count and telemetry", () => {
+  it("shows each server with its emoji, name, live rows and CPU load", () => {
     renderFleet(crossHost());
     const hub = within(hostChip(HUB));
     expect(hub.getByText("☁️")).toBeTruthy();
     expect(hub.getByText("work-desktop")).toBeTruthy();
-    expect(hub.getByLabelText("2 live").textContent).toBe("2");
-    expect(hub.getByText("1.3/24 · 62G")).toBeTruthy();
+    const count = hub.getByTestId("fleet-host-active");
+    expect(count.textContent).toBe("2");
+    expect(count.getAttribute("aria-label")).toBe("2 active");
+    expect(count.getAttribute("data-tooltip")).toBe("2 active");
+    expect(hub.getByText("load 1.3/24").getAttribute("title")).toBe(
+      "1-minute CPU load 1.3 across 24 cores",
+    );
     // A server with no label is named by its hostname, and one that reports
-    // no session count by its loaded live rows.
+    // no core count shows no load.
     const gym = within(hostChip(GYM));
     expect(gym.getByText("gym.lan")).toBeTruthy();
-    expect(gym.getByLabelText("1 live")).toBeTruthy();
+    expect(gym.getByRole("img", { name: "1 active" })).toBeTruthy();
+    expect(
+      hostChip(GYM).querySelector("[data-fleet-host-telemetry]"),
+    ).toBeNull();
+    expect(screen.getByTestId("fleet-host-strip").textContent).not.toMatch(
+      /\d(\.\d)?\s*G/,
+    );
     expect(screen.getByTestId("fleet-connection-summary").textContent).toBe(
       "2/3 warm · 1 reconnecting",
     );
+  });
+
+  it("counts a server's attention rows ahead of its active ones", () => {
+    const waiting = (sessionId: string) =>
+      item(GYM, sessionId, { pendingInputType: "tool-approval" });
+    const running = [
+      item(GYM, "x", { activity: "in-turn" }),
+      item(GYM, "y", { activity: "in-turn" }),
+    ];
+    const view = renderFleet(
+      snapshot({ needsAttention: [waiting("a")], active: running }),
+    );
+    const attention = () =>
+      within(hostChip(GYM)).getByTestId("fleet-host-attention");
+    expect(attention().textContent).toBe("1");
+    expect(attention().getAttribute("aria-label")).toBe(
+      "1 needs attention · 2 active",
+    );
+    view.rerender(
+      fleetView(snapshot({ needsAttention: [waiting("a"), waiting("b")] })),
+    );
+    expect(attention().getAttribute("aria-label")).toBe("2 need attention");
+    // The hub reports sessions of its own, but none is listed as live.
+    expect(within(hostChip(HUB)).queryByRole("img")).toBeNull();
   });
 
   it("marks a server that is not answering and retries only that one", async () => {
@@ -221,6 +268,28 @@ describe("FleetInboxView host strip", () => {
 });
 
 describe("FleetInboxView trees", () => {
+  it("shows rows in the feed's order, whatever their age, and refreshes", () => {
+    const aged = (first: number, second: number) =>
+      snapshot({
+        active: [
+          item(HUB, "one", { updatedAt: new Date(first).toISOString() }),
+          item(GYM, "two", { updatedAt: new Date(second).toISOString() }),
+        ],
+      });
+    const now = Date.now();
+    const view = renderFleet(aged(now, now - 1000));
+    const card = tree(`${GYM}:two`);
+    view.rerender(fleetView(aged(now, now + 1000)));
+    expect(treeKeys()).toEqual([`${HUB}:one`, `${GYM}:two`]);
+    expect(tree(`${GYM}:two`)).toBe(card);
+
+    fireEvent.click(screen.getByTestId("fleet-refresh"));
+    expect(refresh).toHaveBeenCalledOnce();
+    view.rerender(fleetView(aged(now, now + 1000), undefined, true));
+    fireEvent.click(screen.getByTestId("fleet-refresh"));
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
   it("nests sessions on other servers under the session that launched them", () => {
     renderFleet(crossHost());
     expect(
@@ -249,6 +318,52 @@ describe("FleetInboxView trees", () => {
     expect(
       within(child(`${MAC}:cached`)).getByTestId("fleet-cached").textContent,
     ).toBe("cached");
+  });
+
+  describe("when the first of a tree's running children finishes", () => {
+    const childOf = (creator: string, sessionId: string) =>
+      item(GYM, sessionId, { activity: "in-turn", ...fromHub(creator) });
+    const [a1, b, a2] = [
+      childOf("a", "a1"),
+      childOf("b", "b1"),
+      childOf("a", "a2"),
+    ];
+    const parents = {
+      [`${HUB}:a`]: item(HUB, "a"),
+      [`${HUB}:b`]: item(HUB, "b"),
+    };
+    const working = () => snapshot({ active: [a1, b, a2], parents });
+    const finished = () =>
+      snapshot({ active: [b, a2], recentActivity: [a1], parents });
+    const activeTrees = () =>
+      [
+        ...document.querySelectorAll(
+          '[data-fleet-section="active"] [data-fleet-tree]',
+        ),
+      ].map((node) => node.getAttribute("data-fleet-tree"));
+    const treeA = `${HUB}:a`;
+    const treeB = `${HUB}:b`;
+
+    it("keeps the cards in place until a refresh", () => {
+      const view = renderFleet(working());
+      expect(activeTrees()).toEqual([treeA, treeB]);
+      view.rerender(fleetView(finished()));
+      expect(activeTrees()).toEqual([treeA, treeB]);
+      // Later updates keep the held order, not the rows'.
+      view.rerender(fleetView(finished()));
+      expect(activeTrees()).toEqual([treeA, treeB]);
+      view.rerender(fleetView(finished(), undefined, false, 2));
+      expect(activeTrees()).toEqual([treeB, treeA]);
+    });
+
+    it("starts over from the rows when a filter or the layout changes", () => {
+      const view = renderFleet(working());
+      view.rerender(fleetView(finished()));
+      fireEvent.click(within(hostChip(GYM)).getByTestId("fleet-host-chip"));
+      expect(activeTrees()).toEqual([treeB, treeA]);
+      fireEvent.click(screen.getByRole("radio", { name: "Flat" }));
+      expect(activeTrees()).toEqual([`${GYM}:b1`, `${GYM}:a2`]);
+    });
   });
 
   it("links a local session in the app and a peer's in a new tab", () => {

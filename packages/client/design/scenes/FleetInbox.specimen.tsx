@@ -45,7 +45,7 @@ const hosts: FleetHostSummary[] = [
     icon: "☁️",
     label: "work-desktop",
     status: "connected",
-    health: { load1: 3.4, nproc: 24, memAvailGiB: 61.2, activeSessions: 3 },
+    health: { load1: 3.4, nproc: 24, activeSessions: 3 },
   },
   {
     serverId: MAC,
@@ -53,7 +53,7 @@ const hosts: FleetHostSummary[] = [
     icon: "🍏",
     label: "mac-mini",
     status: "connected",
-    health: { load1: 0.8, nproc: 8, memAvailGiB: 9.6, activeSessions: 1 },
+    health: { load1: 0.8, nproc: 8, activeSessions: 1 },
     webTarget: { relayUsername: "mac-mini" },
   },
   {
@@ -62,7 +62,7 @@ const hosts: FleetHostSummary[] = [
     icon: "🏋️",
     label: "gym",
     status: "connected",
-    health: { load1: 11.2, nproc: 16, memAvailGiB: 22, activeSessions: 2 },
+    health: { load1: 11.2, nproc: 16, activeSessions: 2 },
     webTarget: { directUrl: "http://gym.example:3400" },
   },
   {
@@ -185,7 +185,15 @@ export function Grouped() {
   return (
     <Frame>
       <FleetInboxView
-        fleet={{ snapshot, loading: false, error: null, unavailable: false }}
+        fleet={{
+          snapshot,
+          orderVersion: 1,
+          loading: false,
+          error: null,
+          unavailable: false,
+          refresh: async () => {},
+          refreshing: false,
+        }}
       />
     </Frame>
   );

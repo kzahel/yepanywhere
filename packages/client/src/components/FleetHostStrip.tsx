@@ -3,7 +3,10 @@ import { useState } from "react";
 import { refreshFleetPeer } from "../api/fleetInbox";
 import { useI18n } from "../i18n";
 import { fleetHostIcon, fleetHostName } from "../lib/fleetHostDisplay";
-import { isFleetHostWarm } from "../lib/fleetInboxHierarchy";
+import {
+  type FleetLiveCount,
+  isFleetHostWarm,
+} from "../lib/fleetInboxHierarchy";
 import styles from "./FleetHostStrip.module.css";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
@@ -39,29 +42,52 @@ const oneDecimal = (value: number) => (Math.round(value * 10) / 10).toString();
 
 function HostTelemetry({ host }: { host: FleetHostSummary }) {
   const { t } = useI18n();
-  const { load1, nproc, memAvailGiB } = host.health ?? {};
-  const parts = [];
-  if (load1 !== undefined && nproc !== undefined)
-    parts.push(t("fleetHostLoad", { load: oneDecimal(load1), nproc }));
-  if (memAvailGiB !== undefined)
-    parts.push(t("fleetHostMemory", { memory: Math.round(memAvailGiB) }));
-  if (parts.length === 0) return null;
+  const { load1, nproc } = host.health ?? {};
+  if (load1 === undefined || nproc === undefined) return null;
+  const load = oneDecimal(load1);
   return (
     <span
       className={styles.telemetry}
       title={
-        parts.length === 2
-          ? t("fleetHostTelemetryTooltip", {
-              load: oneDecimal(load1 ?? 0),
-              nproc: nproc ?? 0,
-              memory: oneDecimal(memAvailGiB ?? 0),
-            })
-          : undefined
+        nproc === 1
+          ? t("fleetHostLoadTooltipOne", { load })
+          : t("fleetHostLoadTooltipMany", { load, nproc })
       }
       data-fleet-host-telemetry
     >
-      {parts.join(" · ")}
+      {t("fleetHostLoad", { load, nproc })}
     </span>
+  );
+}
+
+/**
+ * The server's live Inbox rows: how many need attention, filled, or else how
+ * many are active. The tooltip gives both.
+ */
+function LiveCountBadge({ needsAttention, active }: FleetLiveCount) {
+  const { t } = useI18n();
+  const parts = [];
+  if (needsAttention === 1) parts.push(t("fleetHostAttentionOne"));
+  else if (needsAttention > 1)
+    parts.push(t("fleetHostAttentionMany", { count: needsAttention }));
+  if (active > 0) parts.push(t("fleetHostActive", { count: active }));
+  if (parts.length === 0) return null;
+  const label = parts.join(" · ");
+  return (
+    <Badge
+      shape="count"
+      size="small"
+      tone={needsAttention > 0 ? "accent" : "neutral"}
+      emphasis={needsAttention > 0 ? "solid" : "soft"}
+      role="img"
+      aria-label={label}
+      tooltip={label}
+      data-testid={
+        needsAttention > 0 ? "fleet-host-attention" : "fleet-host-active"
+      }
+    >
+      {needsAttention || active}
+    </Badge>
   );
 }
 
@@ -72,7 +98,7 @@ function HostChip({
   onSelect,
 }: {
   host: FleetHostSummary;
-  liveCount: number;
+  liveCount: FleetLiveCount | undefined;
   selected: boolean;
   onSelect: () => void;
 }) {
@@ -88,7 +114,6 @@ function HostChip({
     host.status === "connected" && host.stale
       ? t("fleetHostCached")
       : t(STATUS_LABELS[host.status]);
-  const active = host.health?.activeSessions ?? liveCount;
 
   const handleRetry = async () => {
     setRetry({ busy: true });
@@ -126,17 +151,7 @@ function HostChip({
           {fleetHostIcon(host)}
         </span>
         <span className={styles.name}>{name}</span>
-        {active > 0 && (
-          <Badge
-            shape="count"
-            size="small"
-            tone="accent"
-            role="img"
-            aria-label={t("fleetHostLiveCount", { count: active })}
-          >
-            {active}
-          </Badge>
-        )}
+        {liveCount && <LiveCountBadge {...liveCount} />}
         {warm && <HostTelemetry host={host} />}
         <span
           className={`${styles.dot} ${DOT_CLASSES[state] ?? ""}`}
@@ -178,8 +193,8 @@ export function FleetHostStrip({
   onSelect,
 }: {
   hosts: readonly FleetHostSummary[];
-  /** Live rows per server, for a server that reports no session count. */
-  liveCounts: ReadonlyMap<string, number>;
+  /** Loaded live rows per server; a server without any is absent. */
+  liveCounts: ReadonlyMap<string, FleetLiveCount>;
   /** The server filtered to; undefined shows every server. */
   selected: string | undefined;
   onSelect: (serverId: string | undefined) => void;
@@ -206,7 +221,7 @@ export function FleetHostStrip({
         <HostChip
           key={host.serverId}
           host={host}
-          liveCount={liveCounts.get(host.serverId) ?? 0}
+          liveCount={liveCounts.get(host.serverId)}
           selected={selected === host.serverId}
           onSelect={() => onSelect(host.serverId)}
         />

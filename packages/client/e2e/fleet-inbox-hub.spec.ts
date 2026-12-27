@@ -13,6 +13,7 @@ import {
   FLEET_LAUNCH_SCENARIO,
   MULTI_HOST_APPROVAL_DONE,
   MULTI_HOST_APPROVAL_SCENARIO,
+  MULTI_HOST_HELD_SCENARIO,
   MULTI_HOST_REPLY,
 } from "./support/multi-host-scenarios.js";
 import { recordUiCapture } from "./support/ui-capture.js";
@@ -271,7 +272,11 @@ test("one relay socket carries the Hub tree and both external session links", as
     const status = chip(page, host);
     await expect(status).toHaveAttribute("data-fleet-host-status", "connected");
     await expect(status).toContainText(host.icon);
-    await expect(status.getByRole("img", { name: "1 live" })).toBeVisible();
+    // Its sessions have finished: their warm processes are not live rows.
+    await expect(status.getByRole("img")).toHaveCount(0);
+    await expect(status.locator("[data-fleet-host-telemetry]")).toHaveText(
+      /^load \d+(\.\d)?\/\d+$/,
+    );
     await expect(tree(page).getByTestId("fleet-host-spread")).toContainText(
       host.icon,
     );
@@ -347,6 +352,8 @@ test("a live Worker B approval moves the tree into and out of Needs Attention", 
   await expect(pending.getByTestId("fleet-approve")).toBeVisible();
   await expect(pending.getByTestId("fleet-deny")).toBeVisible();
   await expect(child(direct, b).getByTestId("fleet-approve")).toBeVisible();
+  const waiting = chip(page, b).getByRole("img", { name: "1 needs attention" });
+  await expect(waiting).toHaveText("1");
   await recordUiCapture(page, "fleet-approval");
   if (process.env.YEP_E2E_UI_CAPTURE_DIR) {
     await page.setViewportSize({ width: 1000, height: 600 });
@@ -360,6 +367,7 @@ test("a live Worker B approval moves the tree into and out of Needs Attention", 
     .poll(async () => JSON.stringify((await b.api(sessionPath(b))).messages))
     .toContain(MULTI_HOST_APPROVAL_DONE);
   await expect(attention.getByTestId("fleet-tree")).toHaveCount(0);
+  await expect(waiting).toHaveCount(0);
   await expect(tree(page).getByTestId("fleet-host-spread")).toBeVisible();
   await expect(direct.getByTestId("fleet-approval")).toHaveCount(0);
   await expect(tree(direct).getByTestId("fleet-host-spread")).toBeVisible();
@@ -425,4 +433,123 @@ test("Worker A stays cached through an outage and automatically rejoins", async 
   await expect(child(page, a)).toBeVisible();
   await expect(cached).toHaveCount(0);
   assertHubOnly();
+});
+
+test("rows and scroll position hold still while Active sessions update", async ({
+  page,
+  remotePreviewURL,
+}) => {
+  const held: string[] = [];
+  const serverOrder = async () => {
+    const { active }: FleetInboxResponse = await hub.api("/fleet/inbox");
+    return active.map((row) => `${row.serverId}:${row.sessionId}`);
+  };
+  try {
+    for (let n = 1; n <= 8; n += 1) {
+      const { sessionId } = await hub.api(
+        `/projects/${harness.projectId}/session-creations`,
+        {
+          requestId: randomUUID(),
+          provider: "claude",
+          message: `${MULTI_HOST_HELD_SCENARIO} Task ${n}`,
+        },
+      );
+      held.push(sessionId);
+    }
+    await expect.poll(async () => (await serverOrder()).length).toBe(8);
+
+    await openHub(page, remotePreviewURL);
+    await page.setViewportSize({ width: 1280, height: 480 });
+    const rows = page.locator(
+      '[data-fleet-section="active"] [data-testid="fleet-tree"]',
+    );
+    const shownOrder = () =>
+      rows.evaluateAll((nodes) =>
+        nodes.map((node) => node.getAttribute("data-fleet-tree")),
+      );
+    await expect(rows).toHaveCount(8);
+    await expect(
+      chip(page, hub).getByRole("img", { name: "8 active" }),
+    ).toHaveText("8");
+    const before = await shownOrder();
+
+    // Scroll down to the last row, well short of the end of the page.
+    const scroller = page.getByTestId("fleet-inbox");
+    const last = before.at(-1)!;
+    const { scrollTop, room } = await scroller.evaluate((element, key) => {
+      // `scrollIntoView` would shift the clipped containers around it too.
+      const row = element.querySelector(`[data-fleet-tree="${key}"]`)!;
+      element.scrollTop +=
+        row.getBoundingClientRect().top -
+        element.getBoundingClientRect().top -
+        element.clientHeight / 2;
+      const { scrollTop, scrollHeight, clientHeight } = element;
+      return { scrollTop, room: scrollHeight - clientHeight - scrollTop };
+    }, last);
+    expect(scrollTop).toBeGreaterThan(100);
+    expect(room).toBeGreaterThan(100);
+    /** The offset and where the Active rows start, once scrolling settles. */
+    const position = () =>
+      scroller.evaluate(async (element) => {
+        // The browser adjusts an anchored offset as it renders a frame.
+        for (let frame = 0; frame < 3; frame += 1)
+          await new Promise(requestAnimationFrame);
+        const active = element.querySelector('[data-fleet-section="active"]')!;
+        return {
+          scrollTop: element.scrollTop,
+          activeTop:
+            active.getBoundingClientRect().top -
+            element.getBoundingClientRect().top,
+        };
+      });
+    const start = await position();
+
+    // A tree opens in Needs Attention above the visible rows, then leaves.
+    const attention = page.locator(
+      '[data-fleet-section="needsAttention"] [data-testid="fleet-tree"]',
+    );
+    await b.api(`/sessions/${b.sessionId}/messages`, {
+      message: MULTI_HOST_APPROVAL_SCENARIO,
+      mode: "default",
+    });
+    await expect(attention).toHaveCount(1);
+    const pushed = await position();
+    expect(pushed.scrollTop).toBe(scrollTop);
+    expect(pushed.activeTop).toBeGreaterThan(start.activeTop + 50);
+    const { needsAttention }: FleetInboxResponse =
+      await hub.api("/fleet/inbox");
+    const requestId = needsAttention[0]?.pendingRequestId;
+    await hub.api(
+      `/fleet/servers/${b.id}/sessions/${b.sessionId}/requests/${requestId}/response`,
+      { response: "approve" },
+    );
+    await expect(attention).toHaveCount(0);
+    expect(await position()).toEqual(start);
+
+    // Make the last two rows the newest.
+    for (const key of [before.at(-2)!, last]) {
+      const id = key.slice(hub.id.length + 1);
+      await hub.api(`/sessions/${id}/messages`, { message: "Go on" });
+      await expect.poll(async () => (await serverOrder())[0]).toBe(key);
+    }
+    // The new title shows that the page has read past the new order.
+    await hub.api(
+      `/sessions/${last.slice(hub.id.length + 1)}/metadata`,
+      { title: "Newest work" },
+      "PUT",
+    );
+    await expect(rows.last()).toContainText("Newest work");
+    expect(await shownOrder()).toEqual(before);
+    expect(await position()).toEqual(start);
+    await recordUiCapture(page, "fleet-scrolled");
+
+    await page.getByTestId("fleet-refresh").click();
+    await expect(rows.first()).toContainText("Newest work");
+    expect(await shownOrder()).toEqual(await serverOrder());
+    await recordUiCapture(page, "fleet-refreshed");
+  } finally {
+    await Promise.all(
+      held.map((id) => hub.api(`/sessions/${id}/terminate`, {})),
+    );
+  }
 });
