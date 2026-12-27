@@ -3,6 +3,7 @@ import {
   appendFile,
   mkdir,
   mkdtemp,
+  readFile,
   realpath,
   rename,
   stat,
@@ -11,7 +12,9 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { zstdCompressSync } from "node:zlib";
 import { expect, it, vi } from "vitest";
+import { canonicalizeProjectPath } from "../../src/projects/paths.js";
 import { ProjectScanner } from "../../src/projects/scanner.js";
 import { RetainedSessionCollections } from "../../src/services/RetainedSessionCollections.js";
 import { sameCodexArrival } from "../../src/sessions/catalog-adapters/codex-catalog-arrival.js";
@@ -28,7 +31,8 @@ import {
   openTestDiscoveryDatabase,
 } from "../utils/session-metadata-database.js";
 
-it("matches cold discovery for new threads in a shared date directory and defers competing rollouts to discovery", async () => {
+/** A Codex store, and collections that catalog it while files arrive. */
+async function codexStore() {
   const root = await realpath(await mkdtemp(join(tmpdir(), "codex-catalog-")));
   const sessionsDir = join(root, "sessions");
   const day = join(sessionsDir, "2026", "11", "27");
@@ -41,7 +45,12 @@ it("matches cold discovery for new threads in a shared date directory and defers
     epoch: () => 1,
   });
   const close: (() => Promise<void>)[] = [];
-  async function write(cwd: string, minute: number, id = randomUUID()) {
+  async function write(
+    cwd: string,
+    minute: number,
+    id: string = randomUUID(),
+    subagentOf?: string,
+  ) {
     const timestamp = `2026-11-27T09:${String(minute).padStart(2, "0")}:00`;
     const file = join(
       day,
@@ -52,28 +61,29 @@ it("matches cold discovery for new threads in a shared date directory and defers
       JSON.stringify({
         type: "session_meta",
         timestamp,
-        payload: { id, cwd, timestamp },
+        payload: {
+          id,
+          cwd,
+          timestamp,
+          ...(subagentOf && {
+            source: {
+              subagent: { thread_spawn: { parent_thread_id: subagentOf } },
+            },
+          }),
+        },
       }) + "\n",
     );
-    bus.emit({
-      type: "file-change",
-      path: file,
-      relativePath: file,
-      provider: "codex",
-      fileType: "session",
-      changeType: "create",
-      timestamp,
-    });
+    changed(file, "create");
     return { id, file };
   }
-  function changed(file: string) {
+  function changed(file: string, changeType: "create" | "modify" = "modify") {
     bus.emit({
       type: "file-change",
       path: file,
       relativePath: file,
       provider: "codex",
       fileType: "session",
-      changeType: "modify",
+      changeType,
       timestamp: new Date().toISOString(),
     });
   }
@@ -103,8 +113,38 @@ it("matches cold discovery for new threads in a shared date directory and defers
     });
     return { collections, scan };
   }
+  const rows = async (owner: RetainedSessionCollections) =>
+    [...(await owner.readPublishedRows()).rows].sort((a, b) =>
+      a.sessionId.localeCompare(b.sessionId),
+    );
+  async function dispose() {
+    vi.restoreAllMocks();
+    release();
+    for (const dispose of close.reverse()) await dispose();
+    codexSharedScanCache.delete(sessionsDir);
+    closeTestDiscoveryDatabases();
+    await rm(root, { recursive: true, force: true });
+  }
+  await mkdir(day, { recursive: true });
+  return {
+    root,
+    sessionsDir,
+    first,
+    second,
+    close,
+    write,
+    changed,
+    owner,
+    rows,
+    dispose,
+  };
+}
+
+it("matches cold discovery for new threads in a shared date directory and defers competing rollouts to discovery", async () => {
+  const store = await codexStore();
+  const { root, sessionsDir, first, second, close } = store;
+  const { write, changed, owner, rows } = store;
   try {
-    await mkdir(day, { recursive: true });
     await write(first, 1);
     await write(second, 2);
     const { collections, scan } = owner("incremental");
@@ -113,10 +153,6 @@ it("matches cold discovery for new threads in a shared date directory and defers
     const a = await write(first, 3),
       b = await write(second, 4);
     await collections.refresh();
-    const rows = async (owner: RetainedSessionCollections) =>
-      [...(await owner.readPublishedRows()).rows].sort((a, b) =>
-        a.sessionId.localeCompare(b.sessionId),
-      );
     const partial = await rows(collections);
     expect(partial).toHaveLength(4);
     for (const [file, project] of [
@@ -124,7 +160,7 @@ it("matches cold discovery for new threads in a shared date directory and defers
       [b, second],
     ] as const)
       expect(partial.find((row) => row.sessionId === file.id)).toMatchObject({
-        projectPath: project,
+        projectPath: canonicalizeProjectPath(project),
         location: { kind: "file", path: file.file },
       });
     expect(scan).toHaveBeenCalledTimes(1);
@@ -183,7 +219,7 @@ it("matches cold discovery for new threads in a shared date directory and defers
         expect(
           (await rows(collections)).find((r) => r.sessionId === live.id),
         ).toMatchObject({
-          projectPath: second,
+          projectPath: canonicalizeProjectPath(second),
           sourceVersion: expect.stringMatching(/^unsettled:/),
         });
         duringPath.mockRestore();
@@ -213,7 +249,7 @@ it("matches cold discovery for new threads in a shared date directory and defers
     expect(
       (await rows(collections)).find((row) => row.sessionId === a.id),
     ).toMatchObject({
-      projectPath: second,
+      projectPath: canonicalizeProjectPath(second),
       location: { kind: "file", path: replacement.file },
     });
     // A completely new logical thread with two physical candidates in one
@@ -225,7 +261,7 @@ it("matches cold discovery for new threads in a shared date directory and defers
     expect(
       (await rows(collections)).find((row) => row.sessionId === earlier.id),
     ).toMatchObject({
-      projectPath: first,
+      projectPath: canonicalizeProjectPath(first),
       location: { kind: "file", path: later.file },
     });
 
@@ -235,7 +271,7 @@ it("matches cold discovery for new threads in a shared date directory and defers
     expect(
       (await rows(collections)).find((r) => r.sessionId === unknown.id)
         ?.projectPath,
-    ).toBe(join(root, "previously unseen"));
+    ).toBe(canonicalizeProjectPath(join(root, "previously unseen")));
     const child = await write(first, 15);
     await writeFile(
       child.file,
@@ -249,7 +285,7 @@ it("matches cold discovery for new threads in a shared date directory and defers
       }) + "\n",
     );
     await collections.refresh();
-    expect(scan).toHaveBeenCalledTimes(5);
+    expect(scan).toHaveBeenCalledTimes(4);
     expect(
       (await rows(collections)).some((r) => r.sessionId === child.id),
     ).toBe(false);
@@ -261,20 +297,76 @@ it("matches cold discovery for new threads in a shared date directory and defers
     );
     const returned = await write(first, 16, b.id);
     await collections.refresh();
-    expect(scan).toHaveBeenCalledTimes(6);
+    expect(scan).toHaveBeenCalledTimes(5);
     expect(
       (await rows(collections)).find((r) => r.sessionId === b.id),
     ).toMatchObject({
-      projectPath: first,
+      projectPath: canonicalizeProjectPath(first),
       location: { kind: "file", path: returned.file },
     });
   } finally {
-    vi.restoreAllMocks();
-    release();
-    for (const dispose of close.reverse()) await dispose();
-    codexSharedScanCache.delete(sessionsDir);
-    closeTestDiscoveryDatabases();
-    await rm(root, { recursive: true, force: true });
+    await store.dispose();
+  }
+});
+
+/** With no native index, discovery elects the newer rollout and hides both. */
+it.each([
+  { order: ["subagent", "root"], batches: 1, coldIndex: false },
+  { order: ["root", "subagent"], batches: 1, coldIndex: false },
+  { order: ["subagent", "root"], batches: 2, coldIndex: false },
+  { order: ["root", "subagent"], batches: 2, coldIndex: false },
+  { order: ["root", "subagent"], batches: 2, coldIndex: true },
+])(
+  "leaves a thread's older root and newer subagent rollouts to discovery: $order, batches: $batches, cold index: $coldIndex",
+  async ({ order, batches, coldIndex }) => {
+    const store = await codexStore();
+    const { sessionsDir, first, write, owner, rows } = store;
+    try {
+      const parent = await write(first, 1);
+      const { collections, scan } = owner("incremental");
+      await collections.refresh();
+      const id = randomUUID();
+      for (const [index, kind] of order.entries()) {
+        if (kind === "root") await write(first, 2, id);
+        else await write(first, 3, id, parent.id);
+        if (index > 0 || batches === 1) continue;
+        await collections.refresh();
+        // Alone, either one is settled without discovery.
+        expect(scan).toHaveBeenCalledTimes(1);
+        expect(await rows(collections)).toHaveLength(kind === "root" ? 2 : 1);
+        if (coldIndex) codexSharedScanCache.delete(sessionsDir);
+      }
+      await collections.refresh();
+      expect(scan).toHaveBeenCalledTimes(2);
+      const incremental = await rows(collections);
+      expect(incremental.map((row) => row.sessionId)).toEqual([parent.id]);
+      codexSharedScanCache.delete(sessionsDir);
+      const cold = owner("cold").collections;
+      await cold.refresh();
+      expect(await rows(cold)).toEqual(incremental);
+    } finally {
+      await store.dispose();
+    }
+  },
+);
+
+it("takes a subagent's plain and compressed files in one batch for one rollout", async () => {
+  const store = await codexStore();
+  const { first, write, changed, owner, rows } = store;
+  try {
+    const parent = await write(first, 1);
+    const { collections, scan } = owner("incremental");
+    await collections.refresh();
+    const child = await write(first, 2, randomUUID(), parent.id);
+    const compressed = `${child.file}.zst`;
+    await writeFile(compressed, zstdCompressSync(await readFile(child.file)));
+    await rm(child.file);
+    changed(compressed, "create");
+    await collections.refresh();
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(await rows(collections)).toHaveLength(1);
+  } finally {
+    await store.dispose();
   }
 });
 

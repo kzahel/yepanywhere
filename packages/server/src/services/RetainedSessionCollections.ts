@@ -684,6 +684,8 @@ export class RetainedSessionCollections {
               this.catalog.fileStoreProject(family, store),
             newCodexSessionProject: (store, projectKey, id) =>
               this.catalog.newCodexSessionProject(store, projectKey, id),
+            hasCodexSession: (store, id) =>
+              this.catalog.hasCodexSession(store, id),
             readAllRows: async () => (await this.catalog.readRows()).rows,
           }
         : undefined,

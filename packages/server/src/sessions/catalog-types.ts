@@ -125,5 +125,7 @@ export interface CatalogFileLookup {
     projectKey: string,
     sessionId: string,
   ): Readonly<SessionCatalogRow> | undefined;
+  /** Whether a published row lists this thread, wherever its rollout is. */
+  hasCodexSession(store: string, sessionId: string): boolean;
   readAllRows(): Promise<readonly Readonly<SessionCatalogRow>[]>;
 }

@@ -8,7 +8,7 @@ import {
 } from "./project-discovery-observation.js";
 import type { CodexSessionScanner } from "./codex-scanner.js";
 import { stat } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, isAbsolute, relative, sep } from "node:path";
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import type { SqliteDatabase, SqliteStatement } from "../storage/sqlite.js";
 import type { Project } from "../supervisor/types.js";
@@ -16,7 +16,6 @@ import type { EventBus, FileChangeEvent } from "../watcher/EventBus.js";
 import { readCodexRolloutMetadata } from "../sessions/codex-discovery.js";
 import { catalogFileVersion } from "../sessions/catalog-adapters/row.js";
 import {
-  canonicalizeProjectPath,
   decodeProjectId,
   getProjectIdentityKey,
   readCwdFromSessionFile,
@@ -379,16 +378,18 @@ export class ProjectDiscoveryFacts {
       // shape with a session, and is written for as long as it runs. Its
       // writes say nothing about project membership; rejecting each one
       // revoked every scanner cache every few seconds. A session that is new
-      // or duplicated still re-enters discovery.
+      // or duplicated still re-enters discovery. Claude's subagent files are
+      // told apart by where they are.
       if (
         rows.length === 0 &&
-        event.provider === "codex" &&
-        (
-          await readCodexRolloutMetadata({
-            sessionsDir: this.options.codexSessionsDir,
-            filePath: event.path,
-          })
-        )?.isSubagent
+        (event.provider === "claude"
+          ? isBelowClaudeSessions(this.options.scope().claude, event.path)
+          : (
+              await readCodexRolloutMetadata({
+                sessionsDir: this.options.codexSessionsDir,
+                filePath: event.path,
+              })
+            )?.isSubagent)
       )
         return undefined;
       return false;
@@ -420,9 +421,11 @@ export class ProjectDiscoveryFacts {
         : native?.cwd;
     // Path-variant elections, worktree/native-directory ambiguity and changed
     // metadata stay with complete discovery, including same-inode rewrites.
+    // A project lists one spelling of its folder, and on Windows its sessions
+    // may each record another, so this compares the folder and not its spelling.
     if (
       !cwd ||
-      canonicalizeProjectPath(cwd) !== project.path ||
+      getProjectIdentityKey(cwd) !== row.project_key ||
       native?.isSubagent
     )
       return false;
@@ -451,6 +454,17 @@ export class ProjectDiscoveryFacts {
     await this.work;
     this.observation = undefined;
   }
+}
+
+/**
+ * Whether this is deeper than the sessions Claude discovery lists, which are
+ * directly in a project's folder, itself possibly in one named after a host.
+ */
+function isBelowClaudeSessions(projectsDir: string, path: string): boolean {
+  const child = relative(projectsDir, path);
+  const parts = child.split(sep);
+  if (parts[0] === ".." || isAbsolute(child)) return false;
+  return parts.length > (/^(-|[a-zA-Z]--)/.test(parts[0]!) ? 2 : 3);
 }
 
 /** Identity lookup shared by the legacy snapshot and SQL point-read consumer. */

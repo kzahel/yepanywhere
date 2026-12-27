@@ -9,7 +9,10 @@ import {
   sameCodexArrival,
   type AddedFile,
 } from "./codex-catalog-arrival.js";
-import { getCodexRolloutActivityTimeMs } from "../../utils/codexRolloutFiles.js";
+import {
+  getCodexRolloutActivityTimeMs,
+  plainCodexRolloutPath,
+} from "../../utils/codexRolloutFiles.js";
 import { buildProviderProjectCatalog } from "../../routes/provider-catalog.js";
 import {
   providerResolutionDeps,
@@ -228,18 +231,21 @@ async function refreshChangedRows(
   const locatePath =
     deps.codexSessionsDir &&
     createCodexRolloutPathMapper(deps.codexSessionsDir);
-  const newThreads = new Set<string>();
+  /** Every Codex thread new in this batch, with its one rollout. */
+  const newThreads = new Map<string, string>();
   let claudeStores: ReturnType<typeof claudeStoreProjects> | undefined;
+  const claudeStoreProject = (directory: string) => {
+    if (lookup) return lookup.fileStoreProject("claude", directory);
+    claudeStores ??= claudeStoreProjects(previousRows);
+    return claudeStores.get(directory);
+  };
   for (const path of changedPaths) {
     signal.throwIfAborted();
     if (knownPaths.has(path)) continue;
-    if (!lookup) claudeStores ??= claudeStoreProjects(previousRows);
     const name = basename(path);
     const sibling =
       name.endsWith(".jsonl") && !name.startsWith("agent-")
-        ? lookup
-          ? lookup.fileStoreProject("claude", dirname(path))
-          : claudeStores!.get(dirname(path))
+        ? claudeStoreProject(dirname(path))
         : undefined;
     if (sibling) {
       added.push({
@@ -249,6 +255,8 @@ async function refreshChangedRows(
       });
       continue;
     }
+    // Discovery lists a store's own files only, and no `agent-` transcript.
+    if (isInsideStore(path, claudeStoreProject)) continue;
     if (
       !lookup ||
       !locatePath ||
@@ -263,9 +271,14 @@ async function refreshChangedRows(
       deps.scanner,
       locatePath,
     );
-    if (!file || newThreads.has(file.sessionId)) return undefined;
-    newThreads.add(file.sessionId);
-    added.push(file);
+    if (!file) return undefined;
+    // A subagent's rollout competes too, in whichever order they are read. Its
+    // plain and compressed files are one rollout.
+    const rollout = plainCodexRolloutPath(file.filePath);
+    if ((newThreads.get(file.sessionId) ?? rollout) !== rollout)
+      return undefined;
+    newThreads.set(file.sessionId, rollout);
+    if (!("kind" in file)) added.push(file);
   }
   const rows: SessionCatalogRow[] = [];
   const resolution = providerResolutionDeps(deps);
@@ -352,6 +365,16 @@ async function refreshChangedRows(
       ),
     }),
   }));
+}
+
+/** Whether any folder above this path is a store `storeProject` knows. */
+function isInsideStore(
+  path: string,
+  storeProject: (directory: string) => unknown,
+): boolean {
+  for (let at = dirname(path); at !== dirname(at); at = dirname(at))
+    if (storeProject(at)) return true;
+  return false;
 }
 
 /**

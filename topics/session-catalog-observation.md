@@ -436,7 +436,9 @@ file identity qualify an update to the affected project activity only. Native
 counts/path choices remain those established by discovery. Claude activity is
 directory mtime; Codex activity is rollout activity. Missing/ambiguous membership,
 creation/deletion/replacement/truncation, changed cwd and path elections retain
-complete discovery. See [implementation and evidence](../docs/research/190-project-discovery-facts.md).
+complete discovery. A changed cwd is another folder: on Windows, sessions of one
+project may record its folder in different letter case, and an append to any of
+them is an ordinary one. See [implementation and evidence](../docs/research/190-project-discovery-facts.md).
 
 Complete-read freshness requires uninterrupted exact-root observer epochs
 captured before enumeration. Capture precedes the cache-reuse decision; prior
@@ -1188,7 +1190,12 @@ empty or unrecognized stores conservatively rediscover. A new plain Codex
 rollout can join an existing Codex project when its canonical root, header,
 thread key, reader location and visible project election agree. Its date
 directory supplies no project identity. Replacement, competing rollouts and
-uncertain membership retain discovery. [Qualification](../docs/research/190-mixed-provider-navigation-audit.md#bounded-acceptance-of-a-new-codex-rollout)
+uncertain membership retain discovery. A Codex subagent's rollout, plain or
+compressed, and any file below a Claude store's own sessions are never
+catalogued, so their writes change no row and start no discovery. A subagent's
+rollout still competes for its thread: with a published row, a known root
+rollout, or another new rollout of that thread, in any order, it goes to
+discovery. [Qualification](../docs/research/190-mixed-provider-navigation-audit.md#bounded-acceptance-of-a-new-codex-rollout)
 
 Known changed files do not read/yield unchanged native rows. The optional Codex
 question pass inspects changed rows; unarchiving explicitly reconsiders that

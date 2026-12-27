@@ -17,34 +17,61 @@ export interface AddedFile {
   initialStat?: Stats;
 }
 
+/** A subagent's rollout: discovery lists none, so its writes change no row. */
+export interface UncataloguedFile {
+  kind: "uncatalogued";
+  filePath: string;
+  sessionId: string;
+}
+
+/**
+ * A rollout no catalog row names. Undefined leaves an unreadable, competing or
+ * otherwise uncertain file to complete discovery. The caller compares the
+ * files of one batch, by thread.
+ */
 export async function newCodexFile(
   store: string,
   filePath: string,
   lookup: CatalogFileLookup,
   scanner: ProjectScanner,
   locatePath: ReturnType<typeof createCodexRolloutPathMapper>,
-): Promise<AddedFile | undefined> {
+): Promise<AddedFile | UncataloguedFile | undefined> {
   const id = getCodexRolloutFileIdentity(filePath);
-  if (
-    !id?.timestamp ||
-    id.rolloutId !== id.threadId ||
-    !filePath.endsWith(".jsonl")
-  )
-    return;
+  if (!id) return;
   const root = codexRootFileIndex(store);
   const read = root.readVersion();
   const located = await locatePath(filePath);
-  if (located.kind !== "active" || located.path !== filePath) return;
+  if (located.kind !== "active") return;
   try {
-    const initialStat = await stat(filePath);
+    const initialStat = await stat(located.path);
+    // Compression replaces a plain rollout with one of the same header.
     const meta = await readCodexSessionFile({
       sessionsDir: store,
-      filePath,
+      filePath: located.path,
     });
+    if (!meta || meta.id !== id.threadId) return;
+    if (meta.isSubagent) {
+      // A thread that is also a session's is elected by complete discovery.
+      // The index may be cold, so the published rows are asked as well.
+      const known = root.getSession(meta.id);
+      if (
+        (known && !known.isSubagent) ||
+        lookup.hasCodexSession(store, meta.id) ||
+        // Remembered, so that a root rollout arriving later competes with it.
+        !root.observePoints([meta], read)
+      )
+        return;
+      return {
+        kind: "uncatalogued",
+        filePath: located.path,
+        sessionId: meta.id,
+      };
+    }
     if (
-      !meta ||
-      meta.id !== id.threadId ||
-      meta.isSubagent ||
+      !id.timestamp ||
+      id.rolloutId !== id.threadId ||
+      !filePath.endsWith(".jsonl") ||
+      located.path !== filePath ||
       !isAbsolute(meta.cwd)
     )
       return;

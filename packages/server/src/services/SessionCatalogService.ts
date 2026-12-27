@@ -552,6 +552,9 @@ export class SessionCatalogService {
       sql.newCodexSessionProject(store, projectKey, sessionId),
     );
   }
+  hasCodexSession(store: string, sessionId: string) {
+    return this.withStore((sql) => sql.hasCodexSession(store, sessionId));
+  }
   private scopedRows(
     kind: "path" | "native" | "questions" | "project" | "store",
     value: string,

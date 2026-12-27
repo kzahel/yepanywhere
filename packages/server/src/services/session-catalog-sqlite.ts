@@ -247,6 +247,11 @@ export class SessionCatalogSqliteStore {
       );
     return c && rowFromColumns(c);
   }
+  hasCodexSession(store: string, sessionId: string): boolean {
+    return !!this.query(
+      "SELECT 1 FROM session_catalog WHERE family='codex' AND store_key=? AND native_id=? AND deleted=0",
+    ).get(store, sessionId);
+  }
   readProjectFacts(stores: readonly SessionCatalogSqliteSource[]) {
     return this.query(`SELECT c.project_key,c.family,COUNT(*) AS members,MAX(c.updated_at) AS latest,
       (SELECT project_path FROM session_catalog first WHERE first.deleted=0 AND first.project_key=c.project_key
