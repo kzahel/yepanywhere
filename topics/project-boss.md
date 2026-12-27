@@ -57,11 +57,11 @@ the roster), sessions added, sessions removed, news of its sessions, no longer
 boss. No skill has to
 be installed. The first prompt also says how to read what a session is about and
 how to start a session the user can open and type in. The default start prompt
-explains how to triage news. Later digests carry a one-line reminder to check
-the ends of conversations and report what needs the user first.
-Custom prompts replace their respective defaults. If you customize the start
-prompt and use the default news reminder, include any triage rules you want
-the boss to follow in your start prompt.
+explains how to triage news (including staying silent when the user is clearly
+already active in an over-reporting session). Later digests carry only a light
+one-line reminder. Custom prompts replace their respective defaults. If you
+customize the start prompt and use the default news reminder, include any
+triage rules you want the boss to follow in your start prompt.
 
 **How it reaches other sessions** is written by YA for that one session, where
 the prompt says `{{api}}` (`agent-api/command-instructions.ts`), so that what

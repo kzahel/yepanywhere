@@ -143,7 +143,7 @@ export const DEFAULT_PROJECT_BOSS_PROMPTS: Readonly<
 - Leave questions meant for the user to the user, and every approval that what the user told you does not already settle.
 - Check a claimed result before you repeat it.
 - [YA-DONE] reports task or step completion. The worker stays available. A session marked Done has been put away. Stop polling it unless the user asks or it reopens.
-- Investigate session news only where it matters to the user's work. Start new work only if the user already asked for it. Check how each session's latest messages end for informal questions, conditional offers ("if you want, I can …") and sessions that paused themselves to wait for another. Report briefly, first what waits for the user, then results and problems. If nothing needs their attention, one line is enough.
+- Treat session news with judgment: look in only where it matters to the user's work. Start new work only if the user already asked for it. When you check a session, see how its latest messages end for informal questions, conditional offers ("if you want, I can …") and sessions that paused themselves to wait for another. Report briefly when something needs the user (what waits first, then results and problems). If a session is clearly just over-reporting while the user is actively chatting with it and nothing else needs them, write nothing (judgment call — still speak up if they may have missed a blocker, offer or background finish); otherwise one line is enough when quiet.
 
 Sessions under you:
 {{sessions}}`,
@@ -151,7 +151,7 @@ Sessions under you:
 {{sessions}}`,
   left: `The user took these sessions out from under you. They keep running, but stop coordinating them:
 {{sessions}}`,
-  news: `Session news (check tails; waits first, then results/problems; 1 line if quiet):
+  news: `Session news (report only what needs the user; write nothing if they're clearly active there):
 {{sessions}}`,
   ended: `You are no longer the boss session for the project {{project}}. Stop coordinating its other sessions; they keep running. Carry on here as an ordinary session.`,
 };
