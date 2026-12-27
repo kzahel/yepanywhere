@@ -238,6 +238,11 @@ describe("isolated v0 application and HTTP reads", () => {
     const schema = await (await app.request("/v0/schema")).json();
     expect(schema).toEqual(apiSchema());
     expect(
+      schema.paths["/v0/servers/{serverId}/help"].get.parameters.map(
+        (p: { name: string }) => p.name,
+      ),
+    ).toEqual(expect.arrayContaining(["operation", "topic"]));
+    expect(
       schema.paths["/v0/servers/{serverId}/providers"].get.parameters.map(
         (p: { name: string }) => p.name,
       ),
@@ -285,7 +290,11 @@ describe("isolated v0 application and HTTP reads", () => {
     const sessionsPath = operationDocumentation.sessions.example
       .replace("{serverId}", root.serverId)
       .replace("{projectId}", encodeURIComponent(project.id));
-    expect(help).toContain(operationDocumentation.sessions.example);
+    const guide = await app.request(`${root.help}?topic=sessions`);
+    expect(guide.headers.get("content-type")).toContain("text/markdown");
+    expect(await guide.text()).toContain(
+      operationDocumentation.sessions.example,
+    );
     const first = await (await app.request(sessionsPath)).json();
     const next = await (
       await app.request(`${sessionsPath}&cursor=${first.nextCursor}`)

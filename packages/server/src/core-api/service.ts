@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { readApiInbox } from "./inbox.js";
 import { SessionMetadataRequests } from "./session-metadata-requests.js";
 import { backingStoreSchema, type ApiBackingStore } from "./backing-store.js";
@@ -53,6 +54,7 @@ import {
   unambiguousSessions,
 } from "./session-visibility.js";
 import type { CoreApiSources } from "./sources.js";
+import { helpTopicQuery, helpTopics, type HelpTopic } from "./documentation.js";
 import {
   API_REVISION,
   apiHelp,
@@ -130,6 +132,31 @@ function parseCommonQuery(
     );
   return parsed.data;
 }
+
+/** The topic guide asked for; every other operation refuses the parameter. */
+function parseHelpTopic(
+  operation: Operation,
+  query: ApiReadInput["query"],
+): HelpTopic | undefined {
+  const parsed = z.object({ topic: helpTopicQuery }).safeParse(query ?? {});
+  const topic = parsed.data?.topic;
+  if (!parsed.success || (topic && !isHelpOperation(operation)))
+    throw new CoreApiError(
+      "invalid_request",
+      `topic is only supported for help: ${helpTopics.join(", ")}`,
+      400,
+    );
+  if (topic && query?.operation)
+    throw new CoreApiError(
+      "invalid_request",
+      "Pass either operation or topic, not both",
+      400,
+    );
+  return topic;
+}
+
+const isHelpOperation = (operation: Operation) =>
+  operation === "help" || operation === "targetHelp";
 
 /** Those with the asked label, newest first. */
 function listedSessions(items: ApiSession[], { label }: PageQuery) {
@@ -372,6 +399,7 @@ export class CoreApi {
           `${filter} is only supported for the session catalog`,
           400,
         );
+    const topic = parseHelpTopic(operation, input.query);
     if (isScheduleOperation(operation))
       return this.handleSchedule(operation, caller, input);
     if (operation === "inbox" || operation === "followInbox")
@@ -396,9 +424,9 @@ export class CoreApi {
           servers: "/v0/servers",
         };
       case "targetHelp":
-        return apiHelp(selected, this.serverId);
+        return apiHelp(selected, this.serverId, topic);
       case "help":
-        return apiHelp(selected);
+        return apiHelp(selected, undefined, topic);
       case "targetSchema":
       case "schema":
         return apiSchema(Boolean(input.launch), selected);
