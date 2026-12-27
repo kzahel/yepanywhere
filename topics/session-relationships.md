@@ -636,6 +636,14 @@ Fleet Inbox or a capability, and limited users see neither.
 
 ### Sidebar nesting for created sessions
 
+The composer rail lists a session's created sessions together with its native
+subagents. The browser-local, default-off setting **List the sessions a session
+starts** (`UI_KEYS.startedSessionsRailEnabled`) gives them a rail of their own,
+**Started sessions**, for any session that is not a project boss. It uses the
+same authenticated `created_session` evidence and confers no boss role. Its ×
+hides finished rows for that session in this browser until they work again, so
+a rail with nothing else left disappears.
+
 Sidebar nesting for API-created (`created_session`) children is an opt-in
 browser-local Appearance setting (**Nest created sessions under their creator**,
 `UI_KEYS.sidebarNestCreatedSessionsEnabled`, default off; see
@@ -650,6 +658,8 @@ When enabled:
   Older).
 - Starred sessions remain visible in Starred and are never hidden, while still
   accepting non-starred children created from them.
+- A project's boss leaves the **Boss sessions** section for the section its own
+  row would be in, and its attached sessions stay listed under it there.
 - A project's boss never takes children this way. What its row holds is
   [its roster](project-boss.md#where-the-user-does-it), with or without this
   setting.

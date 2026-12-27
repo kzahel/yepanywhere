@@ -23,7 +23,8 @@ function compareGroupNames(a: string, b: string): number {
  * Sessions file under exactly one section, first match wins: Bosses, then
  * Starred, then the listed boss they are under, then their sidebar category, then the API client that created them, then (when
  * `groupByCreator`) the limited user who started them, then Last 24 Hours or
- * Older.
+ * Older. With `bossesInPlace` a boss files like any session, still holding the
+ * sessions under it.
  */
 export function useSidebarSessionOrder(
   records: readonly SessionCollectionRecord[],
@@ -34,6 +35,8 @@ export function useSidebarSessionOrder(
   bossOf: ReadonlyMap<string, string> = NO_BOSSES,
   /** The rows of the sessions in `bossOf`, whichever list they came from. */
   bossRecords: readonly SessionCollectionRecord[] = [],
+  /** File a boss where its own row would go, not in the Bosses section. */
+  bossesInPlace = false,
 ) {
   const sourceKey = useClientSummarySourceKey();
   const store = getSessionInteractionStore(sourceKey);
@@ -91,10 +94,16 @@ export function useSidebarSessionOrder(
       if (held) held.push(record);
       else members.set(boss, [record]);
     }
+    // A boss shows however old it is, so it does not wait for its page.
+    if (bossesInPlace)
+      for (const [id, record] of bosses) {
+        paged.add(id);
+        if (!merged.has(id)) merged.set(id, record);
+      }
     for (const record of merged.values()) {
-      if (isBoss(record)) continue;
+      if (isBoss(record) && !bossesInPlace) continue;
       if (record.isStarred || record.isArchived) continue;
-      if (bosses.has(bossOf.get(record.id) ?? "")) continue;
+      if (!isBoss(record) && bosses.has(bossOf.get(record.id) ?? "")) continue;
       const group = record.sidebarCategory
         ? categories
         : record.apiClient
@@ -117,14 +126,25 @@ export function useSidebarSessionOrder(
         .sort(compareGroupNames)
         .map((name) => ({ name, rows: order(byName.get(name) ?? []) }));
     return {
-      bosses: order([...bosses.values()]),
+      bosses: bossesInPlace ? [] : order([...bosses.values()]),
       bossMembers: groups(members),
-      starred: order(starred.filter((record) => !isBoss(record))),
+      starred: order(
+        starred.filter((record) => bossesInPlace || !isBoss(record)),
+      ),
       categories: groups(categories),
       recent: order(ordinary.filter((record) => time(record) >= cutoff)),
       apiClients: groups(apiClients),
       creators: groups(creators),
       older: order(ordinary.filter((record) => time(record) < cutoff)),
     };
-  }, [raw, records, starred, categorized, groupByCreator, bossOf, bossRecords]);
+  }, [
+    raw,
+    records,
+    starred,
+    categorized,
+    groupByCreator,
+    bossOf,
+    bossRecords,
+    bossesInPlace,
+  ]);
 }

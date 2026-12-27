@@ -284,6 +284,41 @@ describe("sidebar named sections", () => {
   });
 });
 
+it("files bosses in place, with their sessions still inside, when asked", () => {
+  const at = new Date().toISOString();
+  const row = (id: string, extra: Partial<SessionCollectionRecord> = {}) =>
+    ({ id, observedAt: 0, createdAt: at, ...extra }) as SessionCollectionRecord;
+  const boss = row("boss");
+  const old = row("old-boss", { createdAt: "2020-01-01T00:00:00Z" });
+  const starred = row("star-boss", { isStarred: true });
+  const worker = row("worker");
+  const bossOf = new Map([
+    ["boss", "boss"],
+    ["old-boss", "old-boss"],
+    ["star-boss", "star-boss"],
+    ["worker", "boss"],
+  ]);
+  const { result } = renderHook(() =>
+    useSidebarSessionOrder(
+      [boss, worker, starred],
+      [starred],
+      [],
+      false,
+      bossOf,
+      [boss, old, starred, worker],
+      true,
+    ),
+  );
+  const ids = (rows: readonly { id: string }[]) => rows.map(({ id }) => id);
+  expect(result.current.bosses).toEqual([]);
+  expect(ids(result.current.recent)).toEqual(["boss"]);
+  expect(ids(result.current.older)).toEqual(["old-boss"]);
+  expect(ids(result.current.starred)).toEqual(["star-boss"]);
+  expect(result.current.bossMembers).toEqual([
+    { name: "boss", rows: [worker] },
+  ]);
+});
+
 it("keeps a boss from the categorized feed, however old it is", () => {
   const source = createClientSummaryHostSourceKey("order-old-boss");
   setCurrentClientSummarySourceKey(source);

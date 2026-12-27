@@ -38,6 +38,8 @@ interface SubagentsBarProps {
   groups: SessionSubagentGroups;
   /** This is its project's boss: the rows are the sessions under it. */
   isBoss?: boolean;
+  /** The rows are only the sessions this one started through v0. */
+  startedSessions?: boolean;
   /** Actions after the rows; with one, the bar shows even when it has none. */
   footer?: ReactNode;
 }
@@ -56,6 +58,7 @@ function SessionRail({
   storageKey,
   groups: all,
   isBoss = false,
+  startedSessions = false,
   footer,
 }: SubagentsBarProps & { storageKey: string }) {
   const { groups, clear } = useClearedSubagents(storageKey, all, isBoss);
@@ -70,6 +73,7 @@ function SessionRail({
     <SubagentsDisclosure
       groups={groups}
       isBoss={isBoss}
+      startedSessions={startedSessions}
       footer={footer}
       clear={clear}
       doneHidden={all.done.length > groups.done.length}
@@ -100,6 +104,7 @@ function Chevron({ expanded }: { expanded: boolean }) {
 function SubagentsDisclosure({
   groups,
   isBoss,
+  startedSessions,
   footer,
   clear,
   doneHidden,
@@ -118,7 +123,9 @@ function SubagentsDisclosure({
     single && !single.pendingInputType && t(STATUS_LABELS[single.status]);
   const label = isBoss
     ? t("projectBossRail")
-    : t(running && total === 1 ? "composerSubagent" : "composerSubagents");
+    : startedSessions
+      ? t("composerStartedSessions")
+      : t(running && total === 1 ? "composerSubagent" : "composerSubagents");
   const countText = (counts: readonly SubagentCount[]) =>
     counts.map(({ key, count }) => t(key, { count })).join(" · ");
   const settledLabel = countText(settledSubagentCounts(groups));
@@ -187,7 +194,11 @@ function SubagentsDisclosure({
           <IconButton
             label={t(isBoss ? "composerClearDone" : "composerClearFinished")}
             tooltip={t(
-              isBoss ? "composerClearDoneHint" : "composerClearFinishedHint",
+              isBoss
+                ? "composerClearDoneHint"
+                : startedSessions
+                  ? "composerClearStartedHint"
+                  : "composerClearFinishedHint",
             )}
             size="small"
             touchTarget="large"
@@ -201,7 +212,7 @@ function SubagentsDisclosure({
         id={detailsId}
         className={styles.details}
         role="region"
-        aria-label={isBoss ? label : t("composerSubagents")}
+        aria-label={isBoss || startedSessions ? label : t("composerSubagents")}
         hidden={!expanded}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: Users need keyboard access to the scroll region.
         tabIndex={0}
@@ -210,7 +221,7 @@ function SubagentsDisclosure({
           <WorkerSessionMenus>
             {running && <SubagentRows rows={active} />}
             {inactive.length > 0 &&
-              (isBoss || !running ? (
+              (isBoss || startedSessions || !running ? (
                 <SubagentRows rows={inactive} />
               ) : (
                 <CollapsedRows

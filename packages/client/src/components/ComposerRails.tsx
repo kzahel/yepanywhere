@@ -5,6 +5,7 @@ import {
   useSessionSubagents,
 } from "../hooks/useSessionSubagents";
 import { useProjectBosses } from "../hooks/useProjectBosses";
+import { useStartedSessionsRail } from "../hooks/useStartedSessionsRail";
 import {
   ComposerProviderPhaseBar,
   type ComposerProviderPhaseBarProps,
@@ -55,6 +56,8 @@ function SessionRails(props: ComposerRailsProps) {
   const { basePath, processId, processState, projectId } = props;
   const { bosses, members } = useProjectBosses();
   const isBoss = bosses.some(({ sessionId }) => sessionId === props.sessionId);
+  const { startedSessionsRailEnabled } = useStartedSessionsRail();
+  const startedSessions = startedSessionsRailEnabled && !isBoss;
   const underBoss = useMemo(
     () =>
       isBoss
@@ -66,6 +69,7 @@ function SessionRails(props: ComposerRailsProps) {
   );
   const { groups, nativeGroups, runningChildren } = useSessionSubagents({
     underBoss,
+    separateCreated: startedSessions,
     basePath,
     processId,
     processState,
@@ -92,6 +96,7 @@ function SessionRails(props: ComposerRailsProps) {
         sessionId={props.sessionId}
         groups={groups}
         isBoss={isBoss}
+        startedSessions={startedSessions}
         footer={
           isBoss ? (
             <ProjectBossAddSessions

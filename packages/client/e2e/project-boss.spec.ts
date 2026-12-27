@@ -472,6 +472,67 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     ).toBeVisible();
     await page.keyboard.press("Escape");
 
+    // Nesting under creators lists the boss where its own row would be.
+    const setAppearance = async (name: string, shot?: string) => {
+      await page.goto(`${origin}/settings/appearance`);
+      const option = page.getByRole("switch", { name });
+      await option.scrollIntoViewIfNeeded();
+      await option.click();
+      if (shot)
+        await capture(page, shot, () => option.scrollIntoViewIfNeeded());
+    };
+    const nesting = "Nest created sessions under their creator";
+    await setAppearance(nesting);
+    await page.goto(sessionUrl(bossId));
+    await expect(recent).toBeVisible();
+    await expect(bosses).toHaveCount(0);
+    await expect(bossRow).toHaveCount(1);
+    for (const title of [LOGIN, QUERY, NOTES])
+      await expect(held(title)).toHaveCount(1);
+    await capture(page, "folder-in-place", drawer);
+    await setAppearance(nesting);
+
+    // A session that is no boss can list what it started in a rail of its own.
+    await setAppearance(
+      "List the sessions a session starts",
+      "started-setting",
+    );
+    const endpoint = (sessionId: string) => ({
+      kind: "session",
+      serverId: "self",
+      projectId,
+      sessionId,
+    });
+    await page.route(`**/sessions/${ids[NOTES]}/relationships?**`, (route) =>
+      route.fulfill({
+        json: {
+          relationships: [
+            {
+              type: "created_session",
+              source: endpoint(ids[NOTES]!),
+              target: endpoint(ids[QUERY]!),
+              evidence: [
+                {
+                  trust: "local-authenticated",
+                  observedAt: new Date().toISOString(),
+                  title: QUERY,
+                },
+              ],
+            },
+          ],
+          nextCursor: null,
+        },
+      }),
+    );
+    await page.goto(sessionUrl(ids[NOTES]!));
+    const startedRail = page.getByRole("button", { name: /^Started sessions/ });
+    await startedRail.click();
+    await capture(page, "started-rail");
+    await page.getByRole("button", { name: "Clear finished" }).click();
+    await expect(startedRail).toHaveCount(0);
+    await page.goto(sessionUrl(bossId));
+    await expect(bosses).toBeVisible();
+
     const before = model.requests.length;
     const composer = page.locator("textarea").first();
     await composer.pressSequentially("What is in flight?");

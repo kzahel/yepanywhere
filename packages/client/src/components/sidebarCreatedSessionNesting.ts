@@ -399,6 +399,13 @@ export function nestCreatedSidebarSessions<T extends SidebarNestableSession>(
   const bossIds = new Set(
     sections.groupSessionLists[BOSS_SECTION_KEY]?.map(({ id }) => id),
   );
+  // With nesting on, a boss files in an ordinary section: its members name it.
+  for (const key of Object.keys(sections.groupSessionLists))
+    if (key.startsWith(BOSS_MEMBERS_PREFIX)) {
+      const id = key.slice(BOSS_MEMBERS_PREFIX.length);
+      bossIds.add(id);
+      fixedIds.add(id);
+    }
   const visibleCreator: VisibleCreator = (id) => {
     const creator = sessionsById.get(id)?.createdBySessionId;
     return creator && !bossIds.has(creator) && sessionsById.has(creator)

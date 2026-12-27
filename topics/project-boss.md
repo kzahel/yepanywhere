@@ -1,9 +1,10 @@
 # Project Boss
 
-> A project can have one boss session: an ordinary session the user brings the
-> project's work to, which coordinates the project's other sessions. YA records
-> which session that is and which sessions are under it, tells the boss when
-> that changes, and shows the relation. It grants the boss nothing.
+> A boss is an ordinary session the user brings work to, which coordinates other
+> sessions. It is filed under one project, but the sessions under it can be in
+> any project, so one boss can serve them all. YA records which session is boss
+> and which sessions are under it, tells the boss when that changes, and shows
+> the relation. It grants the boss nothing.
 
 Topic: project-boss
 
@@ -29,6 +30,14 @@ See also:
   the user stops the first one. Archiving a boss frees the place, and making a
   new one clears the archived session's part so restoring it cannot leave two.
   The sessions the former boss created stay on the project's roster.
+- **A boss's project is where it is filed, not a limit** (graehl, 2026-12-27).
+  One boss can coordinate every project, or each project can have its own.
+  Managing only its own project is advice: the default first prompt speaks of
+  the project's sessions, and nothing enforces it. To add a session from another
+  project, use **Assign boss…** in that session's menu, or have the boss start
+  it. The boss's own **Add session…** list offers only its project's recent
+  sessions. For a boss over everything, say so in the user's additions to the
+  prompt.
 - **The roster belongs to the project.** It holds the sessions the user added
   and the sessions the boss created through the API. It can have members while
   the project has no boss, and the next boss gets them. A member may run in
@@ -239,7 +248,9 @@ reported its commands; a session's first message goes out before that, so there
 - **An added session** shows **Boss:** in its header with a link and **Detach**.
   **×** hides this banner across sessions in this browser. The session menu
   then offers **Open boss** and **Show boss banner**.
-- **The sidebar** has a collapsible **Boss sessions** section above Starred. A
+- **The sidebar** has a collapsible **Boss sessions** section above Starred
+  (with [nesting under creators](session-relationships.md#sidebar-nesting-for-created-sessions)
+  turned on, each boss is instead listed where its own row would be). A
   boss is listed there only, however old it is. Its row is a folder: it opens to
   the sessions under it, which are listed there instead of in their usual
   sections, as ordinary rows with their own menus and badges. The rows keep the

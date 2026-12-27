@@ -55,6 +55,8 @@ export interface SessionSubagentsOptions {
   underBoss?: {
     members: readonly ProjectBossMember[];
   };
+  /** Outside a boss session, group created sessions apart from native ones. */
+  separateCreated?: boolean;
   /** The session stream is open. */
   streamConnected: boolean;
   sessionLiveness: SessionLivenessSnapshot | null | undefined;
@@ -300,6 +302,7 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
     creatorDirection: "outgoing",
   });
   const { underBoss } = options;
+  const createdApart = Boolean(underBoss || options.separateCreated);
   const relationships = useMemo(() => {
     const children: Map<string, CreatedSessionRelationship> = isLimited
       ? new Map()
@@ -449,15 +452,15 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
     );
     return {
       groups: groupSessionSubagents(
-        underBoss ? created : [...created, ...nativeRows],
+        createdApart ? created : [...created, ...nativeRows],
       ),
       // Native children have their own outcomes and are never boss members.
       nativeGroups:
-        underBoss && nativeRows.length
+        createdApart && nativeRows.length
           ? groupSessionSubagents(nativeRows)
           : undefined,
       /** The native children with a row that says they are running. */
       runningChildren: nativeChildren.filter(({ id }) => running.has(id)),
     };
-  }, [created, nativeChildren, nativeRows, underBoss]);
+  }, [created, createdApart, nativeChildren, nativeRows]);
 }

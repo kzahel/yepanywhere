@@ -187,6 +187,7 @@ export function Sidebar({
     sidebarCategoriesSupported && !isLimitedUser,
     bossOf,
     bossRecords,
+    sidebarNestCreatedSessionsEnabled,
   );
 
   // A boss, and what is under it, is listed however far back its row is.

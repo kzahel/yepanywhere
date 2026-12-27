@@ -70,6 +70,7 @@ export const UI_KEYS = {
     "yep-anywhere-sidebar-duplicate-hiding-enabled",
   sidebarNestCreatedSessionsEnabled:
     "yep-anywhere-sidebar-nest-created-sessions-enabled",
+  startedSessionsRailEnabled: "yep-anywhere-started-sessions-rail-enabled",
   routerDashboardSidebarEnabled:
     "yep-anywhere-router-dashboard-sidebar-enabled",
   funPhrases: "yep-anywhere-fun-phrases-enabled",

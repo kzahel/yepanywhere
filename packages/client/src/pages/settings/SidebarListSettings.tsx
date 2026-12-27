@@ -1,6 +1,7 @@
 import { Switch } from "../../components/ui/Switch";
 import { useSidebarDuplicateHiding } from "../../hooks/useSidebarDuplicateHiding";
 import { useSidebarNestCreatedSessions } from "../../hooks/useSidebarNestCreatedSessions";
+import { useStartedSessionsRail } from "../../hooks/useStartedSessionsRail";
 import { useI18n } from "../../i18n";
 import { undoEntry } from "./appearanceUndo";
 import { RouterSidebarSetting } from "./RouterSidebarSetting";
@@ -13,12 +14,16 @@ export function useSidebarListSettings() {
     sidebarNestCreatedSessionsEnabled,
     setSidebarNestCreatedSessionsEnabled,
   } = useSidebarNestCreatedSessions();
+  const { startedSessionsRailEnabled, setStartedSessionsRailEnabled } =
+    useStartedSessionsRail();
 
   return {
     duplicateHidingEnabled: sidebarDuplicateHidingEnabled,
     onDuplicateHidingChange: setSidebarDuplicateHidingEnabled,
     nestCreatedSessionsEnabled: sidebarNestCreatedSessionsEnabled,
     onNestCreatedSessionsChange: setSidebarNestCreatedSessionsEnabled,
+    startedSessionsRailEnabled,
+    onStartedSessionsRailChange: setStartedSessionsRailEnabled,
     undoEntries: [
       undoEntry(
         sidebarDuplicateHidingEnabled,
@@ -28,6 +33,7 @@ export function useSidebarListSettings() {
         sidebarNestCreatedSessionsEnabled,
         setSidebarNestCreatedSessionsEnabled,
       ),
+      undoEntry(startedSessionsRailEnabled, setStartedSessionsRailEnabled),
     ],
   };
 }
@@ -37,6 +43,8 @@ interface SidebarListSettingsProps {
   onDuplicateHidingChange: (enabled: boolean) => void;
   nestCreatedSessionsEnabled: boolean;
   onNestCreatedSessionsChange: (enabled: boolean) => void;
+  startedSessionsRailEnabled: boolean;
+  onStartedSessionsRailChange: (enabled: boolean) => void;
 }
 
 export function SidebarListSettings({
@@ -44,6 +52,8 @@ export function SidebarListSettings({
   onDuplicateHidingChange,
   nestCreatedSessionsEnabled,
   onNestCreatedSessionsChange,
+  startedSessionsRailEnabled,
+  onStartedSessionsRailChange,
 }: SidebarListSettingsProps) {
   const { t } = useI18n();
 
@@ -70,6 +80,18 @@ export function SidebarListSettings({
           checked={nestCreatedSessionsEnabled}
           aria-label={t("appearanceSidebarNestCreatedSessionsTitle")}
           onCheckedChange={onNestCreatedSessionsChange}
+        />
+      </SettingsItem>
+      <SettingsItem
+        label={t("appearanceStartedSessionsRailTitle")}
+        description={t("appearanceStartedSessionsRailDescription")}
+        doc="topics/session-relationships.md#sidebar-nesting-for-created-sessions"
+        keywords={["subagent", "created", "children", "boss", "v0"]}
+      >
+        <Switch
+          checked={startedSessionsRailEnabled}
+          aria-label={t("appearanceStartedSessionsRailTitle")}
+          onCheckedChange={onStartedSessionsRailChange}
         />
       </SettingsItem>
       <RouterSidebarSetting />

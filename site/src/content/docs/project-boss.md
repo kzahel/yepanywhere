@@ -18,6 +18,21 @@ while keeping each worker's conversation open for direct follow-up.
    Starting and messaging sessions requires [Agent API access](/docs/multi-server-and-agent-api).
    Making a session boss grants no additional permissions.
 
+## Use one boss for all your projects
+
+A boss belongs to the project it was started in, and each project can have one.
+That doesn't limit what it coordinates. You can keep a boss per project or use a
+single boss for everything.
+
+- To add a session from another project, open that session's menu and choose
+  **Assign boss…**, then pick the boss. **Add session…** in the boss lists only
+  recent sessions from the boss's own project.
+- Ask the boss to start a worker in another project. It joins the roster
+  automatically.
+- The default prompt describes the boss's own project. To widen its role, add a
+  line such as “Coordinate my work in every project” to **Your additions to the
+  boss prompt** in **Settings → Agent Context → Project boss**.
+
 ## Read the roster
 
 When a worker runs in another project, **Boss of** shows that project's
