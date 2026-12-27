@@ -428,6 +428,16 @@ function compactSelection(selection) {
         previous?.defaultEffort ??
         model.defaultReasoningEffort ??
         model.defaultEffortLevel;
+      const tierMap = new Map(
+        (previous?.serviceTiers ?? []).map((tier) => [tier.id, tier]),
+      );
+      for (const tier of model.serviceTiers ?? []) {
+        if (!tierMap.has(tier.id))
+          tierMap.set(tier.id, {
+            id: tier.id,
+            ...(tier.name ? { name: tier.name } : {}),
+          });
+      }
       models.set(model.id, {
         id: model.id,
         name: previous?.name ?? model.name,
@@ -435,12 +445,7 @@ function compactSelection(selection) {
           ...new Set([...(previous?.efforts ?? []), ...modelEfforts(model)]),
         ],
         defaultEffort,
-        serviceTiers: [
-          ...new Set([
-            ...(previous?.serviceTiers ?? []),
-            ...(model.serviceTiers ?? []).map((tier) => tier.id),
-          ]),
-        ],
+        serviceTiers: [...tierMap.values()],
         supportsAutoMode:
           previous?.supportsAutoMode || model.supportsAutoMode || undefined,
       });
@@ -498,7 +503,11 @@ function formatModelText(model) {
     model.supportedReasoningEfforts ??
     model.supportedEffortLevels;
   const tiers = model.serviceTiers?.map((tier) =>
-    typeof tier === "string" ? tier : tier.id,
+    typeof tier === "string"
+      ? tier
+      : tier.name && tier.name.toLowerCase() !== tier.id.toLowerCase()
+        ? `${tier.id}(${tier.name})`
+        : tier.id,
   );
   return [
     name ? `${model.id} (${name})` : model.id,
@@ -1742,6 +1751,17 @@ export async function runCli(argv, env = process.env) {
           );
       }
 
+      if (
+        flags.routing !== undefined &&
+        flags.routing !== "direct" &&
+        flags.routing !== "aar"
+      ) {
+        throw new CliError(
+          "invalid_argument",
+          "--routing must be direct or aar",
+          EXIT_USAGE,
+        );
+      }
       const body = {
         projectId,
         ...(flags.worktree !== undefined
@@ -1757,7 +1777,7 @@ export async function runCli(argv, env = process.env) {
         ...(flags["permission-mode"]
           ? { permissionMode: flags["permission-mode"] }
           : {}),
-        ...(flags.routing ? { routing: flags.routing } : {}),
+        ...(flags.routing === "direct" ? { routing: "direct" } : {}),
         ...(flags["service-tier"]
           ? { serviceTier: flags["service-tier"] }
           : {}),

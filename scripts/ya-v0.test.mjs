@@ -312,7 +312,7 @@ test("models compacts a 12-account AAR selection and preserves the raw response"
     assert.equal(result.status, EXIT_SUCCESS, result.stderr);
   assert.equal(original.stdout, raw);
   const compactBytes = Buffer.byteLength(compact.stdout);
-  assert.ok(compactBytes < 5500, `compact output was ${compactBytes} bytes`);
+  assert.ok(compactBytes < 6000, `compact output was ${compactBytes} bytes`);
   t.diagnostic(
     `AAR selection: ${Buffer.byteLength(raw)} → ${compactBytes} bytes`,
   );
@@ -342,7 +342,10 @@ test("models compacts a 12-account AAR selection and preserves the raw response"
         name: "Model 0",
         efforts: ["max", "low", "medium", "high"],
         defaultEffort: "medium",
-        serviceTiers: ["standard", "priority"],
+        serviceTiers: [
+          { id: "standard", name: "Standard" },
+          { id: "priority", name: "Priority" },
+        ],
         supportsAutoMode: true,
       },
       ...sharedModels.slice(1).map(({ id, name }) => ({
@@ -350,7 +353,7 @@ test("models compacts a 12-account AAR selection and preserves the raw response"
         name,
         efforts: ["low", "medium", "high"],
         defaultEffort: "medium",
-        serviceTiers: ["priority"],
+        serviceTiers: [{ id: "priority", name: "Priority" }],
       })),
     ],
     accounts: accounts.map(
@@ -618,7 +621,6 @@ test("new accepts router selection aliases and rejects mixed spellings", async (
     projectId: "p",
     provider: "claude",
     model: "opus",
-    routing: "aar",
     routerId: "router1",
     routerPoolId: "pool1",
     routerAccountId: "a1",
@@ -626,6 +628,16 @@ test("new accepts router selection aliases and rejects mixed spellings", async (
     prompt: "Hi",
   };
   assert.deepEqual(bodies, [expected, expected]);
+  const badRouting = await run([
+    "new",
+    "--project",
+    "p",
+    "--prompt",
+    "Hi",
+    "--routing",
+    "bogus",
+  ]);
+  assert.equal(badRouting.status, EXIT_USAGE, badRouting.stderr);
 });
 
 test("respond, cancel and stop follow their receipt by default and detach on request", async (t) => {
