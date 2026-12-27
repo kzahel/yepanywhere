@@ -1,5 +1,12 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import {
+  lstatSync,
+  mkdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { win32 } from "node:path";
 
 const PROCESS_SOURCE = `
@@ -385,12 +392,18 @@ const POWERSHELL_ARGS = [
   "-Command",
   BOOTSTRAP,
 ];
-const IDENTITY_TIMEOUT_MS = 5_000;
+const IDENTITY_TIMEOUT_MS = 15_000;
 const JOB_START_TIMEOUT_MS = 20_000;
 const REQUEST_TIMEOUT_MS = 5_000;
 const VERIFY_MS = 1_500;
 const CLOSE_TIMEOUT_MS = 2_000;
 const OUTPUT_LIMIT = 4 * 1024;
+const ACCESS_TIMEOUT_MS = 15_000;
+const ACCESS_OUTPUT_LIMIT = 256 * 1024;
+const FILE_CONTENTION_MS = 1_500;
+const WORKER_EXIT_MS = 2_000;
+const LOCAL_SYSTEM_SID = "S-1-5-18";
+const ADMINISTRATORS_SID = "S-1-5-32-544";
 const STDERR_TAIL_LIMIT = 8 * 1024;
 const RPC_LINE_LIMIT = 1024 * 1024;
 const JOB_NAME = /^Local\\ya-ph-[a-z0-9]{1,8}-[a-z0-9]{1,8}-[a-z0-9]{1,16}$/;
@@ -412,6 +425,12 @@ function helperInput(command, jobs = false) {
     : "";
   const script = `Add-Type${references} -TypeDefinition @'\n${source}\n'@\n${command}\n`;
   return `${Buffer.from(script, "utf8").toString("base64")}\n`;
+}
+
+/** A PowerShell expression for the value, whatever quotes it contains. */
+function decodedJson(value) {
+  const encoded = Buffer.from(JSON.stringify(value)).toString("base64");
+  return `(ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'))))`;
 }
 
 function validatePid(pid) {
@@ -582,6 +601,51 @@ export async function isNamedWindowsJobAlive(jobName) {
   }
 }
 
+/**
+ * Reap what a dead host's descriptor recorded. A destroyed Job is absent, but
+ * its leader is checked too: Job names are local to one logon session, so a
+ * missing name alone does not prove that a worker elsewhere has exited.
+ */
+export async function reapRecordedWindowsJobs(targets, verifyMs = VERIFY_MS) {
+  if (targets.length === 0) return;
+  validateVerifyMs(verifyMs);
+  const records = targets.map((target) => {
+    if (target.jobName !== undefined) validateJobName(target.jobName);
+    validatePid(target.processGroupId);
+    return {
+      job: target.jobName ?? "",
+      pid: target.processGroupId,
+      start: target.leaderStartTime,
+    };
+  });
+  const stdout = await runHelper(
+    helperInput(
+      `
+$records = ${decodedJson(records)}
+$failures = @()
+foreach ($record in $records) {
+  try {
+    if ($record.job) { [YaWindowsJobs]::TerminateNamed($record.job, ${verifyMs}) }
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ([YaWindowsProcess]::Read([uint32]$record.pid) -eq $record.start) {
+      if (-not $record.job -or $timer.ElapsedMilliseconds -ge ${verifyMs}) {
+        throw "Provider worker $($record.pid) is still running outside a recoverable Windows Job"
+      }
+      [Threading.Thread]::Sleep(10)
+    }
+  } catch { $failures += $_.Exception.GetBaseException().Message }
+}
+if ($failures.Count) { throw ($failures -join '; ') }
+[Console]::WriteLine('reaped')
+`,
+      true,
+    ),
+    JOB_START_TIMEOUT_MS + 2 * verifyMs * targets.length,
+  );
+  if (stdout.trim() !== "reaped")
+    throw new Error("Unverified Windows Job recovery");
+}
+
 export async function terminateNamedWindowsJob(jobName, verifyMs = VERIFY_MS) {
   validateJobName(jobName);
   validateVerifyMs(verifyMs);
@@ -734,6 +798,11 @@ export class WindowsJobManager {
     );
   }
 
+  /** False once the helper, and with it every armed Job handle, is gone. */
+  get running() {
+    return this.#ready;
+  }
+
   onUnexpectedExit(listener) {
     this.#exitListeners.add(listener);
     return () => this.#exitListeners.delete(listener);
@@ -860,4 +929,287 @@ export class WindowsJobManager {
       this.#child.kill();
     for (const listener of this.#exitListeners) listener(error);
   }
+}
+
+/**
+ * A provider host's workers, each owned by one named Job. Liveness is cached
+ * Job state, so the host's hot paths never start a process.
+ */
+export class WindowsWorkerJobs {
+  #manager = new WindowsJobManager();
+  #containments = new Set();
+  #nameFor;
+
+  constructor(nameFor) {
+    this.#nameFor = nameFor;
+  }
+
+  async start(onLost) {
+    this.#manager.onUnexpectedExit(onLost);
+    await this.#manager.start();
+  }
+
+  isAlive(target) {
+    return this.#manager.isJobAlive(target.jobName);
+  }
+
+  /** The Job's member PIDs, or undefined when the Job is already gone. */
+  async memberPids(target) {
+    try {
+      return await this.#manager.queryJobPids(target.jobName);
+    } catch {
+      return undefined;
+    }
+  }
+
+  async terminate(target) {
+    try {
+      await this.#manager.terminateJob(target.jobName);
+    } catch (error) {
+      if (this.#manager.running) throw error;
+      // Losing the helper closed its armed handles. Verify from outside that
+      // the kernel destroyed this Job instead of assuming it.
+      await terminateNamedWindowsJob(target.jobName);
+    }
+  }
+
+  /**
+   * Put a just-spawned worker in an armed Job. Until this resolves the worker
+   * must receive no launch input, so it can have started no provider. Rejects
+   * with the worker stopped and its Job gone.
+   */
+  contain(child, runtimeId, assertAdmitted) {
+    const containment = this.#contain(child, runtimeId, assertAdmitted);
+    this.#containments.add(containment);
+    const settled = () => this.#containments.delete(containment);
+    containment.then(settled, settled);
+    return containment;
+  }
+
+  async #contain(child, runtimeId, assertAdmitted) {
+    const jobName = this.#nameFor(runtimeId);
+    const assertUsable = () => {
+      // libuv holds the process handle until exit is reported, so a null exit
+      // state proves that this PID is still the process it spawned.
+      if (child.exitCode !== null || child.signalCode !== null)
+        throw new Error(
+          "Provider worker exited before Windows Job containment",
+        );
+      assertAdmitted();
+    };
+    let armed = false;
+    try {
+      const { startTime } = await this.#manager.createAndAssignUnarmed(
+        jobName,
+        child.pid,
+      );
+      assertUsable();
+      await this.#manager.armKillOnClose(jobName);
+      armed = true;
+      assertUsable();
+      return { processGroupId: child.pid, leaderStartTime: startTime, jobName };
+    } catch (error) {
+      // An unarmed Job may never have held this worker: close it, never
+      // terminate it. A lost helper has already closed both kinds.
+      const release = armed
+        ? this.terminate({ jobName })
+        : this.#manager.discardUnarmed(jobName);
+      await release.catch(() => {});
+      await stopUncontainedWorker(child);
+      throw error;
+    }
+  }
+
+  async close() {
+    await Promise.allSettled(this.#containments);
+    await this.#manager.close();
+  }
+}
+
+async function stopUncontainedWorker(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((resolve) => {
+    child.once("exit", () => resolve(true));
+  });
+  child.kill();
+  if (!(await waitForExit(exited, WORKER_EXIT_MS)))
+    throw new Error("Provider worker survived failed Windows Job containment");
+}
+
+/**
+ * Attach a new worker's listeners before containment awaits anything. The
+ * returned function delivers held messages to the listeners added since.
+ */
+export function holdWorkerMessages(child) {
+  const held = [];
+  const hold = (message) => held.push(message);
+  child.on("message", hold);
+  child.stdin.on("error", () => {});
+  return () => {
+    child.off("message", hold);
+    for (const message of held) child.emit("message", message);
+  };
+}
+
+/**
+ * Windows refuses to rename or delete a file another process has open, which
+ * an ordinary concurrent reader or a virus scanner does briefly. The operation
+ * runs again from the start, so it must recheck anything it relies on.
+ */
+export function retryWindowsFileContention(operation) {
+  if (process.platform !== "win32") return operation();
+  const deadline = performance.now() + FILE_CONTENTION_MS;
+  for (let delayMs = 5; ; delayMs = Math.min(50, delayMs * 2)) {
+    try {
+      return operation();
+    } catch (error) {
+      if (
+        !["EPERM", "EBUSY", "EACCES"].includes(error?.code) ||
+        performance.now() >= deadline
+      )
+        throw error;
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
+  }
+}
+
+function pathPresent(path) {
+  return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+}
+
+// Reads each path's owner, reparse state and access rules by SID, which stay
+// the same under a localized Windows. The first form secures a new directory.
+const SECURE_DIRECTORY = `
+  $icacls = [IO.Path]::Combine($env:SystemRoot, 'System32', 'icacls.exe')
+  $output = & $icacls $path /inheritance:r /grant:r "*\${user}:(OI)(CI)F" /remove:g '*S-1-1-0' '*S-1-5-11' '*S-1-5-32-545' '*S-1-5-32-546' /Q
+  if ($LASTEXITCODE -ne 0) { throw "icacls failed ($LASTEXITCODE): $output" }
+`;
+const READ_ACCESS = `
+  $attributes = [IO.File]::GetAttributes($path)
+  if ($attributes -band [IO.FileAttributes]::Directory) { $acl = [IO.Directory]::GetAccessControl($path) }
+  else { $acl = [IO.File]::GetAccessControl($path) }
+  $descriptor = New-Object Security.AccessControl.RawSecurityDescriptor($acl.GetSecurityDescriptorBinaryForm(), 0)
+  $rules = $null
+  if ($null -ne $descriptor.DiscretionaryAcl) {
+    $rules = @(foreach ($ace in $descriptor.DiscretionaryAcl) {
+      @{ type = [string]$ace.AceType; sid = $ace.SecurityIdentifier.Value }
+    })
+  }
+  @{
+    reparsePoint = [bool]($attributes -band [IO.FileAttributes]::ReparsePoint)
+    owner = $descriptor.Owner.Value
+    rules = $rules
+  }
+`;
+
+function readWindowsAccess(paths, { secure = false } = {}) {
+  const script = `
+$user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$paths = ${decodedJson(paths)}
+$entries = @(foreach ($path in $paths) {
+${secure ? SECURE_DIRECTORY : ""}${READ_ACCESS}})
+[Console]::WriteLine((ConvertTo-Json -Compress -Depth 5 -InputObject @{ user = $user; entries = $entries }))
+`;
+  let stdout;
+  try {
+    stdout = execFileSync(windowsPowerShellPath(), POWERSHELL_ARGS, {
+      ...helperOptions(ACCESS_TIMEOUT_MS),
+      maxBuffer: ACCESS_OUTPUT_LIMIT,
+      stdio: ["pipe", "pipe", "pipe"],
+      input: `${Buffer.from(script, "utf8").toString("base64")}\n`,
+    });
+  } catch (error) {
+    throw reportedHelperError(error, error.stderr, ACCESS_TIMEOUT_MS);
+  }
+  const access = JSON.parse(stdout);
+  if (
+    typeof access.user !== "string" ||
+    !Array.isArray(access.entries) ||
+    access.entries.length !== paths.length
+  )
+    throw new Error("Ambiguous Windows access rules");
+  return access;
+}
+
+/** Whether only this user, SYSTEM and Administrators can reach the object. */
+export function isPrivateWindowsAccess(user, { reparsePoint, owner, rules }) {
+  const trusted = [user, LOCAL_SYSTEM_SID, ADMINISTRATORS_SID];
+  return (
+    reparsePoint === false &&
+    trusted.includes(owner) &&
+    // A missing DACL grants everyone access.
+    Array.isArray(rules) &&
+    rules.every(({ type, sid }) =>
+      type === "AccessDenied"
+        ? sid !== user
+        : type === "AccessAllowed" && trusted.includes(sid),
+    )
+  );
+}
+
+const verifiedDirectories = new Set();
+
+function plainWindowsPath(path, type) {
+  const stat = lstatSync(path, { bigint: true });
+  if (type === "directory" ? !stat.isDirectory() : !stat.isFile())
+    throw new Error(`Provider host path is not a ${type}: ${path}`);
+  // JavaScript realpath keeps 8.3 names such as RUNNER~1; the native variant
+  // expands them and would reject an ordinary directory.
+  if (realpathSync(path).toLowerCase() !== win32.resolve(path).toLowerCase())
+    throw new Error(`Provider host path passes through a link: ${path}`);
+  return { path, key: `${stat.dev}:${stat.ino}:${path.toLowerCase()}` };
+}
+
+/**
+ * Fail unless the directory, and each named file in it, is a plain owner-only
+ * object. Reading access rules starts a process, so a directory this process
+ * verified stays trusted until `fresh` asks again. Ask before trusting what
+ * another process wrote.
+ */
+export function assertPrivateWindowsStorage(
+  directory,
+  files = [],
+  { fresh = false } = {},
+) {
+  const parent = plainWindowsPath(directory, "directory");
+  const children = files.map((path) => plainWindowsPath(path, "file"));
+  if (!fresh && verifiedDirectories.has(parent.key)) return;
+  verifiedDirectories.delete(parent.key);
+  const targets = fresh ? [parent, ...children] : [parent];
+  const { user, entries } = readWindowsAccess(targets.map(({ path }) => path));
+  for (const [index, { path }] of targets.entries())
+    if (!isPrivateWindowsAccess(user, entries[index]))
+      throw new Error(`Provider host path is not private: ${path}`);
+  verifiedDirectories.add(parent.key);
+}
+
+/**
+ * Create the directory owner-only, or verify the one already there. An
+ * existing directory is never repaired: someone else may have filled it. The
+ * new one is secured under a private name first, so a concurrent start never
+ * sees it before its access rules are in place.
+ */
+export function ensurePrivateWindowsDirectory(directory) {
+  if (!pathPresent(directory)) {
+    mkdirSync(win32.dirname(directory), { recursive: true });
+    const staged = `${directory}.${process.pid}.${randomUUID()}.tmp`;
+    mkdirSync(staged);
+    try {
+      const { user, entries } = readWindowsAccess([staged], { secure: true });
+      if (!isPrivateWindowsAccess(user, entries[0]))
+        throw new Error(`Cannot make provider host path private: ${directory}`);
+      retryWindowsFileContention(() => {
+        if (!pathPresent(directory)) renameSync(staged, directory);
+      });
+    } finally {
+      // Present only if this failed or another start created the directory.
+      rmSync(staged, { recursive: true, force: true });
+    }
+  }
+  assertPrivateWindowsStorage(directory);
+}
+
+/** Forget verified directories, so the next check reads their access rules. */
+export function resetVerifiedWindowsDirectories() {
+  verifiedDirectories.clear();
 }

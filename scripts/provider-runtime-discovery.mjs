@@ -34,13 +34,21 @@ import { parseBoundRuntimeIdentity } from "../packages/server/src/sdk/providers/
 import {
   assertProviderSocketPath,
   captureProcessIdentity,
+  isNamedPipePath,
   processIdentityState,
   isSameProviderProcess,
   processGroupIdentityState,
   providerHostCapability,
 } from "./provider-process-identity.mjs";
+import {
+  assertPrivateWindowsStorage,
+  ensurePrivateWindowsDirectory,
+  reapRecordedWindowsJobs,
+  retryWindowsFileContention,
+} from "./provider-windows-process.mjs";
 export {
   captureProcessIdentity,
+  isNamedPipePath,
   readLinuxProcessStartTime,
   readProcessStartTime,
 } from "./provider-process-identity.mjs";
@@ -48,7 +56,8 @@ export {
 export const PROVIDER_HOST_PROTOCOL_VERSION = 3;
 export const PROVIDER_HOST_DESCRIPTOR_VERSION = 1;
 
-const DEFAULT_STATUS_TIMEOUT_MS = 1_000;
+const isWindows = process.platform === "win32";
+const DEFAULT_STATUS_TIMEOUT_MS = isWindows ? 3_000 : 1_000;
 // XDG runtime-directory cleaners honor the sticky bit on live records.
 const LIVE_PROVIDER_HOST_FILE_MODE =
   process.platform === "linux" ? 0o1600 : 0o600;
@@ -82,8 +91,18 @@ function currentUid() {
   return typeof process.getuid === "function" ? process.getuid() : undefined;
 }
 
-function assertPrivateOwnedPath(path, expectedType) {
+/**
+ * On Windows, `fresh` also reads the file's own access rules. Without it a file
+ * relies on the verified directory it inherits them from.
+ */
+function assertPrivateOwnedPath(path, expectedType, { fresh = false } = {}) {
   const stat = lstatSync(path);
+  if (isWindows) {
+    if (expectedType === "directory")
+      assertPrivateWindowsStorage(path, [], { fresh });
+    else assertPrivateWindowsStorage(dirname(path), [path], { fresh });
+    return stat;
+  }
   const uid = currentUid();
   if (uid !== undefined && stat.uid !== uid) {
     throw new Error(`Provider host path is not owned by uid ${uid}: ${path}`);
@@ -95,6 +114,46 @@ function assertPrivateOwnedPath(path, expectedType) {
     throw new Error(`Provider host path is not private: ${path}`);
   }
   return stat;
+}
+
+/** Short stable name for one runtime directory in pipe and Job names. */
+export function providerHostDirectoryHash(runtimeDir) {
+  return createHash("sha256")
+    .update(resolve(runtimeDir).toLowerCase())
+    .digest("hex")
+    .slice(0, 8);
+}
+
+export function providerHostPipePrefix(runtimeDir) {
+  return `\\\\.\\pipe\\yep-anywhere-${providerHostDirectoryHash(runtimeDir)}-`;
+}
+
+// Any local user can create a pipe name first. The nonce keeps these names
+// unknown until the owner-only descriptor or private IPC publishes them.
+export function createControlPipePath(
+  runtimeDir,
+  nonce = randomBytes(8).toString("hex"),
+) {
+  return `${providerHostPipePrefix(runtimeDir)}${nonce}-ctrl`;
+}
+
+export function createWorkerPipePath(
+  runtimeDir,
+  runtimeId,
+  nonce = randomBytes(4).toString("hex"),
+) {
+  const runtime = runtimeId.replaceAll("-", "").slice(0, 16);
+  return `${providerHostPipePrefix(runtimeDir)}${runtime}-${nonce}`;
+}
+
+function isControlPipePathFor(runtimeDir, value) {
+  return (
+    isNamedPipePath(value) &&
+    value.length <= 256 &&
+    value
+      .toLowerCase()
+      .startsWith(providerHostPipePrefix(runtimeDir).toLowerCase())
+  );
 }
 
 export function resolveProviderHostPaths(
@@ -109,6 +168,18 @@ export function resolveProviderHostPaths(
   if (!providerHostCapability({ platform, probe: false }).supported)
     return null;
   const explicit = env.YEP_PROVIDER_HOST_RUNTIME_DIR?.trim();
+  if (platform === "win32") {
+    const directory = resolve(
+      explicit || join(homeDir ?? homedir(), HOME_PROVIDER_HOST_DIRECTORY),
+    );
+    // Each call names a new pipe unless a parent already chose this host's.
+    const requested = env.YEP_PROVIDER_RUNTIME_SOCKET?.trim();
+    const controlPipePath = isControlPipePathFor(directory, requested)
+      ? requested
+      : createControlPipePath(directory);
+    assertProviderSocketPath(controlPipePath, platform);
+    return providerHostPathsIn(directory, controlPipePath);
+  }
   const xdgRuntimeDir = env.XDG_RUNTIME_DIR?.trim();
   const tempRuntimeDir = () =>
     join(
@@ -156,10 +227,13 @@ export function rollingProviderSlots(baseRuntimeDir) {
     .map((entry) => resolveRollingSlotPaths(baseRuntimeDir, entry.name));
 }
 
-function providerHostPathsIn(runtimeDir) {
+function providerHostPathsIn(
+  runtimeDir,
+  controlSocketPath = join(runtimeDir, "control.sock"),
+) {
   return {
     runtimeDir,
-    controlSocketPath: join(runtimeDir, "control.sock"),
+    controlSocketPath,
     descriptorPath: join(runtimeDir, "host.json"),
     tokenPath: join(runtimeDir, "token"),
     lockPath: join(runtimeDir, "host.lock"),
@@ -250,6 +324,10 @@ function fromPreviousLinuxBoot(current, recorded) {
 }
 
 export function ensurePrivateProviderHostDirectory(runtimeDir) {
+  if (isWindows) {
+    ensurePrivateWindowsDirectory(runtimeDir);
+    return;
+  }
   mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
   assertPrivateOwnedPath(runtimeDir, "directory");
   chmodSync(runtimeDir, 0o700);
@@ -262,12 +340,13 @@ function writePrivateFileAtomic(path, value, mode = 0o600) {
     const descriptor = openSync(temporaryPath, "wx", 0o600);
     try {
       writeSync(descriptor, value);
-      fchmodSync(descriptor, mode);
+      // A Windows file inherits the directory's owner-only access rules.
+      if (!isWindows) fchmodSync(descriptor, mode);
       fsyncSync(descriptor);
     } finally {
       closeSync(descriptor);
     }
-    renameSync(temporaryPath, path);
+    retryWindowsFileContention(() => renameSync(temporaryPath, path));
   } catch (error) {
     removePathIfPresent(temporaryPath);
     throw error;
@@ -280,8 +359,8 @@ export function createProviderHostToken(tokenPath) {
   return token;
 }
 
-export function readProviderHostToken(tokenPath) {
-  assertPrivateOwnedPath(tokenPath, "file");
+export function readProviderHostToken(tokenPath, { fresh = true } = {}) {
+  assertPrivateOwnedPath(tokenPath, "file", { fresh });
   const token = readFileSync(tokenPath, "utf8").trim();
   if (!token) throw new Error("Provider host token file is empty");
   return token;
@@ -312,10 +391,29 @@ function parseProcessGroup(value) {
   ) {
     throw new Error("Invalid provider host process-group identity");
   }
+  if (
+    value.jobName !== undefined &&
+    (typeof value.jobName !== "string" || !value.jobName)
+  )
+    throw new Error("Invalid provider host Windows Job name");
   return {
     processGroupId: value.processGroupId,
     leaderStartTime: value.leaderStartTime,
+    ...(value.jobName ? { jobName: value.jobName } : {}),
   };
+}
+
+function usesStablePaths(descriptor, paths) {
+  if (!isWindows)
+    return (
+      descriptor.controlSocketPath === paths.controlSocketPath &&
+      descriptor.tokenFilePath === paths.tokenPath
+    );
+  // The pipe name is random per host, so only its directory prefix is stable.
+  return (
+    isControlPipePathFor(paths.runtimeDir, descriptor.controlSocketPath) &&
+    descriptor.tokenFilePath.toLowerCase() === paths.tokenPath.toLowerCase()
+  );
 }
 
 function parseProviderHostDescriptor(raw, paths) {
@@ -338,10 +436,7 @@ function parseProviderHostDescriptor(raw, paths) {
   ) {
     throw new Error("Invalid provider host descriptor");
   }
-  if (
-    descriptor.controlSocketPath !== paths.controlSocketPath ||
-    descriptor.tokenFilePath !== paths.tokenPath
-  ) {
+  if (!usesStablePaths(descriptor, paths)) {
     throw new Error("Provider host descriptor points outside its stable path");
   }
   return {
@@ -356,7 +451,9 @@ function parseProviderHostDescriptor(raw, paths) {
 export function readProviderHostDescriptor(paths) {
   assertPrivateOwnedPath(paths.descriptorPath, "file");
   return parseProviderHostDescriptor(
-    readFileSync(paths.descriptorPath, "utf8"),
+    retryWindowsFileContention(() =>
+      readFileSync(paths.descriptorPath, "utf8"),
+    ),
     paths,
   );
 }
@@ -374,7 +471,7 @@ export function writeProviderHostDescriptor(paths, descriptor) {
 
 export function readProviderHostReceipts(paths) {
   if (!existsSync(paths.receiptPath)) return [];
-  assertPrivateOwnedPath(paths.receiptPath, "file");
+  assertPrivateOwnedPath(paths.receiptPath, "file", { fresh: true });
   const value = JSON.parse(readFileSync(paths.receiptPath, "utf8"));
   if (!Array.isArray(value)) {
     throw new Error("Invalid provider host receipt store");
@@ -482,9 +579,13 @@ function parseRecentRuntimeCandidate(value) {
 export function consumeProviderHostRecentRuntimes(paths, now = Date.now()) {
   if (!existsSync(paths.recentRuntimePath)) return [];
   const consumedPath = `${paths.recentRuntimePath}.${process.pid}.${randomUUID()}.consumed`;
-  renameSync(paths.recentRuntimePath, consumedPath);
+  retryWindowsFileContention(() =>
+    renameSync(paths.recentRuntimePath, consumedPath),
+  );
   try {
-    const fileStat = assertPrivateOwnedPath(consumedPath, "file");
+    const fileStat = assertPrivateOwnedPath(consumedPath, "file", {
+      fresh: true,
+    });
     if (fileStat.size > MAX_RECENT_RUNTIME_BYTES) {
       throw new Error("Provider host recent runtime store is too large");
     }
@@ -635,21 +736,40 @@ async function terminateOwnedProcessGroup(target) {
 }
 
 function removePathIfPresent(path) {
+  // A pipe disappears with its last handle and is not a file to remove.
+  if (isNamedPipePath(path)) return;
   try {
-    rmSync(path);
+    retryWindowsFileContention(() => rmSync(path));
   } catch (error) {
     if (error?.code !== "ENOENT") throw error;
   }
+}
+
+/**
+ * Whether the process that wrote a lock is gone. Windows reuses PIDs quickly,
+ * across reboots too, so a dead owner's PID often names something else. Two
+ * well-formed FILETIME identities are exact: when they differ, the recorded
+ * process has exited. Other platforms keep refusing a reused PID.
+ */
+function lockOwnerGone(identity, state) {
+  return (
+    state === "absent" ||
+    (isWindows &&
+      state === "different" &&
+      /^win32:[1-9]\d*$/.test(identity.startTime))
+  );
 }
 
 function acquireExclusiveRecord(path, record, occupiedMessage) {
   ensurePrivateProviderHostDirectory(dirname(path));
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const descriptor = openSync(path, "wx", LIVE_PROVIDER_HOST_FILE_MODE);
+      const descriptor = retryWindowsFileContention(() =>
+        openSync(path, "wx", LIVE_PROVIDER_HOST_FILE_MODE),
+      );
       try {
         writeSync(descriptor, `${JSON.stringify(record)}\n`);
-        fchmodSync(descriptor, LIVE_PROVIDER_HOST_FILE_MODE);
+        if (!isWindows) fchmodSync(descriptor, LIVE_PROVIDER_HOST_FILE_MODE);
         fsyncSync(descriptor);
       } finally {
         closeSync(descriptor);
@@ -657,10 +777,12 @@ function acquireExclusiveRecord(path, record, occupiedMessage) {
       const expected = JSON.stringify(record);
       return () => {
         try {
-          const current = JSON.stringify(
-            JSON.parse(readFileSync(path, "utf8")),
-          );
-          if (current === expected) removePathIfPresent(path);
+          retryWindowsFileContention(() => {
+            const current = JSON.stringify(
+              JSON.parse(readFileSync(path, "utf8")),
+            );
+            if (current === expected) rmSync(path);
+          });
         } catch (error) {
           if (error?.code !== "ENOENT") throw error;
         }
@@ -681,17 +803,19 @@ function acquireExclusiveRecord(path, record, occupiedMessage) {
       )
         ? "absent"
         : processIdentityState(identity);
-      if (state !== "absent") {
+      if (!lockOwnerGone(identity, state)) {
         throw new Error(
           state === "same"
             ? occupiedMessage
             : `${occupiedMessage}: lock PID identity is ambiguous`,
         );
       }
-      const unchanged =
-        readFileSync(path, "utf8") === `${JSON.stringify(existing)}\n`;
-      if (!unchanged) throw new Error(`${occupiedMessage}: lock changed`);
-      removePathIfPresent(path);
+      retryWindowsFileContention(() => {
+        const unchanged =
+          readFileSync(path, "utf8") === `${JSON.stringify(existing)}\n`;
+        if (!unchanged) throw new Error(`${occupiedMessage}: lock changed`);
+        rmSync(path, { force: true });
+      });
     }
   }
   throw new Error(occupiedMessage);
@@ -706,6 +830,8 @@ export function acquireProviderHostLock(paths, owner) {
 }
 
 export async function finishLegacyProviderHostMigration(legacyPaths) {
+  // Windows hosting began at the current location.
+  if (isWindows) return;
   if (!legacyPaths || !existsSync(legacyPaths.runtimeDir)) return;
   assertPrivateOwnedPath(legacyPaths.runtimeDir, "directory");
 
@@ -1180,6 +1306,7 @@ function providerHostOwnerAbsent(descriptor) {
 /**
  * @param {NonNullable<ReturnType<typeof resolveProviderHostPaths>>} paths
  * @param {{ expectedIdentity?: { sourceIdentity: Record<string, unknown>, buildIdentity: string }, timeoutMs?: number }} [options]
+ * @returns {Promise<{ state: string, descriptor?: any, token?: string, status?: any, incompatibility?: string, ownerReused?: boolean, error?: string }>}
  */
 export async function discoverProviderHost(
   paths,
@@ -1190,6 +1317,8 @@ export async function discoverProviderHost(
       "Provider host discovery requires expected source identity",
     );
   }
+  if (isWindows)
+    return discoverWindowsProviderHost(paths, expectedIdentity, timeoutMs);
   let descriptor;
   let previousBoot;
   try {
@@ -1222,6 +1351,15 @@ export async function discoverProviderHost(
       error: "Provider host owner process is gone",
     };
   }
+  return adoptProviderHost(paths, descriptor, expectedIdentity, timeoutMs);
+}
+
+async function adoptProviderHost(
+  paths,
+  descriptor,
+  expectedIdentity,
+  timeoutMs,
+) {
   if (descriptor.hostProtocolVersion !== PROVIDER_HOST_PROTOCOL_VERSION) {
     return { state: "incompatible", descriptor, incompatibility: "protocol" };
   }
@@ -1237,7 +1375,7 @@ export async function discoverProviderHost(
     };
   }
   try {
-    const token = readProviderHostToken(paths.tokenPath);
+    const token = readProviderHostToken(paths.tokenPath, { fresh: false });
     const status = await requestProviderHost(
       {
         controlSocketPath: descriptor.controlSocketPath,
@@ -1258,11 +1396,76 @@ export async function discoverProviderHost(
     return { state: "available", descriptor, token, status };
   } catch (error) {
     return {
-      state: "unresponsive",
+      // A verified Windows owner keeps its sessions through a slow reply. Its
+      // state only ever permits recovery once that owner is proven gone.
+      state: isWindows ? "unresponsive-live" : "unresponsive",
       descriptor,
       error: errorMessage(error),
     };
   }
+}
+
+/** Whether nothing listens on the pipe; anything less certain is false. */
+function isPipeAbsent(path) {
+  return new Promise((resolveAbsent) => {
+    const socket = createConnection(path);
+    const finish = (absent) => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolveAbsent(absent);
+    };
+    const timer = setTimeout(() => finish(false), DEFAULT_STATUS_TIMEOUT_MS);
+    socket.once("connect", () => finish(false));
+    socket.on("error", (error) => finish(error.code === "ENOENT"));
+  });
+}
+
+/**
+ * Whether the recorded owner still runs. A reused PID counts as gone only when
+ * its control pipe is gone too, because the pipe closes with the host.
+ */
+async function windowsOwnerState(descriptor) {
+  const state = processIdentityState(descriptor.owner);
+  if (state !== "different") return state;
+  if (await isPipeAbsent(descriptor.controlSocketPath)) return "reused";
+  throw new Error("Provider host owner PID identity is ambiguous");
+}
+
+async function discoverWindowsProviderHost(paths, expectedIdentity, timeoutMs) {
+  let descriptor;
+  let owner;
+  try {
+    if (!existsSync(paths.runtimeDir)) return { state: "absent" };
+    // One helper start reads every access rule that adoption depends on.
+    const files = [paths.descriptorPath, paths.tokenPath].filter((path) =>
+      existsSync(path),
+    );
+    assertPrivateWindowsStorage(paths.runtimeDir, files, { fresh: true });
+    if (!files.includes(paths.descriptorPath)) return { state: "absent" };
+    descriptor = readProviderHostDescriptor(paths);
+    owner = await windowsOwnerState(descriptor);
+  } catch (error) {
+    // A stopping host can remove its files between these reads.
+    if (error?.code === "ENOENT" && !existsSync(paths.descriptorPath))
+      return { state: "absent" };
+    return { state: "ownership-unknown", error: errorMessage(error) };
+  }
+  if (owner !== "same") {
+    return {
+      state: "unresponsive",
+      descriptor,
+      error: "Provider host owner process is gone",
+      ...(owner === "reused" ? { ownerReused: true } : {}),
+    };
+  }
+  return adoptProviderHost(paths, descriptor, expectedIdentity, timeoutMs);
+}
+
+/** Reap a gone host's workers without ever signaling a process by PID. */
+async function recoverWindowsWorkers(descriptor) {
+  if ((await windowsOwnerState(descriptor)) === "same")
+    throw new Error("Provider host owner is still running");
+  await reapRecordedWindowsJobs(descriptor.processGroups);
 }
 
 export async function recoverProviderHost(paths, expectedDescriptor) {
@@ -1272,7 +1475,9 @@ export async function recoverProviderHost(paths, expectedDescriptor) {
     if (current.descriptorId !== expectedDescriptor.descriptorId) {
       throw new Error("Provider host changed before recovery");
     }
-    if (
+    if (isWindows) {
+      await recoverWindowsWorkers(current);
+    } else if (
       !fromPreviousLinuxBoot(
         readLinuxHomeHostScope(paths),
         current.linuxHostScope,

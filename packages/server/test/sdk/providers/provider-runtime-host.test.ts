@@ -14,7 +14,7 @@ import { openSqliteOrThrow } from "../../../src/storage/sqlite.js";
 import { migrateDiscoveryDatabase } from "../../../src/storage/discovery-sqlite.js";
 import { ApiReceiptStore } from "../../../src/core-api/receipt-store.js";
 import { SessionCommands } from "../../../src/core-api/session-commands.js";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
   chmod,
@@ -24,7 +24,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { createConnection } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,6 +45,7 @@ import {
 import {
   captureProcessIdentity,
   consumeProviderHostRecentRuntimes,
+  createControlPipePath,
   createProviderHostSourceIdentity,
   createProviderHostToken,
   discoverProviderHost,
@@ -58,6 +59,12 @@ import {
   writeProviderHostRecentRuntimes,
   writeProviderHostReceipts,
 } from "../../../../../scripts/provider-runtime-discovery.mjs";
+import {
+  WindowsJobManager,
+  assertPrivateWindowsStorage,
+  formatWindowsJobName,
+  windowsPowerShellPath,
+} from "../../../../../scripts/provider-windows-process.mjs";
 import {
   closeProviderRuntimeHostRegistration,
   ensureProviderRuntimeHost,
@@ -93,9 +100,14 @@ const expectedProviderHostIdentity = createProviderHostSourceIdentity({
 });
 
 const GiB = 2 ** 30;
+const isWindows = process.platform === "win32";
 const nativeHostSupported =
-  process.platform === "linux" || process.platform === "darwin";
+  isWindows || process.platform === "linux" || process.platform === "darwin";
 const runtimeTmpDir = process.platform === "darwin" ? "/tmp" : tmpdir();
+// Every Windows host compiles its Job helper with Add-Type before it is ready.
+// Plan 213 measured 5.2 s cold and allows 20 s, so each case that starts one
+// gets that allowance beyond its own budget.
+const caseTimeout = (ms: number) => (isWindows ? ms + 20_000 : ms);
 // Inventory runs the native identity probe, which is bounded at 3 s on macOS.
 // Intel CI job 141809011326 exhausted the 1 s default. Use the system test's
 // inventory budget, established after the same failure in run 36820386055.
@@ -228,6 +240,37 @@ async function waitForChildExit(
   });
 }
 
+function hostEndpoint(runtimeRoot: string): string {
+  return isWindows
+    ? createControlPipePath(runtimeRoot, "test")
+    : join(runtimeRoot, "host.sock");
+}
+
+/** Windows refuses a directory it did not create, such as one from mkdtemp. */
+function stableDirectory(runtimeRoot: string): string {
+  return isWindows ? join(runtimeRoot, "host") : runtimeRoot;
+}
+
+/** Ends a foreground host cleanly. Windows signals terminate without cleanup. */
+function stopHost(host: ChildProcess): void {
+  if (isWindows) host.send({ type: "shutdown", reason: "test stop" });
+  else host.kill("SIGTERM");
+}
+
+async function endpointClosed(path: string): Promise<boolean> {
+  if (!isWindows) return !existsSync(path);
+  return await new Promise((resolve) => {
+    const socket = createConnection(path);
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(false);
+    });
+    socket.once("error", (error: NodeJS.ErrnoException) =>
+      resolve(error.code === "ENOENT"),
+    );
+  });
+}
+
 const hostDiagnostics = new WeakMap<
   ChildProcess,
   { output: string; error?: Error }
@@ -240,10 +283,10 @@ function spawnHeadlessHost(runtimeRoot: string): ChildProcess {
       cwd: dirname(providerHostEntrypoint),
       env: {
         ...process.env,
-        YEP_PROVIDER_HOST_RUNTIME_DIR: runtimeRoot,
+        YEP_PROVIDER_HOST_RUNTIME_DIR: stableDirectory(runtimeRoot),
         YEP_PROVIDER_RUNTIME_WORKER_PATH: fixtureWorker,
       },
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe", ...(isWindows ? ["ipc" as const] : [])],
     },
   );
   const diagnostics: { output: string; error?: Error } = { output: "" };
@@ -262,7 +305,7 @@ function spawnHeadlessHost(runtimeRoot: string): ChildProcess {
 async function waitForAvailableHost(
   paths: NonNullable<ReturnType<typeof resolveProviderHostPaths>>,
   child: ChildProcess,
-  timeoutMs = 10_000,
+  timeoutMs = caseTimeout(10_000),
 ) {
   const started = Date.now();
   const deadline = started + timeoutMs;
@@ -470,7 +513,7 @@ async function collectProviderHostUntilAccepted(
 
 function processGroupAlive(processGroupId: number): boolean {
   try {
-    process.kill(-processGroupId, 0);
+    process.kill(isWindows ? processGroupId : -processGroupId, 0);
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code !== "ESRCH";
@@ -482,13 +525,15 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   await Promise.all(
-    temporaryPaths
-      .splice(0)
-      .map((path) => rm(path, { recursive: true, force: true })),
+    temporaryPaths.splice(0).map((path) =>
+      // Windows can hold a file briefly after the process using it exits.
+      rm(path, { recursive: true, force: true, maxRetries: 5 }),
+    ),
   );
 });
 
 describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
+  if (isWindows) vi.setConfig({ testTimeout: 30_000 });
   beforeEach(() => {
     vi.stubEnv("YEP_PROVIDER_HOST_ENABLED", "true");
   });
@@ -502,7 +547,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       vi.stubEnv("YA_LAUNCH_PROBE_MODE", mode);
       const host = new ProviderRuntimeHost({
         runtimeDir: runtimeRoot,
-        controlSocketPath: join(runtimeRoot, "host.sock"),
+        controlSocketPath: hostEndpoint(runtimeRoot),
         token: "test",
         workerPath: join(
           dirname(fixtureWorker),
@@ -526,6 +571,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
         await waitUntil(() => existsSync(join(runtimeRoot, "started")));
         if (mode === "old") {
           expect(existsSync(join(runtimeRoot, "effects"))).toBe(false);
+          await waitUntil(() => host.runtimes.size === 1);
           const entry = [...host.runtimes.values()][0];
           pid = entry.pid;
           await host.terminateRuntime(
@@ -557,7 +603,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     temporaryPaths.push(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
-      controlSocketPath: join(runtimeRoot, "host.sock"),
+      controlSocketPath: hostEndpoint(runtimeRoot),
       token: "test",
     });
     host.registeredServers.set("server", {});
@@ -607,7 +653,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     vi.stubEnv("YA_LAUNCH_PROBE_MODE", "hold-ready");
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
-      controlSocketPath: join(runtimeRoot, "host.sock"),
+      controlSocketPath: hostEndpoint(runtimeRoot),
       token: "test",
       workerPath: join(
         dirname(fixtureWorker),
@@ -660,7 +706,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     let survives = true;
     const host = new ProviderRuntimeHost({
       runtimeDir: root,
-      controlSocketPath: join(root, "host.sock"),
+      controlSocketPath: hostEndpoint(root),
       token: "survivor",
       workerPath: fixtureWorker,
       terminateGroup: async () => {
@@ -670,7 +716,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       },
     });
     await host.start();
-    process.env.YEP_PROVIDER_RUNTIME_SOCKET = join(root, "host.sock");
+    process.env.YEP_PROVIDER_RUNTIME_SOCKET = hostEndpoint(root);
     process.env.YEP_PROVIDER_RUNTIME_TOKEN = "survivor";
     process.env.YEP_SERVER_GENERATION = "survivor";
     const supervisor = new Supervisor({
@@ -718,7 +764,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
         .mockImplementation(() => undefined);
       const host = new ProviderRuntimeHost({
         runtimeDir: root,
-        controlSocketPath: join(root, "host.sock"),
+        controlSocketPath: hostEndpoint(root),
         token: "tier-host",
         workerPath: fixtureWorker,
       });
@@ -739,7 +785,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
         },
       );
       await host.start();
-      process.env.YEP_PROVIDER_RUNTIME_SOCKET = join(root, "host.sock");
+      process.env.YEP_PROVIDER_RUNTIME_SOCKET = hostEndpoint(root);
       process.env.YEP_PROVIDER_RUNTIME_TOKEN = "tier-host";
       process.env.YEP_SERVER_GENERATION = "tier-host";
       try {
@@ -825,10 +871,11 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     );
     temporaryPaths.push(runtimeRoot);
     const paths = resolveProviderHostPaths({
-      YEP_PROVIDER_HOST_RUNTIME_DIR: runtimeRoot,
+      YEP_PROVIDER_HOST_RUNTIME_DIR: stableDirectory(runtimeRoot),
     });
     if (!paths) throw new Error("expected provider host paths");
     const host = spawnHeadlessHost(runtimeRoot);
+    let controlSocketPath = paths.controlSocketPath;
 
     try {
       const connection = await waitForAvailableHost(paths, host);
@@ -857,7 +904,11 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
           "agent-api-management",
           "agent-api-peers",
         ],
-        controlSocketPath: paths.controlSocketPath,
+        controlSocketPath: isWindows
+          ? expect.stringMatching(
+              /^\\\\\.\\pipe\\yep-anywhere-[0-9a-f]{8}-[0-9a-f]{16}-ctrl$/,
+            )
+          : paths.controlSocketPath,
         tokenFilePath: paths.tokenPath,
         owner: {
           pid: host.pid,
@@ -900,12 +951,21 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
         state: "incompatible",
         incompatibility: "source-identity",
       });
-      for (const path of [
-        paths.descriptorPath,
-        paths.tokenPath,
-        paths.controlSocketPath,
-      ]) {
-        expect((await stat(path)).mode & 0o077).toBe(0);
+      controlSocketPath = connection.descriptor.controlSocketPath;
+      if (isWindows) {
+        assertPrivateWindowsStorage(
+          paths.runtimeDir,
+          [paths.descriptorPath, paths.tokenPath],
+          { fresh: true },
+        );
+      } else {
+        for (const path of [
+          paths.descriptorPath,
+          paths.tokenPath,
+          paths.controlSocketPath,
+        ]) {
+          expect((await stat(path)).mode & 0o077).toBe(0);
+        }
       }
 
       const duplicate = spawn(
@@ -915,7 +975,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
           cwd: dirname(providerHostEntrypoint),
           env: {
             ...process.env,
-            YEP_PROVIDER_HOST_RUNTIME_DIR: runtimeRoot,
+            YEP_PROVIDER_HOST_RUNTIME_DIR: stableDirectory(runtimeRoot),
             YEP_PROVIDER_RUNTIME_WORKER_PATH: fixtureWorker,
           },
           stdio: ["ignore", "ignore", "pipe"],
@@ -931,7 +991,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       );
     } finally {
       if (host.exitCode === null && host.signalCode === null) {
-        host.kill("SIGTERM");
+        stopHost(host);
       }
       await waitForChildExit(host).catch(() => {
         host.kill("SIGKILL");
@@ -939,7 +999,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     }
 
     await waitUntil(() => !existsSync(paths.descriptorPath));
-    expect(existsSync(paths.controlSocketPath)).toBe(false);
+    expect(await endpointClosed(controlSocketPath)).toBe(true);
     expect(existsSync(paths.tokenPath)).toBe(false);
     expect(existsSync(paths.lockPath)).toBe(false);
   }, 45_000);
@@ -950,7 +1010,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     );
     temporaryPaths.push(runtimeRoot);
     const paths = resolveProviderHostPaths({
-      YEP_PROVIDER_HOST_RUNTIME_DIR: runtimeRoot,
+      YEP_PROVIDER_HOST_RUNTIME_DIR: stableDirectory(runtimeRoot),
     });
     if (!paths) throw new Error("expected provider host paths");
     const candidate = {
@@ -972,7 +1032,8 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     expect(
       JSON.parse(await readFile(paths.recentRuntimePath, "utf8")).version,
     ).toBe(1);
-    expect((await stat(paths.recentRuntimePath)).mode & 0o077).toBe(0);
+    if (!isWindows)
+      expect((await stat(paths.recentRuntimePath)).mode & 0o077).toBe(0);
     expect(consumeProviderHostRecentRuntimes(paths)).toEqual([
       { ...candidate, expiresAt: expect.any(String) },
     ]);
@@ -999,7 +1060,13 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     expect(existsSync(paths.recentRuntimePath)).toBe(false);
 
     writeProviderHostRecentRuntimes(paths, [candidate]);
-    await chmod(paths.recentRuntimePath, 0o644);
+    if (isWindows)
+      execFileSync("icacls.exe", [
+        paths.recentRuntimePath,
+        "/grant",
+        "*S-1-1-0:R",
+      ]);
+    else await chmod(paths.recentRuntimePath, 0o644);
     expect(() => consumeProviderHostRecentRuntimes(paths)).toThrow(
       "is not private",
     );
@@ -1011,7 +1078,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       join(runtimeTmpDir, "provider-host-live-only-"),
     );
     temporaryPaths.push(runtimeRoot);
-    const controlSocketPath = join(runtimeRoot, "host.sock");
+    const controlSocketPath = hostEndpoint(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
       controlSocketPath,
@@ -1070,7 +1137,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     );
     temporaryPaths.push(runtimeRoot);
     const paths = resolveProviderHostPaths({
-      YEP_PROVIDER_HOST_RUNTIME_DIR: runtimeRoot,
+      YEP_PROVIDER_HOST_RUNTIME_DIR: stableDirectory(runtimeRoot),
     });
     if (!paths) throw new Error("expected provider host paths");
     const host = spawnHeadlessHost(runtimeRoot);
@@ -1201,11 +1268,11 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       });
     } finally {
       if (host.exitCode === null && host.signalCode === null) {
-        host.kill("SIGTERM");
+        stopHost(host);
       }
       await waitForChildExit(host).catch(() => host.kill("SIGKILL"));
     }
-  }, 15_000);
+  }, 35_000);
 
   // CI 45484393274 exhausted 5 s around host startup, replay, and teardown.
   it("detaches after acceptance and resumes one turn from a record cursor", async () => {
@@ -1214,7 +1281,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     );
     temporaryPaths.push(runtimeRoot);
     const paths = resolveProviderHostPaths({
-      YEP_PROVIDER_HOST_RUNTIME_DIR: runtimeRoot,
+      YEP_PROVIDER_HOST_RUNTIME_DIR: stableDirectory(runtimeRoot),
     });
     if (!paths) throw new Error("expected provider host paths");
     const host = spawnHeadlessHost(runtimeRoot);
@@ -1288,11 +1355,11 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       ]);
     } finally {
       if (host.exitCode === null && host.signalCode === null) {
-        host.kill("SIGTERM");
+        stopHost(host);
       }
       await waitForChildExit(host).catch(() => host.kill("SIGKILL"));
     }
-  }, 15_000);
+  }, 35_000);
 
   // Two host starts take most of this case: 3.7-13.6s on 66 passing Intel
   // macOS CI runs, and past the former 15s limit in 51024464171. Allow 3x that
@@ -1304,7 +1371,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     );
     temporaryPaths.push(runtimeRoot);
     const paths = resolveProviderHostPaths({
-      YEP_PROVIDER_HOST_RUNTIME_DIR: runtimeRoot,
+      YEP_PROVIDER_HOST_RUNTIME_DIR: stableDirectory(runtimeRoot),
     });
     if (!paths) throw new Error("expected provider host paths");
     const startHost = () => spawnHeadlessHost(runtimeRoot);
@@ -1334,10 +1401,11 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
         outcome: "completed",
       });
 
-      host.kill("SIGTERM");
+      stopHost(host);
       expect((await waitForChildExit(host)).code).toBe(0);
       expect(existsSync(paths.recentRuntimePath)).toBe(true);
-      expect((await stat(paths.recentRuntimePath)).mode & 0o077).toBe(0);
+      if (!isWindows)
+        expect((await stat(paths.recentRuntimePath)).mode & 0o077).toBe(0);
 
       host = startHost();
       const replacementConnection = await waitForAvailableHost(paths, host);
@@ -1430,7 +1498,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       ]);
     } finally {
       if (host.exitCode === null && host.signalCode === null) {
-        host.kill("SIGTERM");
+        stopHost(host);
       }
       await waitForChildExit(host).catch(() => host.kill("SIGKILL"));
     }
@@ -1441,7 +1509,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       join(runtimeTmpDir, "provider-host-receipt-"),
     );
     temporaryPaths.push(runtimeRoot);
-    const controlSocketPath = join(runtimeRoot, "host.sock");
+    const controlSocketPath = hostEndpoint(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
       controlSocketPath,
@@ -1492,7 +1560,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       join(runtimeTmpDir, "provider-host-receipt-"),
     );
     temporaryPaths.push(runtimeRoot);
-    const controlSocketPath = join(runtimeRoot, "host.sock");
+    const controlSocketPath = hostEndpoint(runtimeRoot);
     let receiptWrites = 0;
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
@@ -1544,13 +1612,16 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     await host.shutdown("terminal receipt failure test complete");
   });
 
-  it("recovers only a stale host with verified process identities", async () => {
+  it("recovers only a stale host with verified process identities", async ({
+    skip,
+  }) => {
+    skip(isWindows, "Needs POSIX process groups");
     const runtimeRoot = await mkdtemp(
       join(runtimeTmpDir, "provider-host-stale-"),
     );
     temporaryPaths.push(runtimeRoot);
     const paths = resolveProviderHostPaths({
-      YEP_PROVIDER_HOST_RUNTIME_DIR: runtimeRoot,
+      YEP_PROVIDER_HOST_RUNTIME_DIR: stableDirectory(runtimeRoot),
     });
     if (!paths) throw new Error("expected provider host paths");
     const owner = spawn(
@@ -1667,7 +1738,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     );
     temporaryPaths.push(runtimeRoot);
     const paths = resolveProviderHostPaths({
-      YEP_PROVIDER_HOST_RUNTIME_DIR: runtimeRoot,
+      YEP_PROVIDER_HOST_RUNTIME_DIR: stableDirectory(runtimeRoot),
     });
     if (!paths) throw new Error("expected provider host paths");
     const owner = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
@@ -1700,19 +1771,27 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     expect(discovery.state).toBe("unresponsive");
     if (discovery.state !== "unresponsive") return;
 
-    await finishLegacyProviderHostMigration(paths);
+    if (isWindows) {
+      // Windows has no earlier location to migrate, so this must do nothing.
+      await finishLegacyProviderHostMigration(paths);
+      expect(existsSync(paths.descriptorPath)).toBe(true);
+      await recoverProviderHost(paths, discovery.descriptor);
+    } else await finishLegacyProviderHostMigration(paths);
     await expect(
       discoverProviderHost(paths, { expectedIdentity, timeoutMs: 50 }),
     ).resolves.toEqual({ state: "absent" });
   });
 
-  it("fails closed when a stale descriptor PID identity is ambiguous", async () => {
+  it("fails closed when a stale descriptor PID identity is ambiguous", async ({
+    skip,
+  }) => {
+    skip(isWindows, "Needs POSIX process groups");
     const runtimeRoot = await mkdtemp(
       join(runtimeTmpDir, "provider-host-ambiguous-"),
     );
     temporaryPaths.push(runtimeRoot);
     const paths = resolveProviderHostPaths({
-      YEP_PROVIDER_HOST_RUNTIME_DIR: runtimeRoot,
+      YEP_PROVIDER_HOST_RUNTIME_DIR: stableDirectory(runtimeRoot),
     });
     if (!paths) throw new Error("expected provider host paths");
     const owner = spawn(
@@ -1765,7 +1844,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     temporaryPaths.push(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
-      controlSocketPath: join(runtimeRoot, "host.sock"),
+      controlSocketPath: hostEndpoint(runtimeRoot),
       token: "test-token",
       workerPath: fixtureWorker,
     });
@@ -1824,7 +1903,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     temporaryPaths.push(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
-      controlSocketPath: join(runtimeRoot, "host.sock"),
+      controlSocketPath: hostEndpoint(runtimeRoot),
       token: "test-token",
       attachTimeoutMs: 150,
       workerPath: fixtureWorker,
@@ -1879,7 +1958,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     temporaryPaths.push(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
-      controlSocketPath: join(runtimeRoot, "host.sock"),
+      controlSocketPath: hostEndpoint(runtimeRoot),
       token: "test-token",
       attachTimeoutMs: 5_000,
       workerPath: fixtureWorker,
@@ -2020,7 +2099,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     temporaryPaths.push(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
-      controlSocketPath: join(runtimeRoot, "host.sock"),
+      controlSocketPath: hostEndpoint(runtimeRoot),
       token: "test-token",
       workerPath: fixtureWorker,
     });
@@ -2053,7 +2132,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     temporaryPaths.push(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
-      controlSocketPath: join(runtimeRoot, "host.sock"),
+      controlSocketPath: hostEndpoint(runtimeRoot),
       token: "test-token",
       workerPath: fixtureWorker,
     });
@@ -2090,7 +2169,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
-      controlSocketPath: join(runtimeRoot, "host.sock"),
+      controlSocketPath: hostEndpoint(runtimeRoot),
       token: "test-token",
       workerPath: fixtureWorker,
       terminateGroup: async () => {
@@ -2164,7 +2243,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
-      controlSocketPath: join(runtimeRoot, "host.sock"),
+      controlSocketPath: hostEndpoint(runtimeRoot),
       token: "test-token",
       workerPath: fixtureWorker,
       terminateGroup: async () => {
@@ -2217,7 +2296,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     temporaryPaths.push(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
-      controlSocketPath: join(runtimeRoot, "host.sock"),
+      controlSocketPath: hostEndpoint(runtimeRoot),
       token: "test-token",
       attachTimeoutMs: 100,
       workerPath: fixtureWorker,
@@ -2244,14 +2323,17 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     await host.shutdown("unattached test complete");
   });
 
-  it("reaps wrapper-lifetime provider resources on terminal shutdown", async () => {
+  it("reaps wrapper-lifetime provider resources on terminal shutdown", async ({
+    skip,
+  }) => {
+    skip(isWindows, "Needs POSIX process groups");
     const runtimeRoot = await mkdtemp(
       join(runtimeTmpDir, "provider-host-test-"),
     );
     temporaryPaths.push(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
-      controlSocketPath: join(runtimeRoot, "host.sock"),
+      controlSocketPath: hostEndpoint(runtimeRoot),
       token: "test-token",
       workerPath: fixtureWorker,
     });
@@ -2288,14 +2370,17 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     }
   });
 
-  it("does not signal a process group whose native identity changed", async () => {
+  it("does not signal a process group whose native identity changed", async ({
+    skip,
+  }) => {
+    skip(isWindows, "Needs POSIX process groups");
     const runtimeRoot = await mkdtemp(
       join(runtimeTmpDir, "provider-host-test-"),
     );
     temporaryPaths.push(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
-      controlSocketPath: join(runtimeRoot, "host.sock"),
+      controlSocketPath: hostEndpoint(runtimeRoot),
       token: "test-token",
       workerPath: fixtureWorker,
     });
@@ -2328,7 +2413,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       join(runtimeTmpDir, "provider-history-test-"),
     );
     temporaryPaths.push(runtimeRoot);
-    const controlSocketPath = join(runtimeRoot, "host.sock");
+    const controlSocketPath = hostEndpoint(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
       controlSocketPath,
@@ -2364,7 +2449,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       join(runtimeTmpDir, "provider-proxy-test-"),
     );
     temporaryPaths.push(runtimeRoot);
-    const controlSocketPath = join(runtimeRoot, "host.sock");
+    const controlSocketPath = hostEndpoint(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
       controlSocketPath,
@@ -2405,7 +2490,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       join(runtimeTmpDir, "provider-proxy-test-"),
     );
     temporaryPaths.push(runtimeRoot);
-    const controlSocketPath = join(runtimeRoot, "host.sock");
+    const controlSocketPath = hostEndpoint(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
       controlSocketPath,
@@ -2452,7 +2537,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
   it("omits API advertisement for ineligible launches against an older host", async () => {
     const runtimeRoot = await mkdtemp(join(runtimeTmpDir, "old-api-host-"));
     temporaryPaths.push(runtimeRoot);
-    const controlSocketPath = join(runtimeRoot, "host.sock");
+    const controlSocketPath = hostEndpoint(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
       controlSocketPath,
@@ -2519,7 +2604,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
   it("routes real agent HTTP reads through the worker socket across controller replacement", async () => {
     const runtimeRoot = await mkdtemp(join(runtimeTmpDir, "api-host-"));
     temporaryPaths.push(runtimeRoot);
-    const controlSocketPath = join(runtimeRoot, "host.sock");
+    const controlSocketPath = hostEndpoint(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
       controlSocketPath,
@@ -2757,8 +2842,11 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       expect(JSON.parse(me.body).session.id).toBe("api-fixture");
       second.queue.push({ text: "/v0/servers/profile-api-host/projects" });
       expect(
-        ((await second.iterator.next()).value!.apiResult as { status: number })
-          .status,
+        (
+          (await second.iterator.next()).value!.apiResult as {
+            status: number;
+          }
+        ).status,
       ).toBe(200);
       second.queue.push({
         text: JSON.stringify({ path: sendPath, body: sendBody }),
@@ -2794,8 +2882,11 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       );
       second.queue.push({ text: "/v0/me" });
       expect(
-        ((await second.iterator.next()).value!.apiResult as { status: number })
-          .status,
+        (
+          (await second.iterator.next()).value!.apiResult as {
+            status: number;
+          }
+        ).status,
       ).toBe(200);
       await revokeHostedPeerAgentApiAccess(
         "profile-api-host",
@@ -2811,8 +2902,11 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       ).toBe(200);
       second.queue.push({ text: "/v0/me" });
       expect([0, 401]).toContain(
-        ((await second.iterator.next()).value!.apiResult as { status: number })
-          .status,
+        (
+          (await second.iterator.next()).value!.apiResult as {
+            status: number;
+          }
+        ).status,
       );
       const other = await startHostedProviderSession(
         "claude",
@@ -2828,8 +2922,11 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       ).toBe(200);
       second.queue.push({ text: "/v0/me" });
       expect([0, 401]).toContain(
-        ((await second.iterator.next()).value!.apiResult as { status: number })
-          .status,
+        (
+          (await second.iterator.next()).value!.apiResult as {
+            status: number;
+          }
+        ).status,
       );
       await second.abort();
       await localOnly.abort();
@@ -2841,14 +2938,14 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       database.close();
       await host.shutdown("agent HTTP test complete");
     }
-  }, 20_000);
+  }, 40_000);
 
   it("reattaches the Claude Gateway proxy to the same worker and service", async () => {
     const runtimeRoot = await mkdtemp(
       join(runtimeTmpDir, "provider-proxy-test-"),
     );
     temporaryPaths.push(runtimeRoot);
-    const controlSocketPath = join(runtimeRoot, "host.sock");
+    const controlSocketPath = hostEndpoint(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
       controlSocketPath,
@@ -2972,7 +3069,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     const recent: unknown[][] = [];
     const host = new ProviderRuntimeHost({
       runtimeDir: root,
-      controlSocketPath: join(root, "host.sock"),
+      controlSocketPath: hostEndpoint(root),
       token: "bound-token",
       workerPath: join(
         dirname(fixtureWorker),
@@ -3007,7 +3104,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     };
     try {
       await host.start();
-      process.env.YEP_PROVIDER_RUNTIME_SOCKET = join(root, "host.sock");
+      process.env.YEP_PROVIDER_RUNTIME_SOCKET = hostEndpoint(root);
       process.env.YEP_PROVIDER_RUNTIME_TOKEN = "bound-token";
       process.env.YEP_SERVER_GENERATION = "bound-first";
       expect(await initializeProviderRuntimeHost()).toBe(true);
@@ -3139,7 +3236,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
         },
       ]);
       const paths = resolveProviderHostPaths({
-        YEP_PROVIDER_HOST_RUNTIME_DIR: root,
+        YEP_PROVIDER_HOST_RUNTIME_DIR: stableDirectory(root),
       });
       assert(paths);
       const [recipes] = recent;
@@ -3161,7 +3258,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     temporaryPaths.push(root);
     const host = new ProviderRuntimeHost({
       runtimeDir: root,
-      controlSocketPath: join(root, "host.sock"),
+      controlSocketPath: hostEndpoint(root),
       token: "legacy-cold",
       workerPath: fixtureWorker,
     });
@@ -3202,7 +3299,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     });
     try {
       await host.start();
-      process.env.YEP_PROVIDER_RUNTIME_SOCKET = join(root, "host.sock");
+      process.env.YEP_PROVIDER_RUNTIME_SOCKET = hostEndpoint(root);
       process.env.YEP_PROVIDER_RUNTIME_TOKEN = "legacy-cold";
       process.env.YEP_SERVER_GENERATION = "legacy-first";
       expect(await initializeProviderRuntimeHost()).toBe(true);
@@ -3262,7 +3359,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       join(runtimeTmpDir, "provider-router-test-"),
     );
     temporaryPaths.push(runtimeRoot);
-    const controlSocketPath = join(runtimeRoot, "host.sock");
+    const controlSocketPath = hostEndpoint(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
       controlSocketPath,
@@ -3320,7 +3417,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       join(runtimeTmpDir, "provider-proxy-test-"),
     );
     temporaryPaths.push(runtimeRoot);
-    const controlSocketPath = join(runtimeRoot, "host.sock");
+    const controlSocketPath = hostEndpoint(runtimeRoot);
     const host = new ProviderRuntimeHost({
       runtimeDir: runtimeRoot,
       controlSocketPath,
@@ -3376,5 +3473,346 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     await second.abort();
     await waitUntil(() => host.runtimes.size === 0);
     await host.shutdown("sandbox boundary replacement test complete");
+  });
+});
+
+describe.skipIf(!isWindows)("ProviderRuntimeHost on Windows", () => {
+  vi.setConfig({ testTimeout: 30_000 });
+  const launchProbe = join(
+    dirname(fixtureWorker),
+    "negotiating-provider-runtime-worker.mjs",
+  );
+  const identity = (runtimeRoot: string) => ({
+    sourceIdentity: { projectRoot: runtimeRoot },
+    buildIdentity: "test",
+  });
+  async function stalePaths(prefix: string) {
+    const runtimeRoot = await mkdtemp(join(runtimeTmpDir, prefix));
+    temporaryPaths.push(runtimeRoot);
+    const paths = resolveProviderHostPaths({
+      YEP_PROVIDER_HOST_RUNTIME_DIR: stableDirectory(runtimeRoot),
+    });
+    assert(paths);
+    createProviderHostToken(paths.tokenPath);
+    return { paths, expectedIdentity: identity(runtimeRoot) };
+  }
+  function idleProcess(): ChildProcess & { pid: number } {
+    const child = spawn(
+      process.execPath,
+      ["-e", "setInterval(() => {}, 1000)"],
+      { stdio: "ignore", windowsHide: true },
+    );
+    assert(child.pid);
+    return child as ChildProcess & { pid: number };
+  }
+  function writeStaleDescriptor(
+    paths: NonNullable<ReturnType<typeof resolveProviderHostPaths>>,
+    owner: { pid: number; startTime: string },
+    expectedIdentity: ReturnType<typeof identity>,
+    processGroups: object[] = [],
+  ) {
+    writeProviderHostDescriptor(paths, {
+      descriptorId: "stale-host",
+      hostProtocolVersion: 3,
+      features: ["runtime-control"],
+      controlSocketPath: paths.controlSocketPath,
+      tokenFilePath: paths.tokenPath,
+      owner,
+      startedAt: new Date().toISOString(),
+      ...expectedIdentity,
+      processGroups,
+    });
+  }
+
+  it("never recovers a live owner that misses a status reply, then reaps its Job once it is gone", async () => {
+    const { paths, expectedIdentity } = await stalePaths("ya-win-stale-");
+    const owner = idleProcess();
+    const worker = idleProcess();
+    const jobs = new WindowsJobManager();
+    const jobName = formatWindowsJobName("stale", "host", String(worker.pid));
+    try {
+      await jobs.start();
+      const { startTime } = await jobs.createAndAssignUnarmed(
+        jobName,
+        worker.pid,
+      );
+      const ownerIdentity = captureProcessIdentity(owner.pid);
+      writeStaleDescriptor(paths, ownerIdentity, expectedIdentity, [
+        { processGroupId: worker.pid, leaderStartTime: startTime, jobName },
+      ]);
+      await writeFile(paths.lockPath, `${JSON.stringify(ownerIdentity)}\n`);
+      writeProviderHostReceipts(paths, [
+        {
+          submissionId: "accepted-before-recovery",
+          state: "accepted",
+          acceptedAt: "2026-08-12T00:00:00.000Z",
+        },
+      ]);
+
+      // Accepts the connection and never answers, like a stalled host.
+      const stalled = createServer();
+      await new Promise<void>((resolve) =>
+        stalled.listen(paths.controlSocketPath, resolve),
+      );
+      const live = await discoverProviderHost(paths, {
+        expectedIdentity,
+        timeoutMs: 50,
+      });
+      stalled.close();
+      expect(live).toMatchObject({
+        state: "unresponsive-live",
+        error: expect.stringContaining("timed out"),
+      });
+      await expect(recoverProviderHost(paths, live.descriptor)).rejects.toThrow(
+        "still running",
+      );
+      expect(processGroupAlive(owner.pid)).toBe(true);
+      expect(processGroupAlive(worker.pid)).toBe(true);
+
+      owner.kill();
+      await waitForChildExit(owner);
+      const dead = await discoverProviderHost(paths, { expectedIdentity });
+      expect(dead.state).toBe("unresponsive");
+      expect(dead).not.toHaveProperty("ownerReused");
+      await expect(
+        recoverProviderHost(paths, dead.descriptor),
+      ).resolves.toMatchObject({
+        processGroupCount: 1,
+        interruptedSubmissionIds: ["accepted-before-recovery"],
+      });
+      await waitForChildExit(worker);
+      for (const path of [
+        paths.descriptorPath,
+        paths.tokenPath,
+        paths.lockPath,
+      ])
+        expect(existsSync(path)).toBe(false);
+      expect(readProviderHostReceipts(paths)).toEqual([
+        expect.objectContaining({ outcome: "interrupted-by-host-recovery" }),
+      ]);
+    } finally {
+      owner.kill();
+      worker.kill();
+      await jobs.close();
+    }
+  });
+
+  it("recovers a reused owner PID without signaling it, only once its pipe is gone", async () => {
+    const { paths, expectedIdentity } = await stalePaths("ya-win-reused-");
+    const bystander = idleProcess();
+    const impostor = createServer((socket) => socket.end());
+    try {
+      const reused = { pid: bystander.pid, startTime: "win32:1" };
+      writeStaleDescriptor(paths, reused, expectedIdentity);
+      await writeFile(paths.lockPath, `${JSON.stringify(reused)}\n`);
+      await new Promise<void>((resolve) =>
+        impostor.listen(paths.controlSocketPath, resolve),
+      );
+      await expect(
+        discoverProviderHost(paths, { expectedIdentity }),
+      ).resolves.toEqual({
+        state: "ownership-unknown",
+        error: expect.stringContaining("PID identity is ambiguous"),
+      });
+      await new Promise((resolve) => impostor.close(resolve));
+
+      const discovery = await discoverProviderHost(paths, { expectedIdentity });
+      expect(discovery).toMatchObject({
+        state: "unresponsive",
+        ownerReused: true,
+      });
+      await recoverProviderHost(paths, discovery.descriptor);
+      expect(existsSync(paths.descriptorPath)).toBe(false);
+      expect(existsSync(paths.lockPath)).toBe(false);
+      expect(processGroupAlive(bystander.pid)).toBe(true);
+    } finally {
+      bystander.kill();
+      impostor.close();
+    }
+  });
+
+  it("contains launches in published Jobs, refuses POSIX-only services and outlives a failed descriptor refresh", async () => {
+    const runtimeRoot = await mkdtemp(join(runtimeTmpDir, "ya-win-contain-"));
+    temporaryPaths.push(runtimeRoot);
+    const stderr = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation(() => true);
+    let refuse = false;
+    let published: { jobName?: string; processGroupId: number }[] = [];
+    const host = new ProviderRuntimeHost({
+      runtimeDir: runtimeRoot,
+      controlSocketPath: hostEndpoint(runtimeRoot),
+      token: "test",
+      workerPath: fixtureWorker,
+      publishDescriptor: ({ processGroups }) => {
+        if (refuse)
+          throw Object.assign(new Error("file in use"), { code: "EPERM" });
+        published = processGroups;
+      },
+    });
+    const request = (op: string, fields: object = {}) =>
+      host.handleRequest(
+        { token: "test", protocolVersion: 3, generation: "one", op, ...fields },
+        { destroy() {} },
+      );
+    await host.start();
+    try {
+      host.registeredServers.set("one", { destroy() {} });
+      expect((await request("status")).features).not.toContain(
+        "project-services",
+      );
+      await expect(request("projectService", { service: {} })).rejects.toThrow(
+        "unsupported on Windows",
+      );
+      await expect(
+        request("retainProcessGroup", { processGroupId: process.pid }),
+      ).rejects.toThrow("unsupported on Windows");
+
+      const launch = (sessionId: string) =>
+        request("launch", {
+          providerName: "claude",
+          projectPath: runtimeRoot,
+          sessionId,
+          options: {},
+        });
+      const first = await launch("first");
+      expect(published).toEqual([
+        {
+          processGroupId: first.pid,
+          leaderStartTime: readProcessStartTime(first.pid),
+          jobName: expect.stringMatching(/^Local\\ya-ph-/),
+        },
+      ]);
+      const [entry] = host.runtimes.values();
+      await host.handleWorkerMessage(entry, {
+        type: "providerPid",
+        pid: process.pid,
+      });
+      expect(entry.providerProcessGroups.size).toBe(0);
+
+      // A Job member that its worker no longer parents still counts.
+      host.memoryBudget = new ProviderMemoryBudget({
+        limit: "2048",
+        readHost: () => ({ total: 96 * GiB, available: 90 * GiB }),
+        readProcesses: async () => [
+          { pid: first.pid, parent: 1, group: 0, bytes: GiB },
+          { pid: 999_999_999, parent: 1, group: 0, bytes: GiB },
+        ],
+      });
+      vi.spyOn(host.workerJobs!, "memberPids").mockResolvedValue([
+        first.pid,
+        999_999_999,
+      ]);
+      await expect(launch("over-budget")).rejects.toThrow(
+        "live estimate 2048 MiB",
+      );
+      host.memoryBudget = new ProviderMemoryBudget();
+
+      refuse = true;
+      await launch("unpublished");
+      expect(host.runtimes.size).toBe(2);
+      expect(stderr.mock.calls.join("")).toContain(
+        "Could not refresh the host descriptor",
+      );
+    } finally {
+      refuse = false;
+      await host.shutdown("containment test complete");
+    }
+  });
+
+  it.each(["controller lost", "worker exited"])(
+    "withholds input and releases memory when containment fails (%s)",
+    async (cause) => {
+      const runtimeRoot = await mkdtemp(join(runtimeTmpDir, "ya-win-refuse-"));
+      temporaryPaths.push(runtimeRoot);
+      vi.stubEnv("YA_LAUNCH_PROBE_ROOT", runtimeRoot);
+      vi.stubEnv("YA_LAUNCH_PROBE_MODE", "legacy");
+      const host = new ProviderRuntimeHost({
+        runtimeDir: runtimeRoot,
+        controlSocketPath: hostEndpoint(runtimeRoot),
+        token: "test",
+        workerPath: launchProbe,
+      });
+      await host.start();
+      host.registeredServers.set("one", { destroy() {} });
+      const release = vi.fn();
+      vi.spyOn(host.memoryBudget, "reserve").mockResolvedValue(release);
+      const jobs = host.workerJobs!;
+      const contain = jobs.contain.bind(jobs);
+      let child: ChildProcess | undefined;
+      vi.spyOn(jobs, "contain").mockImplementation(
+        async (worker: ChildProcess, ...rest: unknown[]) => {
+          child = worker;
+          if (cause === "controller lost") host.registeredServers.delete("one");
+          else {
+            worker.kill();
+            await waitForChildExit(worker);
+          }
+          return await contain(worker, ...rest);
+        },
+      );
+      try {
+        await expect(
+          host.launch({
+            generation: "one",
+            providerName: "claude",
+            projectPath: runtimeRoot,
+          }),
+        ).rejects.toThrow(
+          cause === "controller lost"
+            ? "no longer accepts this launch"
+            : /exited before/,
+        );
+        assert(child);
+        expect(child.exitCode ?? child.signalCode).not.toBeNull();
+        expect(existsSync(join(runtimeRoot, "effects"))).toBe(false);
+        expect(host.runtimes.size).toBe(0);
+        expect(release).toHaveBeenCalledExactlyOnceWith(false);
+      } finally {
+        await host.shutdown("containment failure test complete");
+      }
+    },
+  );
+
+  it("stops the host and its workers when the Job helper dies", async () => {
+    const runtimeRoot = await mkdtemp(join(runtimeTmpDir, "ya-win-helper-"));
+    temporaryPaths.push(runtimeRoot);
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const notifyWrapper = vi.fn();
+    const host = new ProviderRuntimeHost({
+      runtimeDir: runtimeRoot,
+      controlSocketPath: hostEndpoint(runtimeRoot),
+      token: "test",
+      workerPath: fixtureWorker,
+      notifyWrapper,
+    });
+    await host.start();
+    try {
+      const launch = {
+        auxiliaryOwned: true,
+        providerName: "claude",
+        projectPath: runtimeRoot,
+      };
+      const runtime = await host.launch(launch);
+      // The helper is this process's only PowerShell child.
+      execFileSync(windowsPowerShellPath(), [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        `Get-CimInstance Win32_Process -Filter "ParentProcessId=${process.pid} AND Name='powershell.exe'" | Where-Object ProcessId -ne $PID | ForEach-Object { Stop-Process -Force -Id $_.ProcessId }`,
+      ]);
+      await waitUntil(() => host.shuttingDown !== null);
+      await expect(host.launch(launch)).rejects.toThrow("shutting down");
+      await host.shutdown();
+      expect(processGroupAlive(runtime.pid)).toBe(false);
+      expect(notifyWrapper).toHaveBeenLastCalledWith({
+        type: "shutdownComplete",
+        ok: true,
+        failures: [],
+      });
+      expect(await endpointClosed(host.controlSocketPath)).toBe(true);
+    } finally {
+      await host.shutdown("helper loss test complete");
+    }
   });
 });

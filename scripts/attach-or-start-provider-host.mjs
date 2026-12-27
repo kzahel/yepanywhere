@@ -32,13 +32,20 @@ function expectedIdentity(projectRoot, env) {
   });
 }
 
-async function waitForAvailable(paths, identity, timeoutMs = 5_000) {
+// A cold Windows host compiles its Job helper before it publishes itself.
+const HOST_START_TIMEOUT_MS = process.platform === "win32" ? 20_000 : 5_000;
+
+async function waitForAvailable(
+  paths,
+  identity,
+  timeoutMs = HOST_START_TIMEOUT_MS,
+) {
   const deadline = Date.now() + timeoutMs;
   let discovery = await discoverProviderHost(paths, {
     expectedIdentity: identity,
   });
   while (
-    (discovery.state === "absent" || discovery.state === "unresponsive") &&
+    ["absent", "unresponsive", "unresponsive-live"].includes(discovery.state) &&
     Date.now() < deadline
   ) {
     await delay(50);
@@ -108,7 +115,8 @@ export async function attachOrStartProviderHost({
   };
   delete hostEnvironment.YEP_PROVIDER_RUNTIME_TOKEN;
 
-  const launcherOwned = process.platform === "darwin";
+  const launcherOwned =
+    process.platform === "darwin" || process.platform === "win32";
   const host = spawn(
     process.execPath,
     [hostEntrypoint, ...(launcherOwned ? [] : ["--headless"])],
@@ -120,6 +128,7 @@ export async function attachOrStartProviderHost({
         ? ["ignore", "inherit", "inherit", "ipc"]
         : ["ignore", "inherit", "inherit"],
       shell: false,
+      windowsHide: true,
     },
   );
   host.on("error", () => {}); // Report bounded discovery failure below.
@@ -139,8 +148,8 @@ export async function attachOrStartProviderHost({
   const concurrent = await waitForAvailable(paths, identity);
   if (concurrent.state === "available") {
     return {
-      // The first discovery window can expire while our own macOS host is
-      // still booting. Its later arrival keeps this launcher's IPC lease.
+      // The first discovery window can expire while our own host is still
+      // booting. Its later arrival keeps this launcher's IPC lease.
       state:
         concurrent.descriptor.owner.pid === host.pid ? "started" : "attached",
       paths,

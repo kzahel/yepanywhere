@@ -208,7 +208,11 @@ function startupBytes(provider) {
   return (provider.startsWith("claude") ? 512 : 384) * MiB;
 }
 
-/** Group rows by the root that owns them; a process counts once. */
+/**
+ * Group rows by the root that owns them; a process counts once. `memberPids`
+ * names processes known to belong to a root whatever their parent, such as the
+ * members of a Windows Job, which has no process group.
+ */
 function providerTrees(roots, rows) {
   const children = new Map();
   const groups = new Map();
@@ -227,12 +231,16 @@ function providerTrees(roots, rows) {
   }
   const counted = new Set();
   return roots.map((owner) => {
-    const { provider, pid, processGroupIds = [] } = owner;
+    const { provider, pid, processGroupIds = [], memberPids = [] } = owner;
     const pending = [...(children.get(pid) ?? [])];
     const root = byPid.get(pid);
     if (root) pending.push(root);
     for (const group of processGroupIds)
       pending.push(...(groups.get(group) ?? []));
+    for (const member of memberPids) {
+      const row = byPid.get(member);
+      if (row) pending.push(row);
+    }
     const tree = [];
     while (pending.length) {
       const row = pending.pop();
@@ -290,6 +298,11 @@ export class ProviderMemoryBudget {
     this.#readProcesses = cachedSample(readProcesses, () => [], now);
     this.#readProportionalBytes = readProportionalBytes;
     this.#now = now;
+  }
+
+  /** Whether admission also measures each provider's processes. */
+  get measuresProviders() {
+    return this.#budget !== undefined && this.#budget !== 0;
   }
 
   /** Estimates of providers still starting, and of those just started. */

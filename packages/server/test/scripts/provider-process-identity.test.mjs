@@ -6,15 +6,17 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  assertProviderSocketPath,
   captureProcessIdentity,
   isOwnedProcessGroupAlive,
   isSameProviderProcess,
@@ -28,9 +30,14 @@ import {
 } from "../../../../scripts/provider-process-identity.mjs";
 import {
   acquireProviderHostLock,
+  createControlPipePath,
+  createProviderHostToken,
+  createWorkerPipePath,
   discoverProviderHost,
   ensurePrivateProviderHostDirectory,
   finishLegacyProviderHostMigration,
+  providerHostPipePrefix,
+  readProviderHostToken,
   recoverProviderHost,
   resolveProviderHostPaths,
   writeProviderHostDescriptor,
@@ -39,6 +46,8 @@ import {
   WindowsJobManager,
   formatWindowsJobName,
   isNamedWindowsJobAlive,
+  isPrivateWindowsAccess,
+  resetVerifiedWindowsDirectories,
   terminateNamedWindowsJob,
   windowsPowerShellPath,
 } from "../../../../scripts/provider-windows-process.mjs";
@@ -57,15 +66,14 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it("keeps unsupported platforms and Mac Bun on the ordinary provider path", () => {
-  expect(
-    providerHostCapability({ platform: "win32", probe: false }).supported,
-  ).toBe(false);
-  expect(
-    providerHostCapability({ platform: "darwin", bun: true, probe: false })
-      .supported,
-  ).toBe(false);
-  expect(resolveProviderHostPaths({}, { platform: "win32" })).toBeNull();
+it("keeps unsupported platforms and unverified Bun hosts on the ordinary provider path", () => {
+  const supported = (platform, bun = false) =>
+    providerHostCapability({ platform, bun, probe: false }).supported;
+  expect(supported("win32")).toBe(true);
+  expect(supported("win32", true)).toBe(false);
+  expect(supported("darwin", true)).toBe(false);
+  expect(supported("freebsd")).toBe(false);
+  expect(resolveProviderHostPaths({}, { platform: "freebsd" })).toBeNull();
 });
 it("defaults the provider host off on Mac and on for Linux", () => {
   expect(providerHostEnabled({ env: {}, platform: "darwin" })).toBe(false);
@@ -127,6 +135,52 @@ it("shares the Mac default across profiles and respects explicit directory overr
       { platform: "darwin" },
     ),
   ).toThrow("shorter private directory");
+});
+
+it("names an unpredictable Windows pipe for one directory shared across profiles", () => {
+  const windows = { platform: "win32", homeDir: tmpdir() };
+  const defaultDir = resolve(tmpdir(), ".yep-anywhere", "provider-host");
+  const paths = resolveProviderHostPaths(
+    { YEP_DATA_DIR: "/another-data-directory", YEP_PROFILE: "dev" },
+    windows,
+  );
+  expect(paths.runtimeDir).toBe(defaultDir);
+  expect(paths.legacyPaths).toBeUndefined();
+  const prefix = providerHostPipePrefix(defaultDir);
+  expect(providerHostPipePrefix(defaultDir.toUpperCase())).toBe(prefix);
+  expect(paths.controlSocketPath.startsWith(prefix)).toBe(true);
+  expect(paths.controlSocketPath.slice(prefix.length)).toMatch(
+    /^[0-9a-f]{16}-ctrl$/,
+  );
+  expect(resolveProviderHostPaths({}, windows).controlSocketPath).not.toBe(
+    paths.controlSocketPath,
+  );
+  const worker = createWorkerPipePath(
+    defaultDir,
+    "01234567-89ab-cdef-0123-456789abcdef",
+  );
+  expect(worker.startsWith(`${prefix}0123456789abcdef-`)).toBe(true);
+  expect(worker).not.toBe(paths.controlSocketPath);
+
+  const requested = (path) =>
+    resolveProviderHostPaths({ YEP_PROVIDER_RUNTIME_SOCKET: path }, windows)
+      .controlSocketPath;
+  expect(requested(paths.controlSocketPath)).toBe(paths.controlSocketPath);
+  for (const foreign of [
+    createControlPipePath(join(defaultDir, "other")),
+    join(defaultDir, "control.sock"),
+    `${prefix}${"x".repeat(256)}`,
+  ])
+    expect(requested(foreign)).not.toBe(foreign);
+
+  for (const invalid of [
+    join(defaultDir, "control.sock"),
+    `\\\\.\\pipe\\${"x".repeat(248)}`,
+  ])
+    expect(() => assertProviderSocketPath(invalid, "win32")).toThrow();
+  expect(() =>
+    assertProviderSocketPath(`\\\\.\\pipe\\${"x".repeat(247)}`, "win32"),
+  ).not.toThrow();
 });
 
 it("keeps the Linux XDG location and migrates only the old temp fallback", () => {
@@ -473,7 +527,7 @@ describe.skipIf(process.platform !== "win32")(
     const nativeTestTimeout = 40_000;
 
     it(
-      "probes native Job capability while keeping Windows hosting unavailable",
+      "probes native Job capability before offering Windows hosting",
       () => {
         expect(
           formatWindowsJobName(
@@ -483,10 +537,7 @@ describe.skipIf(process.platform !== "win32")(
           ),
         ).toBe("Local\\ya-ph-abcd1234-ab12cd34-ef01ba230123abcd");
         expect(windowsProviderHostCapability()).toEqual({ supported: true });
-        expect(providerHostCapability()).toEqual({
-          supported: false,
-          reason: "unsupported-platform",
-        });
+        expect(providerHostCapability()).toEqual({ supported: true });
       },
       nativeTestTimeout,
     );
@@ -555,7 +606,7 @@ describe.skipIf(process.platform !== "win32")(
           windowsPowerShellPath(),
           expect.arrayContaining(["-NoProfile", "-NonInteractive"]),
           expect.objectContaining({
-            timeout: 5_000,
+            timeout: 15_000,
             maxBuffer: 4 * 1024,
             windowsHide: true,
           }),
@@ -725,5 +776,168 @@ describe.skipIf(process.platform !== "win32")(
       },
       nativeTestTimeout,
     );
+  },
+);
+
+describe.skipIf(process.platform !== "win32")(
+  "Windows provider host storage",
+  () => {
+    const user = "S-1-5-21-1-2-3-1001";
+    const allow = (sid) => ({ type: "AccessAllowed", sid });
+    const everyone = "S-1-1-0";
+
+    async function withDirectory(run) {
+      const root = await mkdtemp(join(tmpdir(), "ya-win-storage-"));
+      try {
+        await run(root);
+      } finally {
+        resetVerifiedWindowsDirectories();
+        await rm(root, { recursive: true, force: true, maxRetries: 5 });
+      }
+    }
+
+    /** Holds a file open without sharing until released or `ms` elapses. */
+    async function holdExclusively(path, ms) {
+      const holder = spawn(
+        windowsPowerShellPath(),
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `$file = [IO.File]::Open($env:YA_HELD_FILE, 'Open', 'Read', 'None')
+           [Console]::WriteLine('held')
+           Start-Sleep -Milliseconds ${ms}
+           $file.Dispose()`,
+        ],
+        {
+          env: { ...process.env, YA_HELD_FILE: path },
+          stdio: ["ignore", "pipe", "inherit"],
+          windowsHide: true,
+        },
+      );
+      const closed = once(holder, "close");
+      await once(holder.stdout, "data", { signal: AbortSignal.timeout(8_000) });
+      return async () => {
+        holder.kill();
+        await closed;
+      };
+    }
+
+    it("accepts only this user, SYSTEM and Administrators", () => {
+      const access = {
+        reparsePoint: false,
+        owner: user,
+        rules: [allow(user), allow("S-1-5-18"), allow("S-1-5-32-544")],
+      };
+      const accepts = (change) =>
+        isPrivateWindowsAccess(user, { ...access, ...change });
+      expect(accepts({})).toBe(true);
+      expect(accepts({ owner: "S-1-5-32-544" })).toBe(true);
+      expect(
+        accepts({ rules: [{ type: "AccessDenied", sid: everyone }] }),
+      ).toBe(true);
+      expect(accepts({ owner: everyone })).toBe(false);
+      expect(accepts({ reparsePoint: true })).toBe(false);
+      expect(accepts({ rules: null })).toBe(false);
+      expect(accepts({ rules: [allow(user), allow(everyone)] })).toBe(false);
+      expect(
+        accepts({ rules: [allow(user), { type: "AccessDenied", sid: user }] }),
+      ).toBe(false);
+      expect(
+        accepts({ rules: [{ type: "AccessAllowedCallback", sid: user }] }),
+      ).toBe(false);
+    });
+
+    it("creates owner-only storage and refuses, without repair, what others can reach", async () => {
+      await withDirectory(async (root) => {
+        const directory = join(root, "it’s a host");
+        ensurePrivateProviderHostDirectory(directory);
+        const tokenPath = join(directory, "token");
+        const token = createProviderHostToken(tokenPath);
+        expect(readProviderHostToken(tokenPath)).toBe(token);
+        expect(await readdir(root)).toEqual(["it’s a host"]);
+
+        // The directory stays verified, but a trust decision reads the file.
+        execFileSync("icacls.exe", [tokenPath, "/grant", `*${everyone}:R`]);
+        expect(() => readProviderHostToken(tokenPath)).toThrow("not private");
+
+        const insecure = join(root, "insecure");
+        await mkdir(insecure);
+        execFileSync("icacls.exe", [insecure, "/grant", `*${everyone}:R`]);
+        const rules = () => String(execFileSync("icacls.exe", [insecure]));
+        const before = rules();
+        expect(() => ensurePrivateProviderHostDirectory(insecure)).toThrow(
+          "not private",
+        );
+        expect(rules()).toBe(before);
+
+        // A junction needs no privilege, unlike a symbolic link.
+        const link = join(root, "link");
+        await symlink(directory, link, "junction");
+        expect(() => ensurePrivateProviderHostDirectory(link)).toThrow(
+          "not a directory",
+        );
+        ensurePrivateProviderHostDirectory(join(directory, "nested"));
+        expect(() =>
+          ensurePrivateProviderHostDirectory(join(link, "nested")),
+        ).toThrow("passes through a link");
+      });
+    }, 40_000);
+
+    it("waits out a briefly held file and keeps the old one when it stays held", async () => {
+      await withDirectory(async (root) => {
+        const directory = join(root, "host");
+        const tokenPath = join(directory, "token");
+        const first = createProviderHostToken(tokenPath);
+
+        let release = await holdExclusively(tokenPath, 60_000);
+        try {
+          expect(() => createProviderHostToken(tokenPath)).toThrow(
+            /EPERM|EBUSY|EACCES/,
+          );
+        } finally {
+          await release();
+        }
+        expect(readProviderHostToken(tokenPath)).toBe(first);
+        expect(await readdir(directory)).toEqual(["token"]);
+
+        release = await holdExclusively(tokenPath, 400);
+        try {
+          const second = createProviderHostToken(tokenPath);
+          expect(readProviderHostToken(tokenPath)).toBe(second);
+        } finally {
+          await release();
+        }
+      });
+    }, 40_000);
+
+    it("takes over a lock whose PID was reused and never a live or malformed one", async () => {
+      await withDirectory(async (root) => {
+        const paths = resolveProviderHostPaths({
+          YEP_PROVIDER_HOST_RUNTIME_DIR: join(root, "host"),
+        });
+        const owner = captureProcessIdentity();
+        const release = acquireProviderHostLock(paths, owner);
+        expect(() => acquireProviderHostLock(paths, owner)).toThrow(
+          "already starting or running",
+        );
+        // A release must not remove a lock that now belongs to someone else.
+        const reused = `${JSON.stringify({ ...owner, startTime: "win32:1" })}\n`;
+        await writeFile(paths.lockPath, reused);
+        release();
+        expect(await readFile(paths.lockPath, "utf8")).toBe(reused);
+
+        acquireProviderHostLock(paths, owner)();
+        expect(await readdir(dirname(paths.lockPath))).toEqual([]);
+
+        await writeFile(
+          paths.lockPath,
+          `${JSON.stringify({ ...owner, startTime: "unknown" })}\n`,
+        );
+        expect(() => acquireProviderHostLock(paths, owner)).toThrow(
+          "PID identity is ambiguous",
+        );
+      });
+    }, 40_000);
   },
 );

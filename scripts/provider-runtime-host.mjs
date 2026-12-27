@@ -13,9 +13,12 @@ import {
   consumeProviderHostRecentRuntimes,
   createProviderHostSourceIdentity,
   createProviderHostToken,
+  createWorkerPipePath,
   discoverProviderHost,
   ensurePrivateProviderHostDirectory,
   finishLegacyProviderHostMigration,
+  isNamedPipePath,
+  providerHostDirectoryHash,
   readProviderHostReceipts,
   recoverProviderHost,
   removeProviderHostArtifacts,
@@ -33,6 +36,11 @@ import {
   isOwnedProcessGroupAlive,
   providerHostCapability,
 } from "./provider-process-identity.mjs";
+import {
+  WindowsWorkerJobs,
+  formatWindowsJobName,
+  holdWorkerMessages,
+} from "./provider-windows-process.mjs";
 import {
   ProviderRuntimeTurnLedger,
   normalizeProviderSessionOptions,
@@ -52,6 +60,7 @@ import {
   sameBoundRuntimeIdentity,
 } from "../packages/server/src/sdk/providers/bound-runtime-identity.mjs";
 
+const isWindows = process.platform === "win32";
 const HOST_PROTOCOL_VERSION = PROVIDER_HOST_PROTOCOL_VERSION;
 const WORKER_READY_TIMEOUT_MS = 30_000;
 const CREATION_OWNER_FEATURE = "session-creation-owner-v1";
@@ -173,7 +182,7 @@ function errorOutcome(error, fallback = "rejected") {
 }
 
 function removePathIfPresent(path) {
-  if (!existsSync(path)) return;
+  if (isNamedPipePath(path) || !existsSync(path)) return;
   try {
     rmSync(path);
   } catch (error) {
@@ -278,8 +287,19 @@ export class ProviderRuntimeHost {
     onIdleExit = (reason) => this.shutdown(reason),
     notifyWrapper = () => {},
     workerPath = workerEntrypoint,
-    terminateGroup = terminateProcessGroup,
-    publishDescriptor = () => {},
+    terminateGroup = /** @type {((target: any) => Promise<void>) | undefined} */ (
+      undefined
+    ),
+    isGroupAlive = /** @type {((target: any) => boolean) | undefined} */ (
+      undefined
+    ),
+    descriptorId = randomUUID(),
+    onOwnershipLost = (reason) => {
+      void this.shutdown(reason).catch(() => {});
+    },
+    publishDescriptor = /** @type {(changes: { processGroups: any[] }) => void} */ (
+      () => {}
+    ),
     initialTurnReceipts = [],
     publishTurnReceipts = () => {},
     initialRecentRuntimes = [],
@@ -297,8 +317,29 @@ export class ProviderRuntimeHost {
     this.attachTimeoutMs = attachTimeoutMs;
     this.sendToWrapper = notifyWrapper;
     this.workerPath = workerPath;
-    this.terminateGroup = terminateGroup;
+    this.onOwnershipLost = onOwnershipLost;
+    // Windows has no process groups: a Job object owns each worker's tree.
+    this.workerJobs = isWindows
+      ? new WindowsWorkerJobs((runtimeId) =>
+          formatWindowsJobName(
+            providerHostDirectoryHash(runtimeDir),
+            descriptorId,
+            runtimeId,
+          ),
+        )
+      : null;
+    this.terminateGroup =
+      terminateGroup ??
+      (this.workerJobs
+        ? (target) => this.workerJobs.terminate(target)
+        : terminateProcessGroup);
+    this.isGroupAlive =
+      isGroupAlive ??
+      (this.workerJobs
+        ? (target) => this.workerJobs.isAlive(target)
+        : isOwnedProcessGroupAlive);
     this.publishDescriptor = publishDescriptor;
+    this.descriptorPublished = false;
     this.runtimes = new Map();
     this.memoryBudget = new ProviderMemoryBudget();
     this.runtimeIdsBySessionId = new Map();
@@ -310,7 +351,7 @@ export class ProviderRuntimeHost {
       (pid) => {
         const target = this.retainedProcessGroups.get(pid);
         if (!target) return true;
-        if (isOwnedProcessGroupAlive(target)) return false;
+        if (this.isGroupAlive(target)) return false;
         this.retainedProcessGroups.delete(pid);
         this.checkIdle();
         this.refreshDescriptor();
@@ -422,6 +463,24 @@ export class ProviderRuntimeHost {
   }
 
   async start() {
+    // No launch may be accepted before its worker can be contained.
+    await this.workerJobs?.start((error) => {
+      process.stderr.write(
+        `[ProviderRuntimeHost] Lost Windows Job ownership: ${errorMessage(error)}\n`,
+      );
+      this.onOwnershipLost("Windows Job helper lost");
+    });
+    try {
+      if (this.shuttingDown)
+        throw new Error("Provider runtime host is shutting down");
+      await this.listen();
+    } catch (error) {
+      await this.workerJobs?.close();
+      throw error;
+    }
+  }
+
+  async listen() {
     removePathIfPresent(this.controlSocketPath);
     this.server = createServer((socket) => this.handleConnection(socket));
     await new Promise((resolve, reject) => {
@@ -437,7 +496,8 @@ export class ProviderRuntimeHost {
       this.server.once("listening", onListening);
       this.server.listen(this.controlSocketPath);
     });
-    chmodSync(this.controlSocketPath, 0o600);
+    if (!isNamedPipePath(this.controlSocketPath))
+      chmodSync(this.controlSocketPath, 0o600);
     this.checkIdle();
     this.refreshDescriptor();
     this.notifyWrapper({
@@ -455,7 +515,18 @@ export class ProviderRuntimeHost {
         processGroups.set(processGroupId, target);
       }
     }
-    this.publishDescriptor({ processGroups: [...processGroups.values()] });
+    try {
+      this.publishDescriptor({ processGroups: [...processGroups.values()] });
+      this.descriptorPublished = true;
+    } catch (error) {
+      // A Windows reader can block the replacement past every retry. The
+      // previous descriptor still finds this host, and each worker's Job dies
+      // with it, so a stale worker list must not cost live sessions.
+      if (!isWindows || !this.descriptorPublished) throw error;
+      process.stderr.write(
+        `[ProviderRuntimeHost] Could not refresh the host descriptor: ${errorMessage(error)}\n`,
+      );
+    }
   }
 
   handleConnection(socket) {
@@ -651,7 +722,7 @@ export class ProviderRuntimeHost {
             "session-turn-idle-timeout",
             "recent-runtime-recovery",
             "provider-session-options",
-            "project-services",
+            ...(isWindows ? [] : ["project-services"]),
             "agent-api-revocation",
             "agent-api-management",
             "agent-api-peers",
@@ -677,6 +748,8 @@ export class ProviderRuntimeHost {
         };
       }
       case "projectService": {
+        if (isWindows)
+          throw new Error("Managed project apps are unsupported on Windows");
         const generation = this.requireString(request.generation, "generation");
         if (!this.registeredServers.has(generation) || this.shuttingDown)
           throw new Error(
@@ -812,7 +885,7 @@ export class ProviderRuntimeHost {
   }
 
   isRuntimeAlive(entry) {
-    return isOwnedProcessGroupAlive(entry.processGroup);
+    return this.isGroupAlive(entry.processGroup);
   }
 
   isRuntimeClaimable(entry) {
@@ -1177,10 +1250,12 @@ export class ProviderRuntimeHost {
       }
     }
     const runtimeId = randomUUID();
-    const socketPath = join(
-      this.runtimeDir,
-      `provider-${runtimeId.replaceAll("-", "").slice(0, 16)}.sock`,
-    );
+    const socketPath = isWindows
+      ? createWorkerPipePath(this.runtimeDir, runtimeId)
+      : join(
+          this.runtimeDir,
+          `provider-${runtimeId.replaceAll("-", "").slice(0, 16)}.sock`,
+        );
     assertProviderSocketPath(socketPath);
     removePathIfPresent(socketPath);
 
@@ -1217,6 +1292,7 @@ export class ProviderRuntimeHost {
       runtimeConfig: request.runtimeConfig ?? {},
     });
 
+    await this.readWorkerJobMembers();
     const releaseReservation = await this.memoryBudget.reserve(
       providerName,
       () => {
@@ -1227,6 +1303,7 @@ export class ProviderRuntimeHost {
             entry.processGroupId,
             ...entry.providerProcessGroups.keys(),
           ],
+          memberPids: entry.jobMemberPids,
           startupReserved: entry.startupReserved,
         }));
         if (this.retainedProcessGroups.size)
@@ -1237,14 +1314,14 @@ export class ProviderRuntimeHost {
       },
       { admissionTier: auxiliaryOwned ? "auxiliary" : admissionTier },
     );
-    let child, entry;
+    let child, entry, deliverHeldMessages;
     // Held until the provider has started or its startup is cleaned up: until
     // then its memory is a promise that no headroom reading can show.
     const releaseMemory = (started) => {
       if (entry) entry.startupReserved = false;
       releaseReservation(started);
     };
-    try {
+    const assertAdmitted = () => {
       if (
         this.shuttingDown ||
         (generation && !this.registeredServers.has(generation))
@@ -1255,12 +1332,18 @@ export class ProviderRuntimeHost {
           "ownership-unknown",
           "Provider session already has a runtime",
         );
+    };
+    try {
+      assertAdmitted();
       child = spawn(
         process.execPath,
         ["--import", "tsx", "--conditions", "source", this.workerPath],
         {
           cwd: rootDir,
-          detached: true,
+          // A detached Windows worker would open a console for each tool. Its
+          // Job object isolates the tree instead.
+          detached: !isWindows,
+          windowsHide: true,
           stdio: ["pipe", "inherit", "inherit", "ipc"],
           env: {
             ...agentLaunchEnvironment,
@@ -1274,6 +1357,24 @@ export class ProviderRuntimeHost {
       if (!child.pid || !child.stdin) {
         child.once("error", () => {});
         throw new Error("Provider worker launch returned no PID or input pipe");
+      }
+      child.on("error", (error) => {
+        process.stderr.write(
+          `[ProviderRuntime ${runtimeId.slice(0, 8)}] ${errorMessage(error)}\n`,
+        );
+      });
+      let processGroup;
+      if (this.workerJobs) {
+        deliverHeldMessages = holdWorkerMessages(child);
+        // Admission is checked again here: two launches of one session can
+        // both be waiting, and only the first to finish may keep its worker.
+        processGroup = await this.workerJobs.contain(
+          child,
+          runtimeId,
+          assertAdmitted,
+        );
+      } else {
+        processGroup = captureProcessGroup(child.pid);
       }
 
       const startedAt = new Date().toISOString();
@@ -1292,7 +1393,7 @@ export class ProviderRuntimeHost {
         socketPath,
         pid: child.pid,
         processGroupId: child.pid,
-        processGroup: captureProcessGroup(child.pid),
+        processGroup,
         providerProcessGroups: new Map(),
         child,
         state: "starting",
@@ -1357,11 +1458,6 @@ export class ProviderRuntimeHost {
           );
         });
       });
-    });
-    child.on("error", (error) => {
-      process.stderr.write(
-        `[ProviderRuntime ${runtimeId.slice(0, 8)}] ${errorMessage(error)}\n`,
-      );
     });
     child.on("exit", () => {
       void this.handleRuntimeExit(runtimeId);
@@ -1458,6 +1554,8 @@ export class ProviderRuntimeHost {
       // that pipe after settlement too, so a late EPIPE cannot kill the host.
       child.stdin.on("error", (error) => finish(() => reject(error)));
     });
+    // Contained on every platform by now, so launch input may be released.
+    deliverHeldMessages?.();
 
     let started = false;
     try {
@@ -1544,6 +1642,14 @@ export class ProviderRuntimeHost {
       }
       return;
     }
+    // This worker's Job already owns every descendant that these messages
+    // name, and no process can leave the Job to outlive it.
+    if (
+      isWindows &&
+      (message?.type === "retainedProcessGroup" ||
+        message?.type === "providerPid")
+    )
+      return;
     if (
       message?.type === "retainedProcessGroup" &&
       Number.isInteger(message.processGroupId) &&
@@ -1608,7 +1714,20 @@ export class ProviderRuntimeHost {
     }
   }
 
+  /** Job members count toward a configured provider budget. */
+  async readWorkerJobMembers() {
+    if (!this.workerJobs || !this.memoryBudget.measuresProviders) return;
+    await Promise.all(
+      Array.from(this.runtimes.values(), async (entry) => {
+        entry.jobMemberPids = await this.workerJobs.memberPids(
+          entry.processGroup,
+        );
+      }),
+    );
+  }
+
   rememberProviderProcessGroup(entry, processGroupId) {
+    if (isWindows) return;
     try {
       entry.providerProcessGroups.set(
         processGroupId,
@@ -1867,6 +1986,8 @@ export class ProviderRuntimeHost {
   }
 
   retainOwnedGroup(processGroupId, identity) {
+    if (isWindows)
+      throw new Error("Retaining a process group is unsupported on Windows");
     if (!Number.isInteger(processGroupId) || processGroupId <= 1) {
       throw new Error("Invalid retained process group");
     }
@@ -2068,6 +2189,12 @@ export class ProviderRuntimeHost {
         this.server = null;
       }
       removePathIfPresent(this.controlSocketPath);
+      // Closing the helper also ends any launch still being contained.
+      failures.push(
+        ...(await Promise.allSettled([this.workerJobs?.close()])).filter(
+          (result) => result.status === "rejected",
+        ),
+      );
       if (failures.length === 0) {
         try {
           this.publishRecentRuntimes(recentRuntimeCandidates);
@@ -2095,6 +2222,8 @@ export class ProviderRuntimeHost {
 async function main() {
   const headless = process.argv.includes("--headless");
   const rolling = process.argv.includes("--rolling");
+  if (rolling && process.platform !== "linux")
+    throw new Error("--rolling is supported only on Linux");
   if (rolling && (!headless || typeof process.send === "function"))
     throw new Error("--rolling requires --headless without wrapper IPC");
   const unexpectedArguments = process.argv
@@ -2111,8 +2240,8 @@ async function main() {
   if (process.argv.includes("--help")) {
     process.stdout.write(
       "Usage: node scripts/provider-runtime-host.mjs --headless [--rolling]\n\n" +
-        "Start the Linux/macOS Node source provider host in the foreground. The stable local\n" +
-        "descriptor and private capability token are created automatically.\n",
+        "Start the Linux, macOS or Windows Node source provider host in the foreground.\n" +
+        "The stable local descriptor and private capability token are created automatically.\n",
     );
     return;
   }
@@ -2131,9 +2260,13 @@ async function main() {
     process.env.YEP_PROVIDER_RUNTIME_DIR ?? stablePaths.runtimeDir;
   const paths = {
     runtimeDir,
-    controlSocketPath:
-      process.env.YEP_PROVIDER_RUNTIME_SOCKET ??
-      join(runtimeDir, basename(stablePaths.controlSocketPath)),
+    controlSocketPath: isWindows
+      ? resolveProviderHostPaths({
+          ...process.env,
+          YEP_PROVIDER_HOST_RUNTIME_DIR: runtimeDir,
+        }).controlSocketPath
+      : (process.env.YEP_PROVIDER_RUNTIME_SOCKET ??
+        join(runtimeDir, basename(stablePaths.controlSocketPath))),
     descriptorPath:
       process.env.YEP_PROVIDER_RUNTIME_DESCRIPTOR ??
       join(runtimeDir, basename(stablePaths.descriptorPath)),
@@ -2215,6 +2348,8 @@ async function main() {
     controlSocketPath: paths.controlSocketPath,
     rolling,
     onIdleExit: (reason) => shutdown(reason),
+    onOwnershipLost: (reason) => shutdown(reason, 1),
+    descriptorId,
     token,
     workerPath,
     initialTurnReceipts,
@@ -2266,14 +2401,14 @@ async function main() {
     },
   });
   let shutdownPromise;
-  const shutdown = (reason) => {
+  const shutdown = (reason, exitCode = 0) => {
     shutdownPromise ??= host
       .shutdown(reason)
       .then(() => {
         if (rolling && isRollingSlot(basename(runtimeDir)))
           removeRollingSlot(runtimeDir);
         else cleanupStableState();
-        process.exit(0);
+        process.exit(exitCode);
       })
       .catch((error) => {
         process.stderr.write(`[ProviderRuntimeHost] ${errorMessage(error)}\n`);
@@ -2302,7 +2437,17 @@ async function main() {
   );
 }
 
-if (fileURLToPath(import.meta.url) === process.argv[1]) {
+function isDirectInvocation() {
+  const self = fileURLToPath(import.meta.url);
+  if (!isWindows) return self === process.argv[1];
+  // The shell's spelling can differ in drive-letter or directory case.
+  return (
+    process.argv[1] !== undefined &&
+    resolve(process.argv[1]).toLowerCase() === self.toLowerCase()
+  );
+}
+
+if (isDirectInvocation()) {
   main().catch((error) => {
     process.stderr.write(`[ProviderRuntimeHost] ${errorMessage(error)}\n`);
     process.exit(1);

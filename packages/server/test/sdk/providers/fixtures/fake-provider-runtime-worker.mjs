@@ -8,11 +8,13 @@ let launchInput = "";
 for await (const chunk of process.stdin) launchInput += chunk;
 const launchRequest = JSON.parse(launchInput);
 
-try {
-  rmSync(socketPath);
-} catch (error) {
-  if (error?.code !== "ENOENT") throw error;
-}
+// A Windows pipe is not a file, and removing one fails without a code.
+if (!socketPath.startsWith("\\\\.\\pipe\\"))
+  try {
+    rmSync(socketPath);
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
 
 const sockets = new Set();
 let attachedCount = 0;

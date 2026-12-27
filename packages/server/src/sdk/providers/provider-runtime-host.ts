@@ -89,17 +89,18 @@ let registrationPromise: Promise<boolean> | null = null;
  * server's launch. `providerHostCapability()` in
  * `scripts/provider-process-identity.mjs` owns the platform and runtime rule
  * for the scripts that start and discover the host; this narrows it by how
- * the server itself was launched, because macOS hosting is verified only for
- * a Node source checkout running this module from TypeScript source.
+ * the server itself was launched, because macOS and Windows hosting is
+ * verified only for a Node source checkout running this module from
+ * TypeScript source.
  */
 function supportsProviderHostRuntimeAsLaunched(): boolean {
   return (
     process.platform === "linux" ||
-    (process.platform === "darwin" &&
+    ((process.platform === "darwin" || process.platform === "win32") &&
       !process.versions.bun &&
-      fileURLToPath(import.meta.url).endsWith(
-        "/src/sdk/providers/provider-runtime-host.ts",
-      ))
+      fileURLToPath(import.meta.url)
+        .replaceAll("\\", "/")
+        .endsWith("/src/sdk/providers/provider-runtime-host.ts"))
   );
 }
 

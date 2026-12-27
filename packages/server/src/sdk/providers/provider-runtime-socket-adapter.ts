@@ -6,6 +6,11 @@ import {
   providerSessionErrorMessage,
 } from "./provider-session-owner.js";
 
+/** Windows removes a pipe with its last handle; file calls would open it. */
+function isSocketFile(path: string): boolean {
+  return !/^\\\\\.\\pipe\\/i.test(path);
+}
+
 function writeSocket(socket: Socket, message: unknown): void {
   if (socket.destroyed) return;
   socket.write(`${JSON.stringify(message)}\n`);
@@ -23,7 +28,8 @@ export class ProviderRuntimeSocketAdapter {
   ) {}
 
   async listen(): Promise<void> {
-    await rm(this.socketPath, { force: true });
+    if (isSocketFile(this.socketPath))
+      await rm(this.socketPath, { force: true });
     this.server = createServer((socket) => this.handleConnection(socket));
     await new Promise<void>((resolve, reject) => {
       const server = this.server;
@@ -34,7 +40,7 @@ export class ProviderRuntimeSocketAdapter {
       server.once("error", reject);
       server.listen(this.socketPath, resolve);
     });
-    await chmod(this.socketPath, 0o600);
+    if (isSocketFile(this.socketPath)) await chmod(this.socketPath, 0o600);
   }
 
   private handleConnection(socket: Socket): void {
@@ -123,6 +129,7 @@ export class ProviderRuntimeSocketAdapter {
       await new Promise<void>((resolve) => this.server?.close(() => resolve()));
       this.server = null;
     }
-    await rm(this.socketPath, { force: true });
+    if (isSocketFile(this.socketPath))
+      await rm(this.socketPath, { force: true });
   }
 }

@@ -145,10 +145,17 @@ export async function isSameProviderProcess(target, signal) {
   );
 }
 
+let ownWindowsStartTime;
+
 export function captureProcessIdentity(pid = process.pid) {
-  const startTime = readProcessStartTime(pid);
+  // A process cannot outlive its own identity, and each Windows read starts a
+  // helper process, so startup reads this process's only once.
+  const cacheable = process.platform === "win32" && pid === process.pid;
+  const startTime =
+    (cacheable && ownWindowsStartTime) || readProcessStartTime(pid);
   if (!startTime)
     throw new Error(`Cannot capture process ${pid} start identity`);
+  if (cacheable) ownWindowsStartTime = startTime;
   return { pid, startTime };
 }
 
@@ -202,12 +209,12 @@ export function providerHostCapability({
   bun = Boolean(process.versions.bun),
   probe = true,
 } = {}) {
-  if (platform !== "linux" && platform !== "darwin")
+  if (platform !== "linux" && platform !== "darwin" && platform !== "win32")
     return { supported: false, reason: "unsupported-platform" };
-  if (platform === "darwin" && bun)
+  if (platform !== "linux" && bun)
     return {
       supported: false,
-      reason: "macOS Bun provider hosting is not verified",
+      reason: `${platform === "darwin" ? "macOS" : "Windows"} Bun provider hosting is not verified`,
     };
   if (probe) {
     try {
@@ -235,7 +242,17 @@ export function providerHostEnabled({
   return platform === "linux";
 }
 
+/** Whether this names a Windows pipe, which file system calls must not touch. */
+export function isNamedPipePath(value) {
+  return typeof value === "string" && /^\\\\\.\\pipe\\[^\\]+$/i.test(value);
+}
+
 export function assertProviderSocketPath(path, platform = process.platform) {
+  if (platform === "win32") {
+    if (!isNamedPipePath(path) || path.length > 256)
+      throw new Error(`Provider host endpoint is not a named pipe: ${path}`);
+    return;
+  }
   const limit = platform === "darwin" ? 103 : 107;
   if (Buffer.byteLength(path) > limit)
     throw new Error(

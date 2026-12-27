@@ -7,6 +7,8 @@ export function captureProcessIdentity(pid?: number): {
   startTime: string;
 };
 
+export function isNamedPipePath(value: unknown): boolean;
+
 export function windowsProviderHostCapability():
   | { supported: true }
   | { supported: false; reason: string };
