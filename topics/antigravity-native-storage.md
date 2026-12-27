@@ -227,14 +227,25 @@ The forward read is at most *k* + 1 records and the backward read at most
 
 ## Measurements — plan 195 step 2
 
-Recorded 2026-11-22 on one macOS arm64 host. The probe runs real `agy`
-against the scripted GenAI model on an owned profile and drives ACP
-directly. Run it from `packages/server`:
+Recorded 2026-11-22 on one macOS arm64 host. The probe ran real `agy`
+against the scripted GenAI model on an owned profile and drove ACP
+directly.
+
+The probes behind this and the later plan 195 measurements were one-off and
+are retired; the `native-antigravity-*` tests in
+`packages/server/test/native-provider/` now hold the behavior YA relies on. To
+measure a new `agy` version, restore a probe from its last commit. Its shared
+support module is still in the tree.
+
+| Measurement | Retired script in `scripts/perf-repro/` |
+| --- | --- |
+| Records against ACP events, resuming a large conversation, store coverage | `antigravity-native-probe.mjs` (`measure`, `resume-large`, `coverage`) |
+| [Clipped prompts](#clipped-prompts) | `antigravity-long-input-probe.mjs` |
+| [When a turn's records appear](#live-memory--plan-195-step-6) | `antigravity-turn-end-probe.mjs` |
+| [What each writer changes](#writers--plan-195-step-7) | `antigravity-writer-probe.mjs` |
 
 ```bash
-pnpm exec tsx --conditions source ../../scripts/perf-repro/antigravity-native-probe.mjs measure [--agy <path>]
-pnpm exec tsx --conditions source ../../scripts/perf-repro/antigravity-native-probe.mjs resume-large [--agy <path>] --turns 1005 --compact-every 40 --file-kb 16
-pnpm exec tsx --conditions source ../../scripts/perf-repro/antigravity-native-probe.mjs coverage [--store <antigravity-cli>]
+git show c4306ffd8:scripts/perf-repro/antigravity-native-probe.mjs
 ```
 
 Each figure below comes from two `measure` runs and two `resume-large` runs
@@ -445,28 +456,26 @@ on this harness:
 ### Scale target generator
 
 [`antigravity-scale-log.ts`](../packages/server/test/utils/antigravity-scale-log.ts)
-writes a conversation of any size, and
-`scripts/perf-repro/antigravity-scale-log.mjs --out <dir> --verify` runs it
-from `packages/server` with `pnpm exec tsx --conditions source`. It copies
-the observed record shapes: key order, complete tool groups at the steps
-after their planner record, `ERROR` results, background launches without a
+writes a conversation of any size for the tests. It copies the observed
+record shapes: key order, complete tool groups at the steps after their
+planner record, `ERROR` results, background launches without a
 completion line followed by their `[Message]` wake and its reply,
 reminders, checkpoints, the shortened log's markers, and planner steps the
 log skips. The text is filler. The file always ends on a complete group.
 Two options add groups with database-only (`status` 6) results:
 
-- `--interrupted-group-every <steps>`: the last results are missing and the
+- `interruptedGroupEvery` (steps): the last results are missing and the
   next record is the next turn's `USER_INPUT`, as in `918445a8`. A step is
   reserved for that `USER_INPUT`, so such a group never ends the file.
-- `--interior-gap-group-every <steps>`: one result that is not the last is
+- `interiorGapGroupEvery` (steps): one result that is not the last is
   missing, and another group follows. This shape was not observed; it
   exercises readers that pair by step index.
 
-`--verify` checks that `step_index` strictly increases and that the result
-at P+1+*i* is the only thing at that step, for every group. A group may lack
-results only where one was requested, its missing steps must be exactly the
-requested ones, and its next record must be the shape's (`USER_INPUT`, or a
-planner record with calls). Nothing may end the file inside a group.
+In what it writes, `step_index` strictly increases and the result at P+1+*i*
+is the only thing at that step, for every group. A group lacks results only
+where one was requested, its missing steps are exactly the requested ones, and
+its next record is the shape's (`USER_INPUT`, or a planner record with calls).
+Nothing ends the file inside a group.
 
 Its database holds only the plain step columns, so real `agy` cannot load
 it. With `--interrupted-group-every 30000 --interior-gap-group-every 40000`,
@@ -556,10 +565,8 @@ live, and its missing results are interrupted otherwise.
 ### Clipped prompts
 
 `agy` does not log a long prompt whole. Measured 2026-11-23 on 1.5.13 and
-1.5.14 with
-[`antigravity-long-input-probe.mjs`](../scripts/perf-repro/antigravity-long-input-probe.mjs)
-(run from `packages/server` like the turn-end probe; reports in
-`/tmp/ya-step6/r3/long-*.json`), the same on both versions:
+1.5.14 with `antigravity-long-input-probe.mjs`
+([retired](#measurements--plan-195-step-2)), the same on both versions:
 
 - The cut is in **UTF-8 bytes** of the whole wrapped content (request,
   metadata and settings blocks together), not characters: `agy` keeps the
@@ -968,14 +975,9 @@ was never prompted ([the replay fallback](#the-replay-fallback--plan-195-step-8)
 A live owner keeps a bounded recent window of rows and, past a soft
 budget, moves its boundary to a proven split point; the
 [provider contract](antigravity.md#live-memory) states the rules. When
-`agy` writes a turn's records was measured 2026-11-23 with
-[`antigravity-turn-end-probe.mjs`](../scripts/perf-repro/antigravity-turn-end-probe.mjs)
-(run from `packages/server`, same profile and scripted model as the step 2
-probe):
-
-```bash
-pnpm exec tsx --conditions source ../../scripts/perf-repro/antigravity-turn-end-probe.mjs [--agy <path>] [--out <report.json>]
-```
+`agy` writes a turn's records was measured 2026-11-23 with `antigravity-turn-end-probe.mjs`
+([retired](#measurements--plan-195-step-2); same profile and scripted model as
+the step 2 probe).
 
 Two runs each on `agy` 1.5.13 (the pin) and 1.5.14, Node 24.22.1, one macOS
 arm64 host. The delay is from the turn's end (the prompt's result, or for
@@ -1113,15 +1115,11 @@ rows, apart from the one block still streaming.
 
 ## Writers — plan 195 step 7
 
-What each writer changes, and when, measured 2026-11-23 with
-[`antigravity-writer-probe.mjs`](../scripts/perf-repro/antigravity-writer-probe.mjs)
-(run from `packages/server`, same profile and scripted model as the step 2
-probe; one run each on `agy` 1.5.13 and 1.5.14, Node 24.22.1, macOS arm64,
-polling each file's size, modification time and inode every millisecond):
-
-```bash
-pnpm exec tsx --conditions source ../../scripts/perf-repro/antigravity-writer-probe.mjs [--agy <path>] [--out <report.json>]
-```
+What each writer changes, and when, measured 2026-11-23 with `antigravity-writer-probe.mjs`
+([retired](#measurements--plan-195-step-2); same profile and scripted model as
+the step 2 probe; one run each on `agy` 1.5.13 and 1.5.14, Node 24.22.1, macOS
+arm64, polling each file's size, modification time and inode every
+millisecond).
 
 The two versions changed the same files at the same points:
 
