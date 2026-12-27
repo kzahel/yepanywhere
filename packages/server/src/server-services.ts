@@ -51,7 +51,7 @@ import { listedProjectId } from "./metadata/session-working-project.js";
  * Construct the services one server process owns. Construction order is
  * deliberate; loading their persisted state is the caller's startup sequence.
  */
-export function createServerServices(config: Config, eventBus: EventBus) {
+export async function createServerServices(config: Config, eventBus: EventBus) {
   // The SQLite database is required: session metadata lives there, so a server
   // that cannot open it does not start (topics/required-sqlite.md).
   const discoverySqlite = (() => {
@@ -89,7 +89,7 @@ export function createServerServices(config: Config, eventBus: EventBus) {
     projectQueueService,
     sessionQueuePersistenceService,
   );
-  const queueRestartRecord = queueRestartHandoff.consume();
+  const queueRestartRecord = await queueRestartHandoff.consume();
   holdQueueRecoveryAdmission(queueRestartRecord !== undefined);
   const sessionDiscoveryIndexRegistry = new SessionDiscoveryIndexRegistry();
   const sessionIndexService = new SessionIndexService({

@@ -293,7 +293,7 @@ describe.skipIf(!["linux", "darwin", "win32"].includes(process.platform))(
     }, 30000);
 
     it.each(["disabled policy", "watch mode"])(
-      "keeps provider hosting disabled in %s",
+      "preserves the backend provider-host policy in %s",
       async (mode) => {
         const directory = await mkdtemp(
           join(
@@ -336,12 +336,15 @@ describe.skipIf(!["linux", "darwin", "win32"].includes(process.platform))(
               timeout: 10000,
             })
             .toBe(2);
-          expect(output).toContain("Provider host: DISABLED");
+          const enabled = mode === "watch mode" && !isWindows;
+          expect(output).toContain(
+            `Provider host: ${enabled ? "ENABLED" : "DISABLED"}`,
+          );
           expect(
             (await readEvents(eventsFile)).find(
               (event) => event.role === "server",
             ).providerHostEnabled,
-          ).toBe("false");
+          ).toBe(String(enabled));
           expect(() => process.kill(wrapper.pid, 0)).not.toThrow();
           await expect(
             readFile(join(runtime, "host.json"), "utf8"),

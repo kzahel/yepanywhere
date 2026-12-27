@@ -1,6 +1,6 @@
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import {
   chmod,
   mkdir,
@@ -14,6 +14,7 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   assertProviderSocketPath,
@@ -47,6 +48,7 @@ import {
   formatWindowsJobName,
   isNamedWindowsJobAlive,
   isPrivateWindowsAccess,
+  readWindowsProcessStartTime,
   resetVerifiedWindowsDirectories,
   terminateNamedWindowsJob,
   windowsPowerShellPath,
@@ -64,6 +66,71 @@ afterEach(() => {
   vi.mocked(execFileSync).mockClear();
   vi.mocked(spawn).mockClear();
   vi.unstubAllEnvs();
+});
+
+it("keeps armed Jobs when a read times out and starts queued deadlines at dispatch", async () => {
+  vi.useFakeTimers();
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    exitCode: null,
+    signalCode: null,
+    kill: vi.fn(() => child.emit("exit", null, "SIGTERM")),
+  });
+  child.stdin.once("finish", () => child.emit("exit", 0, null));
+  const writes = [];
+  child.stdin.on("data", (chunk) => writes.push(chunk.toString()));
+  const reply = (message) => child.stdout.write(`${JSON.stringify(message)}\n`);
+  const lastRequest = () => JSON.parse(writes.at(-1));
+  vi.mocked(spawn).mockReturnValueOnce(child);
+  const manager = new WindowsJobManager();
+  const unexpectedExit = vi.fn();
+  manager.onUnexpectedExit(unexpectedExit);
+  const name = formatWindowsJobName("stage1", "test", "queued");
+
+  try {
+    const started = manager.start();
+    reply({ type: "ready" });
+    await started;
+    const assign = manager.createAndAssignUnarmed(name, 42);
+    reply({
+      id: lastRequest().id,
+      result: { jobName: name, alive: true, startTime: "win32:42" },
+    });
+    await assign;
+    const arm = manager.armKillOnClose(name);
+    reply({ id: lastRequest().id, result: null });
+    await arm;
+
+    const query = manager.queryJobPids(name);
+    const timedOut = expect(query).rejects.toThrow(
+      "Windows Job helper query timed out",
+    );
+    const queryRequest = lastRequest();
+    await vi.advanceTimersByTimeAsync(4_000);
+    const identity = manager.readProcessStartTime(42);
+    const answered = expect(identity).resolves.toBe("win32:42");
+    expect(lastRequest()).toEqual(queryRequest);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    await timedOut;
+    const identityRequest = lastRequest();
+    expect(identityRequest.op).toBe("identity");
+
+    // Past the deadline the identity read would have had while queued.
+    await vi.advanceTimersByTimeAsync(4_000);
+    reply({ id: queryRequest.id, result: [42] });
+    reply({ id: identityRequest.id, result: "win32:42" });
+    await answered;
+    expect(manager.running).toBe(true);
+    expect(manager.isJobAlive(name)).toBe(true);
+    expect(child.kill).not.toHaveBeenCalled();
+    expect(unexpectedExit).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    await manager.close();
+  }
 });
 
 it("keeps unsupported platforms and unverified Bun hosts on the ordinary provider path", () => {
@@ -579,41 +646,53 @@ describe.skipIf(process.platform !== "win32")(
     );
 
     it(
-      "fails closed on inaccessible processes, malformed output and timeout",
+      "reads the protected System process identity and detects a reused PID",
       async () => {
-        // Windows protects the System process even from an elevated caller.
-        expect(() => readProcessStartTime(4)).toThrow(
-          "Inaccessible process 4 start identity",
+        const startTime = readWindowsProcessStartTime(4);
+        expect(startTime).toMatch(/^win32:\d+$/);
+        expect(processIdentityState({ pid: 4, startTime: "win32:1" })).toBe(
+          "different",
         );
         await expect(
-          isSameProviderProcess({ pid: 4, startTime: "win32:1" }),
-        ).rejects.toThrow("Inaccessible process 4 start identity");
-        for (const output of ["not JSON", '"win32:18446744073709551616"']) {
-          vi.mocked(execFileSync).mockReturnValueOnce(output);
-          expect(() =>
-            processIdentityState({ pid: process.pid, startTime: "win32:1" }),
-          ).toThrow("Ambiguous process");
-        }
-        vi.mocked(execFileSync).mockImplementationOnce(() => {
-          throw Object.assign(new Error("probe timed out"), {
-            code: "ETIMEDOUT",
-          });
-        });
-        expect(() =>
-          processIdentityState({ pid: process.pid, startTime: "win32:1" }),
-        ).toThrow("probe timed out");
-        expect(execFileSync).toHaveBeenLastCalledWith(
-          windowsPowerShellPath(),
-          expect.arrayContaining(["-NoProfile", "-NonInteractive"]),
-          expect.objectContaining({
-            timeout: 15_000,
-            maxBuffer: 4 * 1024,
-            windowsHide: true,
-          }),
-        );
+          isSameProviderProcess({ pid: 4, startTime }),
+        ).resolves.toBe(true);
       },
       nativeTestTimeout,
     );
+
+    it("fails closed on malformed identity output and timeout", () => {
+      vi.stubEnv("LOCALAPPDATA", undefined);
+      for (const output of ["not JSON", '"win32:18446744073709551616"']) {
+        vi.mocked(execFileSync).mockReturnValueOnce(output);
+        expect(() =>
+          processIdentityState({ pid: process.pid, startTime: "win32:1" }),
+        ).toThrow("Ambiguous process");
+      }
+      vi.mocked(execFileSync).mockImplementationOnce(() => {
+        throw Object.assign(new Error("probe timed out"), {
+          code: "ETIMEDOUT",
+        });
+      });
+      expect(() =>
+        processIdentityState({ pid: process.pid, startTime: "win32:1" }),
+      ).toThrow("probe timed out");
+      expect(execFileSync).toHaveBeenLastCalledWith(
+        windowsPowerShellPath(),
+        expect.arrayContaining(["-NoProfile", "-NonInteractive"]),
+        expect.objectContaining({
+          timeout: 15_000,
+          maxBuffer: 4 * 1024,
+          windowsHide: true,
+          env: expect.objectContaining({
+            LOCALAPPDATA: tmpdir(),
+            PSModuleAnalysisCachePath: join(
+              tmpdir(),
+              "ya-ps-module-analysis-cache",
+            ),
+          }),
+        }),
+      );
+    });
 
     it("rejects POSIX group checks on Windows", () => {
       const target = {

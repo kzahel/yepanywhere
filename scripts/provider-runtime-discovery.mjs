@@ -1446,8 +1446,7 @@ async function discoverWindowsProviderHost(paths, expectedIdentity, timeoutMs) {
     owner = await windowsOwnerState(descriptor);
   } catch (error) {
     // A stopping host can remove its files between these reads.
-    if (error?.code === "ENOENT" && !existsSync(paths.descriptorPath))
-      return { state: "absent" };
+    if (!existsSync(paths.descriptorPath)) return { state: "absent" };
     return { state: "ownership-unknown", error: errorMessage(error) };
   }
   if (owner !== "same") {

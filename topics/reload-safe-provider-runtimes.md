@@ -222,10 +222,11 @@ preservation separately from an existing user pause. Cancelling the schedule
 restores only that temporary pause; it does not undo a later manual pause.
 
 Paths that forcefully kill Hono leave queued work paused for recovery.
-Windows handoffs record the controller's process creation identity when it is
-available. A newer process that reused the controller's PID does not block
-recovery. A matching or unreadable identity blocks recovery. Older handoff
-records still require the recorded PID to be absent.
+Windows development-wrapper handoffs record the controller's process creation
+identity when available. A source checkout verifies a recorded identity before
+recovery. A newer process that reused the controller's PID permits recovery.
+A matching identity or a failed identity probe blocks recovery. Packaged
+installs and records without an identity require the recorded PID to be absent.
 
 Local macOS Node 24.22.1 verification covers successful reload, full cold restart,
 forced interruption, failed port binding without handoff regeneration, retained
@@ -893,16 +894,23 @@ Delayed exit notifications from a retired backend generation must not start
 recovery or shut down its replacement. On Windows, a registered backend can
 attach a persistent connection to the wrapper's authenticated loopback
 control server. The wrapper sends reload or shutdown over that backend's
-connection and allows up to 15 seconds for it to exit. Older backends without
-a connection take the immediate tree-termination fallback. The wrapper reaps
-any remaining launcher after a graceful backend exit. On terminal shutdown
-it keeps the control server open through backend, host and frontend cleanup.
+connection and allows up to 15 seconds for it to exit. If control attachment
+fails, the backend continues startup and the wrapper uses its platform's
+existing signal or tree-termination fallback. Windows tree termination targets
+a registered backend PID directly only when its creation identity still
+matches. The wrapper reaps any remaining launcher after a graceful backend
+exit. On terminal shutdown it keeps the control server open through backend,
+host and frontend cleanup.
 
 An opt-in Windows Node source checkout running the non-watch wrapper can
 preserve hosted sessions across Hono reload. A verified, live provider host
-that temporarily stops answering keeps its sessions. A dead wrapper releases
-its owned provider host through the host's IPC lifetime lease; named Jobs
-contain its workers and their descendants. Watch mode disables hosting.
+that temporarily stops answering keeps its sessions while discovery retries.
+A dead wrapper releases its owned provider host through the host's IPC lifetime
+lease. Named Jobs contain workers and their descendants. Runaway read-only
+Job queries time out for the caller while the helper retains its Jobs. A
+timeout with an uncertain Job mutation shuts down the helper and reaps its
+armed Jobs. Windows watch mode disables hosting. Linux and macOS watch mode
+preserve the backend's provider-host policy.
 
 ### Development bind takeover
 

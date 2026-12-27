@@ -145,7 +145,7 @@ if (graceful && role === "server") {
     // Substitute a live PID to reproduce reuse deterministically while
     // retaining the previous controller's actual creation identity.
     writeFileSync(file, JSON.stringify({ ...prior, pid: process.pid }));
-    handoff = queue.consume();
+    handoff = await queue.consume();
     writeFileSync(
       file,
       JSON.stringify({
@@ -154,7 +154,7 @@ if (graceful && role === "server") {
         pidStartTime: identity.startTime,
       }),
     );
-    refusedLiveHandoff = queue.consume() === undefined;
+    refusedLiveHandoff = (await queue.consume()) === undefined;
   }
   const stop = async (op) => {
     await queue.prepare();

@@ -418,7 +418,7 @@ const {
   modelInfoService,
   attachmentStagingService,
   dirtyFileEditorService,
-} = createServerServices(config, eventBus);
+} = await createServerServices(config, eventBus);
 nativePushForShutdown = nativePushService;
 hostAwakeForShutdown = hostAwakeService;
 
@@ -516,11 +516,15 @@ async function startServer() {
   await serverSettingsService.initialize();
   markStartup("serverSettingsService initialized");
   if (await registerDevWrapperBackend()) {
-    closeDevWrapperControl = await connectDevWrapperControl({
-      onReload: () => finishServerRestart(0, "SIGHUP"),
-      onShutdown: () => void gracefulShutdown("SIGTERM", "wrapper shutdown"),
-    });
     console.log("[DevWrapper] Registered backend process");
+    try {
+      closeDevWrapperControl = await connectDevWrapperControl({
+        onReload: () => finishServerRestart(0, "SIGHUP"),
+        onShutdown: () => void gracefulShutdown("SIGTERM", "wrapper shutdown"),
+      });
+    } catch (error) {
+      console.warn("[DevWrapper] Could not attach backend control:", error);
+    }
   }
   if (await ensureProviderRuntimeHost()) {
     console.log("[ProviderRuntimeHost] Registered this server generation");

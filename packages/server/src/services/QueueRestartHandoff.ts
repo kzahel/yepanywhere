@@ -4,17 +4,53 @@ import type {
   PermissionRules,
   ProjectQueueDispatchState,
 } from "@yep-anywhere/shared";
-import {
-  captureProcessIdentity,
-  processIdentityState,
-} from "../../../../scripts/provider-process-identity.mjs";
-import { retryWindowsFileContention } from "../../../../scripts/windows-file-contention.mjs";
+import { retryWindowsFileContention } from "../utils/windows-file-contention.js";
 import type { Process } from "../supervisor/Process.js";
 import type { ProjectQueueService } from "./ProjectQueueService.js";
 import type { SessionQueuePersistenceService } from "./SessionQueuePersistenceService.js";
 
 const MAX_HANDOFF_AGE_MS = 5 * 60_000;
 const FILE_NAME = "queue-restart-handoff.json";
+
+type ProcessIdentityModule = Pick<
+  typeof import("../../../../scripts/provider-process-identity.mjs"),
+  "isSameProviderProcess" | "readProcessStartTimeAsync"
+>;
+let windowsIdentityModule: Promise<ProcessIdentityModule | null> | undefined;
+
+function loadWindowsIdentity(): Promise<ProcessIdentityModule | null> {
+  if (process.platform !== "win32" || process.versions.bun)
+    return Promise.resolve(null);
+  if (!windowsIdentityModule) {
+    const script = new URL(
+      "../../../../scripts/provider-process-identity.mjs",
+      import.meta.url,
+    );
+    // Only look for checkout scripts from the workspace server package.
+    windowsIdentityModule =
+      /\/packages\/server\/(?:src|dist)\/services\/QueueRestartHandoff\.[jt]s$/.test(
+        import.meta.url,
+      ) && fs.existsSync(script)
+        ? import(script.href)
+        : Promise.resolve(null);
+  }
+  return windowsIdentityModule;
+}
+
+async function captureControllerStartTime(): Promise<string | undefined> {
+  try {
+    const identity = await loadWindowsIdentity();
+    return (
+      (await identity?.readProcessStartTimeAsync(process.pid)) ?? undefined
+    );
+  } catch (error) {
+    console.warn(
+      "[QueueRestart] Could not capture controller identity:",
+      error,
+    );
+    return undefined;
+  }
+}
 
 export interface QueueRestartRecord {
   version: 1;
@@ -31,7 +67,8 @@ export interface QueueRestartRecord {
 /** One-use permission to continue waiting work after an orderly owner handoff. */
 export class QueueRestartHandoff {
   private readonly filePath: string;
-  private readonly pidStartTime: string | undefined;
+  private readonly pendingPidStartTime: Promise<string | undefined> | undefined;
+  private pidStartTime: string | undefined;
   // Bounded by live patient backlog; cleared when scheduling is cancelled.
   private readonly scheduledPatientIds = new Set<string>();
   private readonly blockedPatientIds = new Set<string>();
@@ -62,21 +99,17 @@ export class QueueRestartHandoff {
     private readonly sessions: SessionQueuePersistenceService,
   ) {
     this.filePath = path.join(dataDir, FILE_NAME);
-    // Capture at startup so the final synchronous commit never starts a probe.
-    if (process.platform === "win32" && !process.versions.bun) {
-      try {
-        this.pidStartTime = captureProcessIdentity().startTime;
-      } catch (error) {
-        console.warn(
-          "[QueueRestart] Could not capture controller identity:",
-          error,
-        );
-      }
+    if (
+      process.platform === "win32" &&
+      !process.versions.bun &&
+      process.env.YEP_DEV_WRAPPER_PORT
+    ) {
+      this.pendingPidStartTime = captureControllerStartTime();
     }
   }
 
   /** Consume before startup can fail; a failed generation cannot reuse it. */
-  consume(): QueueRestartRecord | undefined {
+  async consume(): Promise<QueueRestartRecord | undefined> {
     try {
       const content = fs.readFileSync(this.filePath, "utf8");
       retryWindowsFileContention(() => fs.unlinkSync(this.filePath));
@@ -103,7 +136,7 @@ export class QueueRestartHandoff {
           ))
       )
         return undefined;
-      if (!priorControllerExited(value)) return undefined;
+      if (!(await priorControllerExited(value))) return undefined;
       for (const [id, rules] of value.sessionPermissions)
         this.restoredPermissions.set(id, rules);
       return value;
@@ -238,6 +271,7 @@ export class QueueRestartHandoff {
       await this.projects.pauseDispatch("restart");
     }
     await this.drainProjects?.();
+    this.pidStartTime = await this.pendingPidStartTime;
     this.pending = {
       resumeProjectQueue,
       projectPause: this.projects.getDispatchState(),
@@ -291,7 +325,9 @@ export class QueueRestartHandoff {
   }
 }
 
-function priorControllerExited(record: QueueRestartRecord): boolean {
+async function priorControllerExited(
+  record: QueueRestartRecord,
+): Promise<boolean> {
   const { pid, pidStartTime } = record;
   if (process.platform === "win32" && pidStartTime !== undefined) {
     if (
@@ -300,8 +336,12 @@ function priorControllerExited(record: QueueRestartRecord): boolean {
       BigInt(pidStartTime.slice(6)) > 0xffffffffffffffffn
     )
       return false;
-    const state = processIdentityState({ pid, startTime: pidStartTime });
-    return state === "absent" || state === "different";
+    const identity = await loadWindowsIdentity();
+    if (identity)
+      return !(await identity.isSameProviderProcess({
+        pid,
+        startTime: pidStartTime,
+      }));
   }
   try {
     process.kill(pid, 0);

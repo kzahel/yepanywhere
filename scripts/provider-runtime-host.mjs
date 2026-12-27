@@ -1476,6 +1476,7 @@ export class ProviderRuntimeHost {
 
     let launchInputReleased = false;
     const releaseLaunchInput = () => {
+      if (launchInputReleased) return;
       launchInputReleased = true;
       child.stdin.end(launchInput);
     };
@@ -1561,7 +1562,8 @@ export class ProviderRuntimeHost {
     try {
       // Older workers ignore unknown launch JSON. Keep all launch input withheld
       // until positive pre-start support; legacy starts retain immediate stdin.
-      if (requiredWorkerFeatures.length === 0) releaseLaunchInput();
+      if (requiredWorkerFeatures.length === 0 && !launchInputReleased)
+        releaseLaunchInput();
       const readyMessage = await ready;
       entry.workerMetadata = readyMessage.metadata;
       if (

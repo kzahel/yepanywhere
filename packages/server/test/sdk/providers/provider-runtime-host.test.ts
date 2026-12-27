@@ -15,6 +15,7 @@ import { migrateDiscoveryDatabase } from "../../../src/storage/discovery-sqlite.
 import { ApiReceiptStore } from "../../../src/core-api/receipt-store.js";
 import { SessionCommands } from "../../../src/core-api/session-commands.js";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import {
   chmod,
@@ -3717,6 +3718,63 @@ describe.skipIf(!isWindows)("ProviderRuntimeHost on Windows", () => {
     } finally {
       refuse = false;
       await host.shutdown("containment test complete");
+    }
+  });
+
+  it("releases stdin once when a worker says hello during Job containment", async () => {
+    const runtimeRoot = await mkdtemp(
+      join(runtimeTmpDir, "ya-win-early-hello-"),
+    );
+    temporaryPaths.push(runtimeRoot);
+    vi.stubEnv("YA_LAUNCH_PROBE_ROOT", runtimeRoot);
+    vi.stubEnv("YA_LAUNCH_PROBE_MODE", "legacy");
+    const host = new ProviderRuntimeHost({
+      runtimeDir: runtimeRoot,
+      controlSocketPath: hostEndpoint(runtimeRoot),
+      token: "test",
+      workerPath: launchProbe,
+    });
+    await host.start();
+    const stdinError = vi.fn();
+    let inputEnd: ReturnType<typeof vi.spyOn> | undefined;
+
+    try {
+      host.registeredServers.set("one", { destroy() {} });
+      const jobs = host.workerJobs!;
+      const contain = jobs.contain.bind(jobs);
+      vi.spyOn(jobs, "contain").mockImplementation(async (worker, ...rest) => {
+        assert(worker.stdin);
+        inputEnd = vi.spyOn(worker.stdin, "end");
+        worker.stdin.on("error", stdinError);
+        const [hello] = await once(worker, "message");
+        expect(hello).toEqual({
+          type: "launchHello",
+          protocolVersion: 1,
+          features: [],
+        });
+        expect(inputEnd).not.toHaveBeenCalled();
+        return contain(worker, ...rest);
+      });
+
+      const launched = await host.launch({
+        generation: "one",
+        providerName: "claude",
+        projectPath: runtimeRoot,
+        options: { model: "test-model" },
+        requiredWorkerFeatures: [],
+      });
+      expect(launched.pid).toBeGreaterThan(0);
+      const effects = JSON.parse(
+        await readFile(join(runtimeRoot, "effects"), "utf8"),
+      );
+      expect(effects).toMatchObject({
+        providerName: "claude",
+        options: { model: "test-model" },
+      });
+      expect(inputEnd).toHaveBeenCalledOnce();
+      expect(stdinError).not.toHaveBeenCalled();
+    } finally {
+      await host.shutdown("early hello test complete");
     }
   });
 

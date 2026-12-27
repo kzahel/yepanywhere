@@ -109,7 +109,7 @@ export function readProcessStartTime(pid) {
   );
 }
 
-async function readProcessStartTimeAsync(pid, signal) {
+export async function readProcessStartTimeAsync(pid, signal) {
   if (!Number.isInteger(pid) || pid <= 0) throw new Error("Invalid process id");
   if (process.platform === "linux") {
     try {

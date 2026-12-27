@@ -12,6 +12,16 @@ export function processIdentityState(target: {
   startTime: string;
 }): "absent" | "same" | "different";
 
+export function readProcessStartTimeAsync(
+  pid: number,
+  signal?: AbortSignal,
+): Promise<string | null>;
+
+export function isSameProviderProcess(
+  target: { pid: number; startTime: string },
+  signal?: AbortSignal,
+): Promise<boolean>;
+
 export function isNamedPipePath(value: unknown): boolean;
 
 export function windowsProviderHostCapability():

@@ -37,10 +37,14 @@ import {
 } from "./provider-runtime-discovery.mjs";
 import {
   isOwnedProcessGroupAlive,
+  processIdentityState,
   providerHostCapability,
   providerHostEnabled,
 } from "./provider-process-identity.mjs";
-import { reapRecordedWindowsJobs } from "./provider-windows-process.mjs";
+import {
+  readWindowsProcessStartTimeAsync,
+  reapRecordedWindowsJobs,
+} from "./provider-windows-process.mjs";
 import { exitIfUnsafeHome } from "./safe-home.js";
 import { prepareBuiltClient } from "./dev-built-client.mjs";
 import { readDevRuntimeSource } from "./dev-runtime-source.mjs";
@@ -149,7 +153,8 @@ const backendWatch = args.includes("--watch");
 const noFrontendReload = args.includes("--no-frontend-reload");
 const builtClient = args.includes("--built-client");
 const extensionDevelopment = args.includes("--extension");
-const providerHostPolicyEnabled = providerHostEnabled() && !backendWatch;
+const providerHostPolicyEnabled =
+  providerHostEnabled() && !(isWindows && backendWatch);
 
 // Port configuration: PORT + 0 = server, PORT + 1 = maintenance, PORT + 2 = vite
 const basePort = process.env.PORT
@@ -211,6 +216,7 @@ const clientBuildEnv = { ...env };
 
 const reloadSafeRuntimeHostsEnabled =
   providerHostPolicyEnabled &&
+  !backendWatch &&
   providerHostCapability().supported &&
   (env.USE_MOCK_SDK !== "true" ||
     Boolean(env.YEP_PROVIDER_RUNTIME_WORKER_PATH));
@@ -368,9 +374,18 @@ function waitForChildExit(child, timeoutMs) {
 }
 
 function managedTargetAlive(child, target) {
-  if (isWindows && target === child.pid)
+  if (!isWindows) return processTargetAlive(target);
+  if (target === child.pid)
     return child.exitCode === null && child.signalCode === null;
-  return processTargetAlive(target);
+  if (target !== child.backendPid || !processTargetAlive(target)) return false;
+  if (child.backendStartTime)
+    return (
+      processIdentityState({
+        pid: target,
+        startTime: child.backendStartTime,
+      }) === "same"
+    );
+  return true;
 }
 
 function sendBackendControl(child, op) {
@@ -388,8 +403,15 @@ function sendBackendControl(child, op) {
 }
 
 async function stopWindowsChild(child, targets, name) {
+  await child?.backendIdentityCapture;
   // Preserve the launcher's ancestry until taskkill has reaped its tree.
   for (const target of targets) {
+    // An unverified backend is eligible only for cleanup via the launcher tree.
+    if (
+      target !== child.pid &&
+      (target !== child.backendPid || !child.backendStartTime)
+    )
+      continue;
     if (!managedTargetAlive(child, target)) continue;
     try {
       await promisify(execFile)(
@@ -455,6 +477,9 @@ async function stopManagedChild(child, name, firstWaitMs = 3_000) {
 
 async function waitForProcessTargetsExit(child, targets, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
+  if (isWindows && targets.includes(child?.backendPid)) {
+    await child?.backendIdentityCapture;
+  }
   while (targets.some((target) => managedTargetAlive(child, target))) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) return false;
@@ -526,7 +551,9 @@ async function waitForProviderHost(timeoutMs = providerHostStartupMs) {
   const deadline = Date.now() + timeoutMs;
   let discovery = await discoverCompatibleProviderHost();
   while (
-    (discovery.state === "absent" || discovery.state === "unresponsive") &&
+    (discovery.state === "absent" ||
+      discovery.state === "unresponsive" ||
+      discovery.state === "unresponsive-live") &&
     Date.now() < deadline
   ) {
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -817,8 +844,10 @@ async function startWrapperControlServer() {
           return;
         }
         if (request.op === "registerBackend") {
+          const server = serverChild;
           if (
-            request.generation !== serverChild?.yaGeneration ||
+            !server ||
+            request.generation !== server.yaGeneration ||
             !Number.isInteger(request.pid) ||
             request.pid <= 1
           ) {
@@ -827,7 +856,24 @@ async function startWrapperControlServer() {
             );
             return;
           }
-          serverChild.backendPid = request.pid;
+          server.backendPid = request.pid;
+          if (isWindows) {
+            server.backendStartTime = undefined;
+            const capture = readWindowsProcessStartTimeAsync(request.pid).catch(
+              (error) => {
+                console.warn(
+                  "[DevWrapper] Could not capture backend process identity:",
+                  errorMessage(error),
+                );
+                return null;
+              },
+            );
+            server.backendIdentityCapture = capture;
+            void capture.then((startTime) => {
+              if (server.backendIdentityCapture === capture)
+                server.backendStartTime = startTime;
+            });
+          }
           socket.end(`${JSON.stringify({ ok: true })}\n`);
           continue;
         }

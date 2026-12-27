@@ -98,9 +98,9 @@ describe("orderly queue restart", () => {
     projects = new ProjectQueueService({ dataDir });
     sessions = new SessionQueuePersistenceService({ dataDir });
     handoff = new QueueRestartHandoff(dataDir, projects, sessions);
-    const loaded = handoff.consume();
+    const loaded = await handoff.consume();
     expect(loaded).toBeDefined();
-    expect(handoff.consume()).toBeUndefined();
+    await expect(handoff.consume()).resolves.toBeUndefined();
     await projects.initialize();
     await sessions.initialize();
     return loaded;
@@ -371,7 +371,7 @@ describe("orderly queue restart", () => {
       patient("patient-1"),
       { ...patient("uncertain", "claimed"), sessionId: "other" },
     ]);
-    expect(handoff.consume()).toBeUndefined();
+    await expect(handoff.consume()).resolves.toBeUndefined();
     await handoff.prepare();
     const record = await exitedHandoff();
     expect(record?.patientIds).toEqual(["patient-1"]);
@@ -393,8 +393,8 @@ describe("orderly queue restart", () => {
   it("rejects live, expired and malformed handoffs without leaving reusable permission", async () => {
     await handoff.prepare();
     handoff.commit();
-    expect(handoff.consume()).toBeUndefined(); // This controller is still alive.
-    expect(handoff.consume()).toBeUndefined();
+    await expect(handoff.consume()).resolves.toBeUndefined(); // This controller is still alive.
+    await expect(handoff.consume()).resolves.toBeUndefined();
     const filename = path.join(dataDir, "queue-restart-handoff.json");
     await fs.writeFile(
       filename,
@@ -404,13 +404,13 @@ describe("orderly queue restart", () => {
         createdAt: Date.now() - 301_000,
       }),
     );
-    expect(handoff.consume()).toBeUndefined();
-    expect(handoff.consume()).toBeUndefined();
+    await expect(handoff.consume()).resolves.toBeUndefined();
+    await expect(handoff.consume()).resolves.toBeUndefined();
     await fs.writeFile(filename, "null");
     const error = vi
       .spyOn(console, "error")
       .mockImplementation(() => undefined);
-    expect(handoff.consume()).toBeUndefined();
+    await expect(handoff.consume()).resolves.toBeUndefined();
     expect(error).toHaveBeenCalledOnce();
   });
 });

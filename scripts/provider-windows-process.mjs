@@ -7,7 +7,8 @@ import {
   renameSync,
   rmSync,
 } from "node:fs";
-import { win32 } from "node:path";
+import { tmpdir } from "node:os";
+import { join, win32 } from "node:path";
 import { retryWindowsFileContention } from "./windows-file-contention.mjs";
 
 export { retryWindowsFileContention } from "./windows-file-contention.mjs";
@@ -30,6 +31,28 @@ public static class YaWindowsProcess {
   const int ErrorInvalidParameter = 87;
   const uint WaitObject0 = 0;
   const uint WaitTimeout = 258;
+  const int SystemProcessInformation = 5;
+  const int StatusInfoLengthMismatch = unchecked((int)0xC0000004);
+  const int MaxProcessSnapshotBytes = 64 * 1024 * 1024;
+
+  // Prefix of SYSTEM_PROCESS_INFORMATION through UniqueProcessId. Sequential
+  // layout preserves the native alignment of the UNICODE_STRING buffer.
+  [StructLayout(LayoutKind.Sequential)]
+  struct ProcessInformation {
+    public uint NextEntryOffset, NumberOfThreads;
+    public long WorkingSetPrivateSize;
+    public uint HardFaultCount, NumberOfThreadsHighWatermark;
+    public ulong CycleTime;
+    public long CreateTime, UserTime, KernelTime;
+    public ushort ImageNameLength, ImageNameMaximumLength;
+    public IntPtr ImageNameBuffer;
+    public int BasePriority;
+    public IntPtr UniqueProcessId;
+  }
+
+  [DllImport("ntdll.dll")]
+  static extern int NtQuerySystemInformation(int informationClass, IntPtr buffer,
+    int bufferLength, out int returnLength);
 
   [StructLayout(LayoutKind.Sequential)]
   struct FileTime { public uint Low, High; }
@@ -66,6 +89,47 @@ public static class YaWindowsProcess {
   }
 
   public static string Read(uint targetPid) {
+    try { return ReadWithHandle(targetPid); }
+    catch (Win32Exception error) {
+      if (error.NativeErrorCode != ErrorAccessDenied) throw;
+      return ReadFromProcessSnapshot(targetPid);
+    }
+  }
+
+  static string ReadFromProcessSnapshot(uint targetPid) {
+    int capacity = 64 * 1024;
+    while (capacity <= MaxProcessSnapshotBytes) {
+      IntPtr buffer = Marshal.AllocHGlobal(capacity);
+      try {
+        int length;
+        int status = NtQuerySystemInformation(SystemProcessInformation, buffer, capacity, out length);
+        if (status == StatusInfoLengthMismatch) {
+          capacity = Math.Max(capacity * 2, length);
+          continue;
+        }
+        if (status != 0)
+          throw new InvalidOperationException("Process snapshot failed (NTSTATUS 0x" + status.ToString("X8") + ")");
+        if (length > capacity)
+          throw new InvalidOperationException("Process snapshot exceeds its buffer");
+
+        int prefixSize = Marshal.SizeOf(typeof(ProcessInformation));
+        for (int offset = 0; offset <= length - prefixSize;) {
+          var entry = (ProcessInformation)Marshal.PtrToStructure(
+            IntPtr.Add(buffer, offset), typeof(ProcessInformation));
+          if (entry.UniqueProcessId == (IntPtr)targetPid)
+            return "win32:" + entry.CreateTime.ToString(CultureInfo.InvariantCulture);
+          if (entry.NextEntryOffset == 0) return null;
+          if (entry.NextEntryOffset < prefixSize || entry.NextEntryOffset > length - offset)
+            break;
+          offset += (int)entry.NextEntryOffset;
+        }
+        throw new InvalidOperationException("Invalid process snapshot layout");
+      } finally { Marshal.FreeHGlobal(buffer); }
+    }
+    throw new InvalidOperationException("Process snapshot exceeds its size limit");
+  }
+
+  static string ReadWithHandle(uint targetPid) {
     IntPtr query = Open(ProcessQueryLimitedInformation, targetPid);
     if (query == IntPtr.Zero) return null;
     try {
@@ -398,6 +462,7 @@ const POWERSHELL_ARGS = [
 const IDENTITY_TIMEOUT_MS = 15_000;
 const JOB_START_TIMEOUT_MS = 20_000;
 const REQUEST_TIMEOUT_MS = 5_000;
+const RETAINED_TIMEOUT_IDS = 64;
 const VERIFY_MS = 1_500;
 const CLOSE_TIMEOUT_MS = 2_000;
 const OUTPUT_LIMIT = 4 * 1024;
@@ -474,8 +539,18 @@ function parseColdIdentity(stdout, pid) {
   return parseIdentity(identity, pid);
 }
 
+function powerShellEnv(env = process.env) {
+  const temporary = tmpdir();
+  return {
+    ...env,
+    LOCALAPPDATA: env.LOCALAPPDATA || temporary,
+    PSModuleAnalysisCachePath: join(temporary, "ya-ps-module-analysis-cache"),
+  };
+}
+
 function helperOptions(timeout) {
   return {
+    env: powerShellEnv(),
     encoding: "utf8",
     maxBuffer: OUTPUT_LIMIT,
     timeout,
@@ -678,7 +753,10 @@ export class WindowsJobManager {
   #closing;
   #failure;
   #ready = false;
-  #pending = new Map();
+  #requestQueue = [];
+  #pending;
+  #timedOutReads = new Set();
+  #ignoredReplyThrough = 0;
   #aliveJobs = new Set();
   #exitListeners = new Set();
   #nextId = 0;
@@ -695,6 +773,7 @@ export class WindowsJobManager {
     )
       throw new Error("Invalid Windows Job helper startup timeout");
     const child = spawn(windowsPowerShellPath(), POWERSHELL_ARGS, {
+      env: powerShellEnv(),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -727,12 +806,16 @@ export class WindowsJobManager {
       ]);
     });
 
-    const ready = this.#waitForReply(0, "startup", timeoutMs, () => {
-      this.#ready = true;
-    });
     try {
-      child.stdin.write(helperInput("[YaWindowsJobs]::Run()", true));
-      await ready;
+      await this.#enqueue(
+        0,
+        "startup",
+        timeoutMs,
+        helperInput("[YaWindowsJobs]::Run()", true),
+        () => {
+          this.#ready = true;
+        },
+      );
     } catch (error) {
       try {
         await this.close();
@@ -855,20 +938,59 @@ export class WindowsJobManager {
     if (!this.#ready)
       throw this.#failure ?? new Error("Windows Job helper is not running");
     const id = ++this.#nextId;
-    const response = this.#waitForReply(id, op, timeoutMs, accept);
-    this.#child.stdin.write(
+    return this.#enqueue(
+      id,
+      op,
+      timeoutMs,
       `${JSON.stringify({ id, op, jobName, ...fields })}\n`,
+      accept,
     );
-    return response;
   }
 
-  #waitForReply(id, op, timeoutMs, accept) {
+  #enqueue(id, op, timeoutMs, input, accept) {
     const { promise, resolve, reject } = Promise.withResolvers();
-    const timer = setTimeout(() => {
-      this.#fail(new Error(`Windows Job helper ${op} timed out`));
-    }, timeoutMs);
-    this.#pending.set(id, { accept, resolve, reject, timer });
+    this.#requestQueue.push({
+      id,
+      op,
+      timeoutMs,
+      input,
+      accept,
+      resolve,
+      reject,
+    });
+    this.#dispatchNext();
     return promise;
+  }
+
+  #dispatchNext() {
+    if (this.#pending || this.#failure || this.#closing) return;
+    const next = this.#requestQueue.shift();
+    if (!next) return;
+    this.#pending = next;
+    next.timer = setTimeout(() => this.#requestTimedOut(next), next.timeoutMs);
+    try {
+      this.#child.stdin.write(next.input);
+    } catch (error) {
+      this.#fail(error);
+    }
+  }
+
+  #requestTimedOut(request) {
+    const { id, op } = request;
+    const error = new Error(`Windows Job helper ${op} timed out`);
+    if (op !== "identity" && op !== "query") {
+      this.#fail(error);
+      return;
+    }
+    this.#timedOutReads.add(id);
+    if (this.#timedOutReads.size > RETAINED_TIMEOUT_IDS) {
+      // IDs increase with dispatch, so no active request can match an evicted ID.
+      this.#ignoredReplyThrough = this.#timedOutReads.values().next().value;
+      this.#timedOutReads.delete(this.#ignoredReplyThrough);
+    }
+    this.#pending = undefined;
+    request.reject(error);
+    this.#dispatchNext();
   }
 
   #receive(chunk) {
@@ -899,8 +1021,13 @@ export class WindowsJobManager {
       return;
     }
     const id = message?.type === "ready" ? 0 : message?.id;
-    const pending = this.#pending.get(id);
-    if (!pending || (id === 0 && message.type !== "ready"))
+    if (
+      this.#timedOutReads.delete(id) ||
+      (Number.isInteger(id) && id > 0 && id <= this.#ignoredReplyThrough)
+    )
+      return;
+    const pending = this.#pending;
+    if (!pending || pending.id !== id || (id === 0 && message.type !== "ready"))
       throw new Error("Unexpected Windows Job helper response");
     if (typeof message.error === "string" && id !== 0) {
       pending.reject(new Error(message.error));
@@ -908,15 +1035,19 @@ export class WindowsJobManager {
       pending.resolve(pending.accept(message.result));
     }
     clearTimeout(pending.timer);
-    this.#pending.delete(id);
+    this.#pending = undefined;
+    this.#dispatchNext();
   }
 
   #rejectPending(error) {
-    for (const pending of this.#pending.values()) {
-      clearTimeout(pending.timer);
-      pending.reject(error);
+    if (this.#pending) {
+      clearTimeout(this.#pending.timer);
+      this.#pending.reject(error);
+      this.#pending = undefined;
     }
-    this.#pending.clear();
+    for (const queued of this.#requestQueue) queued.reject(error);
+    this.#requestQueue.length = 0;
+    this.#timedOutReads.clear();
   }
 
   #fail(error) {
