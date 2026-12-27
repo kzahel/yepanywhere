@@ -308,14 +308,23 @@ async function assertInStoreAsync(
   return info;
 }
 
+export interface AntigravitySummariesVersion {
+  key: string;
+  withoutSidecarCtime: string;
+}
+
+function sidecarFileVersion(info: Stats | undefined): string {
+  return info ? `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}` : "";
+}
+
 /**
  * Validates that `conversation_summaries.db` and any existing `-wal`/`-shm`
  * sidecars stay physically inside their parent store directory and returns a
- * combined DB+WAL version string, or `undefined` when the DB does not exist.
+ * DB+WAL cache key and the components that must survive a read unchanged.
  */
 export async function antigravitySummariesVersion(
   databasePath: string,
-): Promise<string | undefined> {
+): Promise<AntigravitySummariesVersion | undefined> {
   let storeDir: string;
   try {
     storeDir = await realpath(dirname(databasePath));
@@ -330,8 +339,16 @@ export async function antigravitySummariesVersion(
     `${databasePath}-wal`,
     false,
   );
-  await assertInStoreAsync(storeDir, `${databasePath}-shm`, false);
-  return `${catalogFileVersion(dbInfo)}|${walInfo ? catalogFileVersion(walInfo) : ""}`;
+  const shmInfo = await assertInStoreAsync(
+    storeDir,
+    `${databasePath}-shm`,
+    false,
+  );
+  const db = catalogFileVersion(dbInfo);
+  return {
+    key: `${db}|${walInfo ? catalogFileVersion(walInfo) : ""}`,
+    withoutSidecarCtime: `${db}|${sidecarFileVersion(walInfo)}|${sidecarFileVersion(shmInfo)}`,
+  };
 }
 
 export class AntigravitySummariesReader {

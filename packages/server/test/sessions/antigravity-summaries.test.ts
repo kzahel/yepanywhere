@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as fsp from "node:fs/promises";
 import {
   chmod,
   mkdir,
@@ -34,6 +35,11 @@ import { ProviderSqliteWorkerHost } from "../../src/storage/provider-sqlite-work
 import { loadSqliteDriver } from "../../src/storage/sqlite.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
 import { FileWatcher } from "../../src/watcher/FileWatcher.js";
+
+vi.mock("node:fs/promises", async (original) => {
+  const files = await original<typeof import("node:fs/promises")>();
+  return { ...files, stat: vi.fn(files.stat) };
+});
 
 const PARENT_ID = "11111111-1111-4111-8111-111111111111";
 const CHILD_ID = "22222222-2222-4222-8222-222222222222";
@@ -695,6 +701,155 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     ).rejects.toThrow();
     expect(await missing.readRow(PARENT_ID)).toBeUndefined();
     await missing.close();
+  });
+
+  it.each(["WAL ctime only", "same-mtime DB rewrite", "WAL commit"] as const)(
+    "shares bulk summaries across batches after %s during a read",
+    async (change) => {
+      const f = await createSummariesFixture({ oldSchema: true });
+      if (change === "same-mtime DB rewrite") {
+        f.db.exec("PRAGMA journal_mode=DELETE");
+      }
+      const ids = Array.from(
+        { length: 17 },
+        (_, index) =>
+          `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+      );
+      const insert = f.db.prepare(
+        "INSERT INTO conversation_summaries VALUES (?, 'Before', ?)",
+      );
+      for (const id of ids) insert.run(id, f.projectUri);
+      insert.finalize();
+      await Promise.all(
+        ids.map((id) => writeFile(join(f.conversationsDir, `${id}.db`), "db")),
+      );
+
+      const ctimeOnlyPath =
+        change === "same-mtime DB rewrite" ? f.dbPath : `${f.dbPath}-wal`;
+      const realStat = fs.promises.stat.bind(fs.promises);
+      const before = await realStat(ctimeOnlyPath);
+      let changed = false;
+      const statSpy = vi
+        .mocked(fsp.stat)
+        .mockImplementation(async (...args) => {
+          const found = await realStat(...args);
+          if (changed && args[0] === ctimeOnlyPath) {
+            // Model Linux's fchown and a DB writer that restores mtime,
+            // independent of the host's file timestamp resolution.
+            found.ctimeMs = before.ctimeMs + 1000;
+            if (change !== "WAL commit") found.mtimeMs = before.mtimeMs;
+          }
+          return found;
+        });
+      const readAll = AntigravitySummariesReader.prototype.readAllRowsAsync;
+      const bulk = vi
+        .spyOn(AntigravitySummariesReader.prototype, "readAllRowsAsync")
+        .mockImplementationOnce(async function (
+          this: AntigravitySummariesReader,
+          ...args
+        ) {
+          const result = await readAll.apply(this, args);
+          if (change !== "WAL ctime only") {
+            f.db.exec("UPDATE conversation_summaries SET title = 'After!'");
+          }
+          changed = true;
+          return result;
+        });
+      const read = (batch: string[]) =>
+        Promise.all(
+          batch.map(
+            async (id) =>
+              (
+                await readAntigravityMetadata(f.conversationsDir, id, {
+                  summaryBulkLimit: ids.length,
+                })
+              )?.title,
+          ),
+        );
+      try {
+        expect(await read(ids.slice(0, 8))).toEqual(Array(8).fill("Before"));
+        const title = change === "WAL ctime only" ? "Before" : "After!";
+        expect(await read(ids.slice(8, 16))).toEqual(Array(8).fill(title));
+        expect(await read(ids.slice(16))).toEqual([title]);
+        expect(bulk).toHaveBeenCalledTimes(change === "WAL ctime only" ? 1 : 2);
+      } finally {
+        bulk.mockRestore();
+        statSpy.mockRestore();
+      }
+    },
+  );
+
+  it("shares a bulk read with a lookup that sampled the WAL before its ctime bump", async () => {
+    const f = await createSummariesFixture({ oldSchema: true });
+    await writeFile(join(f.conversationsDir, `${PARENT_ID}.db`), "parent");
+    const insert = f.db.prepare(
+      "INSERT INTO conversation_summaries VALUES (?, 'Parent', ?)",
+    );
+    insert.run(PARENT_ID, f.projectUri);
+    insert.finalize();
+
+    const reading = Promise.withResolvers<void>();
+    const finishRead = Promise.withResolvers<void>();
+    const sampled = Promise.withResolvers<void>();
+    const finishStat = Promise.withResolvers<void>();
+    const wal = `${f.dbPath}-wal`;
+    let holdStat = false;
+    let bumped = false;
+    const stat = fs.promises.stat.bind(fs.promises);
+    const before = await stat(wal);
+    const statSpy = vi.mocked(fsp.stat).mockImplementation(async (...args) => {
+      const info = await stat(...args);
+      if (args[0] === wal) {
+        if (bumped) info.ctimeMs = before.ctimeMs + 1000;
+        if (holdStat) {
+          holdStat = false;
+          sampled.resolve();
+          await finishStat.promise;
+        }
+      }
+      return info;
+    });
+    const readAll = AntigravitySummariesReader.prototype.readAllRowsAsync;
+    const bulk = vi
+      .spyOn(AntigravitySummariesReader.prototype, "readAllRowsAsync")
+      .mockImplementationOnce(async function (
+        this: AntigravitySummariesReader,
+        ...args
+      ) {
+        const result = await readAll.apply(this, args);
+        reading.resolve();
+        await finishRead.promise;
+        bumped = true;
+        return result;
+      });
+    const lookup = () =>
+      readAntigravityMetadata(f.conversationsDir, PARENT_ID, {
+        summaryBulkLimit: 8,
+      });
+    const first = lookup();
+    let overlapping: ReturnType<typeof lookup> | undefined;
+    try {
+      await Promise.race([
+        reading.promise,
+        first.then(() => {
+          throw new Error("Expected a bulk read");
+        }),
+      ]);
+      holdStat = true;
+      overlapping = lookup();
+      await sampled.promise;
+      finishRead.resolve();
+      expect((await first)?.title).toBe("Parent");
+      finishStat.resolve();
+      expect((await overlapping)?.title).toBe("Parent");
+      expect(bulk).toHaveBeenCalledTimes(1);
+    } finally {
+      finishRead.resolve();
+      finishStat.resolve();
+      await Promise.allSettled([first, overlapping]);
+      bulk.mockRestore();
+      statSpy.mockRestore();
+    }
   });
 
   it("falls back to a strict point read on an incomplete bulk-cache miss", async () => {

@@ -10,6 +10,7 @@ import {
   ANTIGRAVITY_SESSION_ID,
   AntigravitySummariesReader,
   antigravitySummariesVersion,
+  type AntigravitySummariesVersion,
   type AntigravitySummaryRow,
 } from "./antigravity-summaries.js";
 import { catalogFileVersion } from "./catalog-adapters/row.js";
@@ -51,7 +52,7 @@ export async function isAntigravityModelProbeCwd(
 }
 
 interface SummaryCacheEntry {
-  version: string;
+  version: AntigravitySummariesVersion;
   /** Rows already point-read at this version. */
   points: Map<string, AntigravitySummaryRow>;
   /** The whole index (up to a limit), read only for a many-conversation pass. */
@@ -88,10 +89,22 @@ async function cliSummary(
   bulkLimit?: number,
 ): Promise<AntigravitySummaryRow | undefined> {
   const path = antigravitySummariesPath(scope);
-  const version = await antigravitySummariesVersion(path);
+  let version = await antigravitySummariesVersion(path);
   if (!version) return undefined;
   let cached = summaryCache.get(path);
-  if (cached?.version !== version) {
+  if (
+    cached?.bulk &&
+    cached.version.key !== version.key &&
+    cached.version.withoutSidecarCtime === version.withoutSidecarCtime
+  ) {
+    // This stat may overlap a bulk read that touches the WAL. Sample again
+    // after that read has checked and published its version.
+    await cached.bulk;
+    version = await antigravitySummariesVersion(path);
+    if (!version) return undefined;
+    cached = summaryCache.get(path);
+  }
+  if (cached?.version.key !== version.key) {
     cached = { version, points: new Map() };
     summaryCache.delete(path);
     summaryCache.set(path, cached);
@@ -104,9 +117,18 @@ async function cliSummary(
   const point = entry.points.get(id);
   if (point) return point;
   if (bulkLimit !== undefined && !entry.bulk) {
+    const before = version;
     const bulk = withSummariesReader(path, (reader) =>
       reader.readAllRowsAsync(bulkLimit, { keepOpen: false }),
-    );
+    ).then(async (result) => {
+      const after = await antigravitySummariesVersion(path);
+      // SQLite fchowns the WAL when opened as root on Linux. Absorb its
+      // ctime bump only if the DB and both sidecars otherwise stayed put.
+      if (after?.withoutSidecarCtime === before.withoutSidecarCtime) {
+        entry.version = after;
+      }
+      return result;
+    });
     entry.bulk = bulk;
     // A failed read reaches everyone sharing it, and is not kept.
     bulk.catch(() => {
