@@ -99,13 +99,16 @@ test("help is compact and all three spellings show focused command help", async 
       "--model",
       "--prompt",
       "--router-id",
+      "--router <id>",
       "--router-pool-id",
       "--pool",
       "--router-account-id",
+      "--account <id>",
       "--router-policy",
       "--thinking",
       "--service-tier",
-      "--permission-mode",
+      "--permission-mode <default|acceptEdits|plan|bypassPermissions|auto>",
+      "saved New Session defaults",
       "--worktree",
       "--api-client",
       "--title",
@@ -130,7 +133,13 @@ test("help is compact and all three spellings show focused command help", async 
       "--detach",
       "--attach",
     ],
-    models: ["--provider", "--routing", "--raw", "--text"],
+    models: [
+      "--provider",
+      "--routing",
+      "--text",
+      "default output is compact",
+      "--raw for the full /selection payload",
+    ],
     sessions: [
       "--cursor",
       "--all",
@@ -212,6 +221,15 @@ test("models compacts a 12-account AAR selection and preserves the raw response"
       },
     ],
   };
+  const cooldownUntil = "2026-12-27T11:00:00Z";
+  const credits = {
+    hasCredits: true,
+    unlimited: false,
+    balance: "100",
+    spendControlReached: false,
+    includedUsageAllowed: false,
+    observedAt,
+  };
   const accounts = Array.from({ length: 12 }, (_, index) => ({
     id: `acct-${index}`,
     displayName: `Account ${index}`,
@@ -235,6 +253,8 @@ test("models compacts a 12-account AAR selection and preserves the raw response"
           ]
         : sharedModels,
     ...(index % 3 !== 0 ? { quota } : {}),
+    ...(index === 0 ? { blocked: "cooldown", cooldownUntil } : {}),
+    ...(index === 1 ? { credits, creditUse: "blocked" } : {}),
   }));
   const pool = {
     id: "pool1",
@@ -243,14 +263,31 @@ test("models compacts a 12-account AAR selection and preserves the raw response"
     accountIds: accounts.map(({ id }) => id),
     policy: "manual",
   };
-  const router = { label: "Primary", kind: "local", available: true };
+  const router = {
+    label: "Primary",
+    kind: "local",
+    available: true,
+    policies: [{ id: "manual", label: "Manual" }],
+    serviceTierSelection: true,
+    creditsSelection: true,
+    sessionSizeSelection: false,
+  };
+  const unavailableRouter = {
+    label: "Secondary",
+    kind: "hosted",
+    available: false,
+    error: { code: "offline", message: "Router unavailable" },
+  };
   const selection = {
     provider: "claude",
     routing: "aar",
     available: true,
     observedAt,
     defaultRouterId: "router1",
-    routers: [{ ...router, routerId: "router1", isDefault: true, observedAt }],
+    routers: [
+      { ...router, routerId: "router1", isDefault: true, observedAt },
+      { ...unavailableRouter, routerId: "router2", isDefault: false },
+    ],
     policies: [{ id: "manual", label: "Manual" }],
     pools: [{ ...pool, provider: "claude", revision: 1 }],
     accounts,
@@ -275,7 +312,7 @@ test("models compacts a 12-account AAR selection and preserves the raw response"
     assert.equal(result.status, EXIT_SUCCESS, result.stderr);
   assert.equal(original.stdout, raw);
   const compactBytes = Buffer.byteLength(compact.stdout);
-  assert.ok(compactBytes < 5000, `compact output was ${compactBytes} bytes`);
+  assert.ok(compactBytes < 5500, `compact output was ${compactBytes} bytes`);
   t.diagnostic(
     `AAR selection: ${Buffer.byteLength(raw)} → ${compactBytes} bytes`,
   );
@@ -286,7 +323,10 @@ test("models compacts a 12-account AAR selection and preserves the raw response"
     available: true,
     observedAt,
     defaultRouterId: "router1",
-    routers: [{ id: "router1", ...router }],
+    routers: [
+      { id: "router1", ...router },
+      { id: "router2", ...unavailableRouter },
+    ],
     policies: selection.policies,
     pools: [pool],
     models: [
@@ -314,7 +354,10 @@ test("models compacts a 12-account AAR selection and preserves the raw response"
       })),
     ],
     accounts: accounts.map(
-      ({ id, displayName, routerId, enabled, freshness, models, quota }) => ({
+      (
+        { id, displayName, routerId, enabled, freshness, models, quota },
+        index,
+      ) => ({
         id,
         displayName,
         routerId,
@@ -322,6 +365,8 @@ test("models compacts a 12-account AAR selection and preserves the raw response"
         freshness,
         modelIds: models.map((model) => model.id),
         ...(quota ? { quota } : {}),
+        ...(index === 0 ? { blocked: "cooldown", cooldownUntil } : {}),
+        ...(index === 1 ? { credits, creditUse: "blocked" } : {}),
       }),
     ),
   });
@@ -483,7 +528,32 @@ test("sessions resumes a page and --all reuses the page size and filters", async
   assert.match(capped.stderr, /--cursor 140 --all \(50-page cap reached\)/);
 });
 
-test("new sends the router ID and accepts both spellings of the pool flag", async (t) => {
+test("sessions --all emits the first row per ID and stops at a repeated cursor", async (t) => {
+  const cursors = [];
+  const run = await cliAgainst(t, ({ res, url }) => {
+    const cursor = url.searchParams.get("cursor");
+    cursors.push(cursor);
+    const first = cursor === "1";
+    res.end(
+      JSON.stringify({
+        items: first
+          ? [{ id: "s1", title: "First" }]
+          : [{ id: "s1", title: "Moved" }, { id: "s2" }],
+        nextCursor: first ? "2" : "1",
+      }),
+    );
+  });
+  const result = await run(["sessions", "--all", "--cursor", "1"]);
+  assert.equal(result.status, EXIT_SUCCESS, result.stderr);
+  assert.deepEqual(cursors, ["1", "2"]);
+  assert.deepEqual(parseJsonl(result.stdout), [
+    { id: "s1", title: "First" },
+    { id: "s2" },
+  ]);
+  assert.match(result.stderr, /pagination stopped because cursor 1 repeated/);
+});
+
+test("new accepts router selection aliases and rejects mixed spellings", async (t) => {
   const bodies = [];
   const run = await cliAgainst(t, ({ req, res, url, body }) => {
     assert.equal(req.method, "POST");
@@ -498,7 +568,9 @@ test("new sends the router ID and accepts both spellings of the pool flag", asyn
       }),
     );
   });
-  for (const poolFlag of ["--router-pool-id", "--pool"]) {
+  const canonical = ["--router-id", "--router-pool-id", "--router-account-id"];
+  const aliases = ["--router", "--pool", "--account"];
+  for (const [router, pool, account] of [canonical, aliases]) {
     const result = await run([
       "new",
       "--project",
@@ -509,11 +581,11 @@ test("new sends the router ID and accepts both spellings of the pool flag", asyn
       "opus",
       "--routing",
       "aar",
-      "--router-id",
+      router,
       "router1",
-      poolFlag,
+      pool,
       "pool1",
-      "--router-account-id",
+      account,
       "a1",
       "--router-policy",
       "manual",
@@ -522,6 +594,25 @@ test("new sends the router ID and accepts both spellings of the pool flag", asyn
       "--detach",
     ]);
     assert.equal(result.status, EXIT_SUCCESS, result.stderr);
+  }
+  for (const [index, flag] of canonical.entries()) {
+    const alias = aliases[index];
+    const result = await run([
+      "new",
+      "--project",
+      "p",
+      "--prompt",
+      "Hi",
+      flag,
+      "same-id",
+      alias,
+      "same-id",
+    ]);
+    assert.equal(result.status, EXIT_USAGE, result.stderr);
+    assert.match(
+      JSON.parse(result.stderr).error.message,
+      new RegExp(`${flag} and ${alias}`),
+    );
   }
   const expected = {
     projectId: "p",
@@ -577,7 +668,7 @@ test("respond, cancel and stop follow their receipt by default and detach on req
       parseJsonl(waited.stdout).map(
         (record) => record.receipt?.state ?? record.state,
       ),
-      ["queued", "accepted", "accepted"],
+      ["dispatching", "queued", "accepted", "accepted"],
     );
     assert.deepEqual(calls.splice(0), [
       post,
@@ -614,41 +705,113 @@ test("respond, cancel and stop follow their receipt by default and detach on req
   }
 });
 
+test("control follow failure after a 202 keeps the receipt and target", async (t) => {
+  const receipt = { id: "accepted-1", state: "dispatching" };
+  const calls = [];
+  const run = await cliAgainst(t, ({ req, res, url }) => {
+    calls.push([req.method, url.pathname]);
+    if (req.method === "POST") {
+      res.statusCode = 202;
+      res.end(JSON.stringify(receipt));
+    } else if (url.pathname.includes("/peer/")) {
+      res.write('{"receipt":', () => res.destroy());
+    } else {
+      res.statusCode = 404;
+      res.end(
+        JSON.stringify({
+          error: { code: "receipt_not_found", message: "Receipt expired" },
+        }),
+      );
+    }
+  });
+  for (const [server, args, operation, text] of [
+    [
+      "self",
+      ["respond", "s", "req", "--allow"],
+      "requests/req/response",
+      false,
+    ],
+    ["peer", ["cancel", "s"], "cancel", false],
+    ["peer", ["stop", "s"], "stop", true],
+  ]) {
+    const target = server === "self" ? [] : ["--server", server];
+    const result = await run([...target, ...args, ...(text ? ["--text"] : [])]);
+    const command = ["ya-v0", ...target, "receipt", receipt.id, "--follow"];
+    assert.equal(result.status, EXIT_UNCERTAIN, result.stderr);
+    assert.deepEqual(
+      parseJsonl(result.stdout),
+      text ? [] : [{ type: "receipt", receipt }],
+    );
+    const { error } = JSON.parse(result.stderr);
+    assert.equal(error.code, "uncertain_after_acceptance");
+    assert.equal(
+      error.details.followError,
+      server === "self" ? "receipt_not_found" : "transport_error",
+    );
+    assert.equal(error.details.receiptId, receipt.id);
+    assert.deepEqual(error.details.resume.command, command);
+    assert.ok(error.message.includes(command.join(" ")), error.message);
+    assert.deepEqual(calls.splice(0), [
+      ["POST", `/v0/servers/${server}/sessions/s/${operation}`],
+      ["GET", `/v0/servers/${server}/receipts/${receipt.id}/follow`],
+    ]);
+  }
+});
+
 test("control receipt timeout aliases report how to keep observing", async (t) => {
   const waitTimes = [];
   const run = await cliAgainst(t, ({ req, res, url }) => {
     const receipt = { id: "r", state: "dispatching" };
-    if (req.method === "POST") res.end(JSON.stringify(receipt));
-    else {
+    if (req.method === "POST") {
+      res.statusCode = 202;
+      res.end(JSON.stringify(receipt));
+    } else {
       const waitMs = Number(url.searchParams.get("waitMs"));
       waitTimes.push(waitMs);
       setTimeout(() => res.end(JSON.stringify({ receipt })), waitMs);
     }
   });
-  for (const option of ["--wait-timeout", "--timeout"]) {
-    const result = await run(["cancel", "s", option, "0.2"]);
-    assert.equal(result.status, EXIT_OBSERVER_TIMEOUT, result.stderr);
+  for (const [option, target] of [
+    ["--wait-timeout", []],
+    ["--timeout", ["--server", "peer"]],
+  ]) {
+    const result = await run([...target, "cancel", "s", option, "0.2"]);
+    assert.equal(result.status, EXIT_UNCERTAIN, result.stderr);
     assert.ok(
       waitTimes.length > 0 && waitTimes.every((ms) => ms >= 100 && ms <= 200),
     );
     waitTimes.length = 0;
+    const command = ["ya-v0", ...target, "receipt", "r", "--follow"];
+    const { error } = JSON.parse(result.stderr);
+    assert.equal(error.details.followError, "observer_timeout");
+    assert.ok(error.message.includes(command.join(" ")), error.message);
     assert.deepEqual(parseJsonl(result.stdout).at(-1), {
       type: "waitExpired",
       phase: "receipt",
       receiptId: "r",
       state: "dispatching",
-      resume: { command: ["ya-v0", "receipt", "r", "--follow"] },
+      resume: { command },
     });
   }
 });
 
 test("API documentation forwards operation and topic selectors to local and peer routes", async (t) => {
+  const topics = ["sessions", "create", "control", "schedules", "errors"];
   const calls = [];
   const run = await cliAgainst(t, ({ res, url }) => {
     calls.push([url.pathname, Object.fromEntries(url.searchParams)]);
     if (url.pathname.endsWith("/help")) {
+      const topic = url.searchParams.get("topic");
+      if (
+        topic !== null &&
+        (!topics.includes(topic) || url.searchParams.has("operation"))
+      ) {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: { code: "invalid_request" } }));
+        return;
+      }
       res.setHeader("Content-Type", "text/markdown");
-      res.end("# Documentation");
+      res.end(`# Documentation${topic ? `: ${topic}` : ""}`);
     } else res.end(JSON.stringify({ openapi: "3.1.0" }));
   });
   for (const [args, expectedPath, query] of [
@@ -663,24 +826,37 @@ test("API documentation forwards operation and topic selectors to local and peer
       "/v0/servers/peer/schema",
       { operation: "respond" },
     ],
-    [
-      ["api-help", "--topic", "receipts / queues"],
+    ...topics.map((topic) => [
+      ["api-help", "--topic", topic],
       "/v0/servers/self/help",
-      { topic: "receipts / queues" },
+      { topic },
+    ]),
+    [
+      ["--server", "peer", "api-help", "--topic", "control"],
+      "/v0/servers/peer/help",
+      { topic: "control" },
     ],
     [
-      ["--server", "peer", "api-help", "respond", "--topic", "receipts"],
+      ["--server", "peer", "api-help", "respond"],
       "/v0/servers/peer/help",
-      { operation: "respond", topic: "receipts" },
+      { operation: "respond" },
     ],
   ]) {
     const result = await run(args);
     assert.equal(result.status, EXIT_SUCCESS, result.stderr);
     assert.deepEqual(calls.splice(0), [[expectedPath, query]]);
     if (expectedPath.endsWith("/help"))
-      assert.equal(result.stdout, "# Documentation\n");
+      assert.equal(
+        result.stdout,
+        `# Documentation${query.topic ? `: ${query.topic}` : ""}\n`,
+      );
     else assert.deepEqual(JSON.parse(result.stdout), { openapi: "3.1.0" });
   }
+  const help = await runCliProc(["api-help", "--help"]);
+  const example = help.stdout.match(/^ {2}\$ ya-v0 (api-help --topic \S+)$/m);
+  assert.ok(example, help.stdout);
+  const result = await run(example[1].split(" "));
+  assert.equal(result.status, EXIT_SUCCESS, result.stderr);
 });
 
 test("resolveConnection enforces strict env precedence and fails closed", () => {
@@ -962,7 +1138,7 @@ test("follow exits 14 on pending request and 13 on observer timeout", async () =
       return;
     }
     if (
-      url.pathname === "/v0/servers/self/sessions/sess-slow/conversation/follow"
+      url.pathname === "/v0/servers/peer/sessions/sess-slow/conversation/follow"
     ) {
       setTimeout(() => {
         res.end(
@@ -1003,7 +1179,7 @@ test("follow exits 14 on pending request and 13 on observer timeout", async () =
     assert.equal(blk.requests[0].canRespond, false);
 
     const timedOut = await runCliProc(
-      ["follow", "sess-slow", "--timeout", "0.2"],
+      ["--server", "peer", "follow", "sess-slow", "--timeout", "0.2"],
       {
         env: { AGENT_SERVER_URL: baseUrl },
       },
@@ -1011,10 +1187,16 @@ test("follow exits 14 on pending request and 13 on observer timeout", async () =
     assert.equal(timedOut.status, EXIT_OBSERVER_TIMEOUT, timedOut.stderr);
     const outRecs = parseJsonl(timedOut.stdout);
     const exp = outRecs.find((r) => r.type === "waitExpired");
-    assert.deepEqual(exp.resume.command.slice(0, 3), [
+    assert.deepEqual(exp.resume.command, [
       "ya-v0",
+      "--server",
+      "peer",
       "follow",
       "sess-slow",
+      "--after",
+      `c1.${"d".repeat(64)}`,
+      "--timeout",
+      "0.2",
     ]);
   } finally {
     await new Promise((resolve) => server.close(resolve));

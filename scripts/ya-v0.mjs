@@ -159,8 +159,18 @@ export function requestJson(
       };
     }
 
+    const rejectRequest = (err) => {
+      reject(
+        new CliError(
+          "transport_error",
+          `Request ${method} ${pathname} failed: ${err.message}`,
+          EXIT_TRANSPORT_FAILURE,
+        ),
+      );
+    };
     const req = transportMod.request(options, (res) => {
       const chunks = [];
+      res.on("error", rejectRequest);
       res.on("data", (chunk) => chunks.push(chunk));
       res.on("end", () => {
         const raw = Buffer.concat(chunks).toString("utf8");
@@ -184,15 +194,7 @@ export function requestJson(
     req.on("timeout", () => {
       req.destroy(new Error(`HTTP request timed out after ${timeoutMs}ms`));
     });
-    req.on("error", (err) => {
-      reject(
-        new CliError(
-          "transport_error",
-          `Request ${method} ${pathname} failed: ${err.message}`,
-          EXIT_TRANSPORT_FAILURE,
-        ),
-      );
-    });
+    req.on("error", rejectRequest);
 
     if (payload !== null) {
       req.write(payload);
@@ -418,7 +420,6 @@ function compactSelection(selection) {
   } = selection;
   const models = new Map();
   const accounts = selection.accounts.map((account) => {
-    const { id, displayName, routerId, enabled, freshness, quota } = account;
     const modelIds = new Set();
     for (const model of account.models) {
       modelIds.add(model.id);
@@ -445,13 +446,17 @@ function compactSelection(selection) {
       });
     }
     return {
-      id,
-      displayName,
-      routerId,
-      enabled,
-      freshness,
+      id: account.id,
+      displayName: account.displayName,
+      routerId: account.routerId,
+      enabled: account.enabled,
+      freshness: account.freshness,
       modelIds: [...modelIds],
-      quota,
+      quota: account.quota,
+      blocked: account.blocked,
+      cooldownUntil: account.cooldownUntil,
+      credits: account.credits,
+      creditUse: account.creditUse,
     };
   });
   return {
@@ -460,11 +465,16 @@ function compactSelection(selection) {
     available,
     observedAt,
     defaultRouterId,
-    routers: selection.routers?.map(({ routerId, label, kind, available }) => ({
-      id: routerId,
-      label,
-      kind,
-      available,
+    routers: selection.routers?.map((router) => ({
+      id: router.routerId,
+      label: router.label,
+      kind: router.kind,
+      available: router.available,
+      error: router.error,
+      policies: router.policies,
+      serviceTierSelection: router.serviceTierSelection,
+      creditsSelection: router.creditsSelection,
+      sessionSizeSelection: router.sessionSizeSelection,
     })),
     policies,
     pools: selection.pools?.map(
@@ -625,6 +635,21 @@ function isReceiptSettled(receipt, expectDelivery = false) {
   return true;
 }
 
+function serverCommand(serverId, ...args) {
+  return serverId === "self"
+    ? ["ya-v0", ...args]
+    : ["ya-v0", "--server", serverId, ...args];
+}
+
+function receiptRecovery(serverId, receiptId) {
+  return {
+    receiptId,
+    resume: {
+      command: serverCommand(serverId, "receipt", receiptId, "--follow"),
+    },
+  };
+}
+
 async function awaitReceipt(
   conn,
   serverId,
@@ -641,19 +666,18 @@ async function awaitReceipt(
   while (!isReceiptSettled(receipt, expectDelivery)) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
+      const recovery = receiptRecovery(serverId, receipt.id);
       emit({
         type: "waitExpired",
         phase: "receipt",
-        receiptId: receipt.id,
         state: receipt.state,
-        resume: {
-          command: ["ya-v0", "receipt", receipt.id, "--follow"],
-        },
+        ...recovery,
       });
       throw new CliError(
         "observer_timeout",
-        `Timed out waiting for receipt ${receipt.id} (state=${receipt.state}); continue with: ya-v0 receipt ${receipt.id} --follow`,
+        `Timed out waiting for receipt ${receipt.id} (state=${receipt.state}). Continue with: ${recovery.resume.command.join(" ")}`,
         EXIT_OBSERVER_TIMEOUT,
+        recovery,
       );
     }
     const waitMs = Math.floor(
@@ -673,7 +697,7 @@ async function awaitReceipt(
   return receipt;
 }
 
-function assertReceiptAccepted(receipt) {
+function assertReceiptAccepted(serverId, receipt) {
   if (receipt.state === "failed") {
     throw new CliError(
       receipt.failure?.code || "provider_failed",
@@ -683,9 +707,10 @@ function assertReceiptAccepted(receipt) {
     );
   }
   if (receipt.state === "uncertain") {
+    const command = serverCommand(serverId, "receipt", receipt.id);
     throw new CliError(
       "uncertain_after_acceptance",
-      `Receipt ${receipt.id} is uncertain. Inspect with: ya-v0 receipt ${receipt.id}`,
+      `Receipt ${receipt.id} is uncertain. Inspect with: ${command.join(" ")}`,
       EXIT_UNCERTAIN,
       { receipt },
     );
@@ -703,8 +728,8 @@ async function fetchPendingRequests(conn, serverId, sessionId) {
   }
 }
 
-function resumeFollowCommand(sessionId, cursor, timeoutSec) {
-  const cmd = ["ya-v0", "follow", sessionId];
+function resumeFollowCommand(serverId, sessionId, cursor, timeoutSec) {
+  const cmd = serverCommand(serverId, "follow", sessionId);
   if (cursor) cmd.push("--after", cursor);
   if (timeoutSec > 0) cmd.push("--timeout", String(timeoutSec));
   return cmd;
@@ -738,7 +763,7 @@ async function followSessionTurn(
   while (true) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
-      const cmd = resumeFollowCommand(sessionId, cursor, timeoutSec);
+      const cmd = resumeFollowCommand(serverId, sessionId, cursor, timeoutSec);
       emit({
         type: "waitExpired",
         sessionId,
@@ -1113,7 +1138,8 @@ acli: 1
 const KEY_HELP = "[--idempotency-key <key>]";
 const CONTROL_HELP = `${KEY_HELP} [--detach] [--wait-timeout <s> | --timeout <s>]
 Waits for receipt acceptance or failure (30s by default, 0 waits indefinitely).
---detach returns the initial receipt. Use 'ya-v0 receipt <receiptId> --follow'.`;
+--detach returns the initial receipt. Use 'ya-v0 receipt <receiptId> --follow'.
+If observation fails after submission, exits 12 with a resume command.`;
 const TURN_HELP = `${KEY_HELP} --detach --wait-timeout <s> --no-block-exit
 --detach waits for acceptance. Reply wait: 1800s (0 unlimited).`;
 const COMMAND_HELP = {
@@ -1129,26 +1155,27 @@ page by default. --limit (1–100) requests one page.
   $ ya-v0 projects --match "$PWD"`,
   models: ` --provider <id> [--routing direct|aar] [--raw]
 List model IDs, efforts and service tiers. Default routing is direct.
-AAR lists models once and references them by ID from each account. Use --json,
---pretty or --text for the summary, or --raw for the unchanged response body.
+The default output is compact. AAR lists models once and references them by ID
+from each account. Use --text for model lines or --raw for the full /selection payload.
   $ ya-v0 models --provider claude --routing aar`,
   sessions: ` [--project <id> | --cwd <path>] [--api-client <name>] [--limit <n>] [--cursor <c>] [--all]
 List sessions, optionally filtered by project or API client. --limit is the page
 size (1–100, default 50). Follow a cursor or use --all for up to ${MAX_SESSION_PAGES} pages.
 The continuation and incomplete-catalog hints go to stderr.
   $ ya-v0 sessions --project p1 --limit 100 --all`,
-  new: ` [--prompt <text>] [options]
-Start a session with a prompt from stdin or --prompt.
-  --project <id> | --cwd <path> --worktree <linked path>
+  new: ` [options]
+Stdin or --prompt <text>. Provider/model fall back to saved New Session defaults.
+  --project <id> | --cwd <path> --worktree <path>
   --provider <id> --model <id> --thinking <level>
-  --routing <direct|aar> --permission-mode <mode> --service-tier <id>
-  --router-id <id> --router-pool-id <id> (or --pool <id>)
-  --router-account-id <id> --router-policy <id>
-  --api-client <name> --title <title> --attach <file> (repeatable)
-  --stop-on-idle | --idle-timeout <s> (0 stops on idle)
+  --permission-mode <default|acceptEdits|plan|bypassPermissions|auto>
+  --routing <direct|aar> --service-tier <id> --router-policy <id>
+  --router-id|--router <id> --router-pool-id|--pool <id>
+  --router-account-id|--account <id>
+  --api-client <name> --title <text> --attach <file>...
+  --stop-on-idle | --idle-timeout <s>
   --boot-none | --boot-text <text> | --boot-file <abs-path>
   ${TURN_HELP}
-  $ ya-v0 new --model opus --prompt 'Fix X'`,
+  $ ya-v0 new --prompt 'Hi'`,
   send: ` <sessionId> [--prompt <text> | --compact] [options]
 Send a prompt from stdin or --prompt. An unkeyed prompt can resume a stopped session.
   --attach <file> (repeatable for prompts) --instructions <text> (for --compact)
@@ -1245,11 +1272,11 @@ Put a session under the calling project boss. Use roster to inspect membership.
   release: ` <sessionId> ${KEY_HELP}
 Remove a session from its boss. Use roster to inspect membership.
   $ ya-v0 release s1`,
-  "api-help": ` [<operation>] [--topic <topic>]
-Print the target's HTTP API help. Use a case-sensitive operation ID for focused
-help, or pass a topic selector to the server.
+  "api-help": ` [<operation> | --topic <sessions|create|control|schedules|errors>]
+Print the target's HTTP API help. Use a case-sensitive operation ID or a topic
+for focused help.
   $ ya-v0 api-help createSession
-  $ ya-v0 api-help --topic receipts`,
+  $ ya-v0 api-help --topic control`,
   "api-schema": ` [<operation>]
 Print the target's OpenAPI JSON. Pass a case-sensitive operation ID to focus the
 response. Omitting it can produce a large document.
@@ -1273,10 +1300,12 @@ function showHelp(cmd) {
       "router-account",
     ].includes(cmd);
     const turn = ["new", "send", "follow"].includes(cmd);
+    const observerTimeout =
+      turn || cmd === "receipt" || cmd === "router-account";
     process.stdout.write(
       `Usage: ya-v0 ${cmd}${COMMAND_HELP[cmd]}
 Global options: ya-v0 --help
-Exit: 0 OK, 2 usage, 4 denied/missing, 11 transport${receipt ? ", 10 failure, 12 uncertain" : ""}${receipt || turn ? ", 13 timeout" : ""}${turn ? ", 14 blocked" : ""}.
+Exit: 0 OK, 2 usage, 4 denied/missing, 11 transport${receipt ? ", 10 failure, 12 uncertain" : ""}${observerTimeout ? ", 13 timeout" : ""}${turn ? ", 14 blocked" : ""}.
 acli: 1
 `,
     );
@@ -1319,6 +1348,17 @@ function assertWorktreeFlag(worktree) {
       "--worktree needs the path of an existing linked Git worktree",
       EXIT_USAGE,
     );
+}
+
+function routerFlag(flags, key, alias) {
+  if (flags[key] !== undefined && flags[alias] !== undefined) {
+    throw new CliError(
+      "invalid_argument",
+      `Specify only one of --${key} and --${alias}`,
+      EXIT_USAGE,
+    );
+  }
+  return flags[key] ?? flags[alias];
 }
 
 /**
@@ -1496,7 +1536,7 @@ export async function runCli(argv, env = process.env) {
             },
       );
       const settled = await awaitReceipt(conn, serverId, receipt, { emit });
-      assertReceiptAccepted(settled);
+      assertReceiptAccepted(serverId, settled);
       emit(settled, `receipt=${settled.id} state=${settled.state}`);
       return EXIT_SUCCESS;
     }
@@ -1627,8 +1667,12 @@ export async function runCli(argv, env = process.env) {
         : 50;
       let cursor = flags.cursor;
       let incomplete = false;
+      let repeatedCursor = false;
       const maxPages = flags.all ? MAX_SESSION_PAGES : 1;
+      const seenSessions = new Set();
+      const seenCursors = new Set();
       for (let page = 0; page < maxPages; page++) {
+        if (flags.all) seenCursors.add(cursor);
         const data = await apiJson(conn, {
           pathname: `${base}/sessions`,
           query: { projectId, limit, cursor },
@@ -1636,6 +1680,10 @@ export async function runCli(argv, env = process.env) {
         for (const item of data.items ?? []) {
           if (flags["api-client"] && item.apiClient !== flags["api-client"])
             continue;
+          if (flags.all) {
+            if (seenSessions.has(item.id)) continue;
+            seenSessions.add(item.id);
+          }
           emit(
             item,
             `${item.id}\t${item.provider ?? ""}\t${item.apiClient ?? "-"}\t${item.title ?? ""}`,
@@ -1644,9 +1692,17 @@ export async function runCli(argv, env = process.env) {
         incomplete ||= data.catalog?.complete === false;
         cursor = data.nextCursor;
         if (!cursor) break;
+        if (seenCursors.has(cursor)) {
+          repeatedCursor = true;
+          break;
+        }
       }
       const hints = [];
-      if (cursor)
+      if (repeatedCursor)
+        hints.push(
+          `session pagination stopped because cursor ${cursor} repeated`,
+        );
+      else if (cursor)
         hints.push(
           `more sessions available: pass --cursor ${cursor}${flags.all ? ` --all (${maxPages}-page cap reached)` : " or --all"}`,
         );
@@ -1657,6 +1713,9 @@ export async function runCli(argv, env = process.env) {
     }
 
     case "new": {
+      const router = routerFlag(flags, "router-id", "router");
+      const pool = routerFlag(flags, "router-pool-id", "pool");
+      const account = routerFlag(flags, "router-account-id", "account");
       const bootChoices = [
         Boolean(flags["boot-none"]),
         flags["boot-text"] !== undefined,
@@ -1683,7 +1742,6 @@ export async function runCli(argv, env = process.env) {
           );
       }
 
-      const pool = flags["router-pool-id"] ?? flags.pool;
       const body = {
         projectId,
         ...(flags.worktree !== undefined
@@ -1703,11 +1761,9 @@ export async function runCli(argv, env = process.env) {
         ...(flags["service-tier"]
           ? { serviceTier: flags["service-tier"] }
           : {}),
-        ...(flags["router-id"] ? { routerId: flags["router-id"] } : {}),
+        ...(router ? { routerId: router } : {}),
         ...(pool ? { routerPoolId: pool } : {}),
-        ...(flags["router-account-id"]
-          ? { routerAccountId: flags["router-account-id"] }
-          : {}),
+        ...(account ? { routerAccountId: account } : {}),
         ...(flags["router-policy"]
           ? { routerPolicy: flags["router-policy"] }
           : {}),
@@ -1739,7 +1795,7 @@ export async function runCli(argv, env = process.env) {
         timeoutSec: waitTimeout > 0 ? Math.min(waitTimeout, 120) : 120,
         emit,
       });
-      assertReceiptAccepted(settled);
+      assertReceiptAccepted(serverId, settled);
 
       const acceptedRecord = {
         type: "accepted",
@@ -1848,7 +1904,7 @@ export async function runCli(argv, env = process.env) {
         expectDelivery: Boolean(flags.compact),
         emit,
       });
-      assertReceiptAccepted(settled);
+      assertReceiptAccepted(serverId, settled);
 
       emit(
         {
@@ -2028,7 +2084,7 @@ export async function runCli(argv, env = process.env) {
         timeoutSec,
         emit,
       });
-      assertReceiptAccepted(settled);
+      assertReceiptAccepted(serverId, settled);
       emit(
         settled,
         `receipt=${settled.id} kind=${settled.kind} state=${settled.state} session=${settled.sessionId ?? "-"}`,
@@ -2088,10 +2144,35 @@ export async function runCli(argv, env = process.env) {
         flags,
         body,
       );
-      const settled = flags.detach
-        ? receipt
-        : await awaitReceipt(conn, serverId, receipt, { timeoutSec, emit });
-      assertReceiptAccepted(settled);
+      let settled = receipt;
+      if (!flags.detach && !isReceiptSettled(receipt)) {
+        emit({ type: "receipt", receipt });
+        try {
+          settled = await awaitReceipt(conn, serverId, receipt, {
+            timeoutSec,
+            emit,
+          });
+        } catch (error) {
+          const recovery = receiptRecovery(serverId, receipt.id);
+          const message =
+            error instanceof Error ? error.message : String(error);
+          const followError =
+            error instanceof CliError ? error.code : undefined;
+          throw new CliError(
+            "uncertain_after_acceptance",
+            followError === "observer_timeout"
+              ? message
+              : `Could not follow accepted receipt ${receipt.id}: ${message}. Continue with: ${recovery.resume.command.join(" ")}`,
+            EXIT_UNCERTAIN,
+            {
+              ...(error instanceof CliError ? error.details : undefined),
+              followError,
+              ...recovery,
+            },
+          );
+        }
+      }
+      assertReceiptAccepted(serverId, settled);
       emit(settled, `${cmd} receipt=${settled.id} state=${settled.state}`);
       return EXIT_SUCCESS;
     }

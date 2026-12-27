@@ -250,13 +250,16 @@ The schema describes supported operations, bounds, errors and examples without
 requiring the YA source checkout. Discovery reports implementation support
 separately from effective caller permissions and reachability.
 
-`GET /v0/help` serves a short Markdown introduction, the resource
-model and executable examples for implemented operations. Operation summaries,
-descriptions, field semantics, errors and examples should live with the
-operation contracts and generate both the readable reference and OpenAPI.
-Identity/access discovery alone is not sufficient documentation. The
+`GET /v0/help` starts with a short Markdown introduction and an operation index.
+Use `?topic=sessions|create|control|schedules|errors` for a workflow guide, or
+`?operation=<id>` for one operation's fields, errors and examples. Choose one
+selector per request. The same operation contracts generate the Markdown
+reference and the OpenAPI 3.1 document at `GET /v0/schema`. The schema shares
+repeated definitions in `components.schemas` and `components.responses`. Its
+focused `?operation=<id>` form retains only the components that operation
+references, including transitive references. The
 [bootstrap eval](../scripts/agent-api-eval/README.md) checks that agents can
-use it.
+use these entry points.
 
 `GET /v0/me` describes the authenticated caller. A launch-bound session credential
 may identify its owning `{serverId, sessionId}`; an ordinary operator or peer
@@ -268,6 +271,28 @@ the API address and owning ids directly; callers query `me` when useful.
 The existing opt-in own-session listener's `/v1/self` and `/v1/view` are a
 different, narrow API ([agent self](agent-self.md)). V0 must not silently widen
 those credentials or take over that listener's paths.
+
+### CLI discovery and recovery
+
+`ya-v0 --help` lists commands. `ya-v0 <command> --help` gives that command's
+flags and examples. `ya-v0 api-help --topic control` and
+`ya-v0 api-schema createSession` request focused documentation from the target.
+`ya-v0 models` shows a compact selection catalog by default. For AAR it lists
+models once and gives each account its model IDs, quota, block, cooldown and
+credit information when available. Router entries include their availability,
+errors, policies and selection capabilities when provided. `--raw` returns the
+full `/selection` payload.
+
+`ya-v0 new` accepts `--router`, `--pool` and `--account` as aliases for
+`--router-id`, `--router-pool-id` and `--router-account-id`. Supply one spelling
+per selector. `ya-v0 sessions --all` emits the first row for each session ID
+across up to 50 pages and stops with a diagnostic if a continuation cursor
+repeats.
+
+`ya-v0 respond`, `cancel` and `stop` emit the initial receipt in structured
+output before following a pending control. If observation fails or times out
+after submission, they exit 12 and report the accepted receipt ID and a resume
+command on stderr. Resume commands include `--server <id>` for a peer target.
 
 ## Identity and addressing
 
