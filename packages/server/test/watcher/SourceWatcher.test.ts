@@ -5,12 +5,14 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   checkDevDependencyDrift,
+  checkDevDependencyDriftAsync,
   dependencyManifestPaths,
   installedLock,
   rootLock,
-  shouldSkipDevReloadPreflight,
+  shouldSkipDevReloadPreflightAsync,
   skipDevReloadPreflightEnv,
 } from "../../../../scripts/dev-reload-dependencies.mjs";
+import { getDevDependencyDriftAsync } from "../../src/dev-reload-dependencies.js";
 import { DevDependencyBaseline } from "../../src/watcher/DevDependencyWatcher.js";
 import {
   EventBus,
@@ -61,11 +63,10 @@ vi.mock("../../src/watcher/SharedDirectoryWatcher.js", () => ({
 
 vi.mock("../../src/dev-reload-dependencies.js", () => ({
   getDevReloadSourceRoot: () => root,
-  getDevDependencyDrift: () =>
-    shouldSkipDevReloadPreflight(root)
-      ? undefined
-      : checkDevDependencyDrift(root),
-  isDevReloadPreflightSkipped: () => shouldSkipDevReloadPreflight(root),
+  getDevDependencyDriftAsync: vi.fn(async (signal, skipped) =>
+    skipped ? undefined : checkDevDependencyDriftAsync(root, signal),
+  ),
+  isDevReloadPreflightSkippedAsync: shouldSkipDevReloadPreflightAsync,
   getDevManualRestartDescriptorPath: () => undefined,
   readDevManualRestartStatus: async () => ({ files: ["scripts/*"] }),
 }));
@@ -94,6 +95,15 @@ async function advance(ms: number) {
   }
 }
 
+async function settle() {
+  const startedAt = performance.now();
+  while (vi.getTimerCount() > 0 && performance.now() - startedAt < SETTLED_MS) {
+    await vi.advanceTimersToNextTimerAsync();
+    await finishReads();
+  }
+  expect(performance.now() - startedAt).toBeLessThanOrEqual(SETTLED_MS);
+}
+
 async function finishReads() {
   const started = () =>
     reads.flatMap((read) => read.mock.results.map(({ value }) => value));
@@ -114,8 +124,11 @@ function watchOf(directory: string) {
 
 beforeEach(() => {
   vi.stubEnv(skipDevReloadPreflightEnv, undefined);
-  vi.useFakeTimers();
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "Date", "performance"],
+  });
   for (const read of reads) read.mockClear();
+  vi.mocked(getDevDependencyDriftAsync).mockClear();
   watches.clear();
   root = mkdtempSync(join(tmpdir(), "ya-source-watcher-"));
   sourceDir = join(root, "packages/server/src");
@@ -145,6 +158,25 @@ afterEach(() => {
 
 const drift = (kind: string) => ({
   dependencyDrift: { issues: [{ kind }] },
+});
+
+it("drops the dependency baseline result when stopped during an async drift check", async () => {
+  const controller = new AbortController();
+  const baseline = new DevDependencyBaseline(root, controller.signal);
+  write(".env", `${skipDevReloadPreflightEnv}=1`);
+  write(rootLock, staleLock);
+  const check = vi
+    .mocked(getDevDependencyDriftAsync)
+    .mockImplementationOnce(async () => {
+      controller.abort();
+      return checkDevDependencyDrift(root);
+    });
+  expect(await baseline.takeChanges()).toEqual([]);
+  expect(baseline.currentDrift).toBeUndefined();
+  expect(check).toHaveBeenCalledWith(controller.signal, true);
+  check.mockClear();
+  expect(await baseline.takeChanges()).toEqual([]);
+  expect(check).not.toHaveBeenCalled();
 });
 
 describe.each([
@@ -186,7 +218,7 @@ describe.each([
   it("notices it if made before the watches start", async () => {
     await watcher.start();
     change();
-    await advance(SETTLED_MS);
+    await settle();
     expect(events).toMatchObject([expected]);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -196,7 +228,7 @@ describe.each([
     ["dependency", () => root],
   ])("notices it promptly after a gap on the %s watch", async (_name, path) => {
     await watcher.start();
-    await advance(SETTLED_MS);
+    await settle();
     expect(vi.getTimerCount()).toBe(0);
     // The manual restart watch also covers the root, but was attached first.
     const watch = [...watches].findLast(
@@ -206,7 +238,7 @@ describe.each([
     watch?.emit("observation-gap");
     await advance(2 * DEBOUNCE_MS);
     expect(events).toMatchObject([expected]);
-    await advance(SETTLED_MS);
+    await settle();
     expect(events).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -219,16 +251,16 @@ it("emits nothing when rescans find only irrelevant changes", async () => {
   write("packages/server/src/notes.md", "notes");
   write("packages/server/src/dist/built.ts", "export {};");
   write("packages/server/src/node_modules/dep/index.ts", "export {};");
-  await advance(SETTLED_MS);
+  await settle();
   watchOf(sourceDir).emit("observation-gap");
-  await advance(SETTLED_MS);
+  await settle();
   expect(scans.mock.calls.length).toBeGreaterThan(5);
   expect(events).toEqual([]);
 });
 
 it("does not repeat a reported change in later rescans", async () => {
   await watcher.start();
-  await advance(SETTLED_MS);
+  await settle();
   write("packages/server/src/index.ts", "changed");
   watchOf(sourceDir).emit("change", "change", "index.ts");
   write(rootLock, staleLock);
@@ -239,8 +271,39 @@ it("does not repeat a reported change in later rescans", async () => {
     { files: ["index.ts", rootLock], ...drift("importer") },
   ]);
   watchOf(sourceDir).emit("observation-gap");
-  await advance(SETTLED_MS);
+  await settle();
   expect(events).toHaveLength(1);
+});
+
+it("batches native dependency notices and publishes the async baseline drift", async () => {
+  await watcher.start();
+  await settle();
+  const notifyRoot = (file: string) => {
+    for (const watch of watches)
+      if (watch.directory === root) watch.emit("change", "change", file);
+  };
+  const check = vi.mocked(getDevDependencyDriftAsync);
+
+  write(".env", "UNRELATED=1");
+  notifyRoot(".env");
+  await advance(DEBOUNCE_MS);
+  expect(events).toEqual([]);
+
+  check.mockClear();
+  write(rootLock, staleLock);
+  notifyRoot(".env");
+  notifyRoot(rootLock);
+  await advance(DEBOUNCE_MS);
+  expect(events).toMatchObject([{ files: [rootLock], ...drift("importer") }]);
+  expect(check).toHaveBeenCalledTimes(1);
+
+  check.mockClear();
+  write(".env", `${skipDevReloadPreflightEnv}=1`);
+  notifyRoot(".env");
+  await advance(DEBOUNCE_MS);
+  expect(events).toHaveLength(2);
+  expect(events[1]).toMatchObject({ files: [".env"], dependencyDrift: null });
+  expect(check).toHaveBeenCalledTimes(1);
 });
 
 it("resolves a concurrent second start only once the watches are attached", async () => {
@@ -260,7 +323,7 @@ describe("stop", () => {
     expect(vi.getTimerCount()).toBe(0);
     const scanned = scans.mock.calls.length;
     await finishReads();
-    await advance(SETTLED_MS);
+    await settle();
     expect(scans).toHaveBeenCalledTimes(scanned);
     expect(vi.getTimerCount()).toBe(0);
     expect(events).toEqual([]);
@@ -268,7 +331,7 @@ describe("stop", () => {
 
   it("ignores the gaps that closing its settled watches reports", async () => {
     await watcher.start();
-    await advance(SETTLED_MS);
+    await settle();
     expect(vi.getTimerCount()).toBe(0);
     expect(watches.size).toBeGreaterThan(2);
     write("packages/server/src/index.ts", "changed");
@@ -336,7 +399,7 @@ describe("stop", () => {
     expect(differed).toHaveBeenCalledWith(true);
     await restarted;
     expect(watcher.isWatching).toBe(true);
-    await advance(SETTLED_MS);
+    await settle();
     expect(events).toEqual([]);
   });
 
@@ -368,7 +431,7 @@ describe("stop", () => {
 
   it("drops a notice that is still being prepared", async () => {
     await watcher.start();
-    await advance(SETTLED_MS);
+    await settle();
     write("packages/server/src/index.ts", "changed");
     watchOf(sourceDir).emit("change", "change", "index.ts");
     stopDuringSourceRead();

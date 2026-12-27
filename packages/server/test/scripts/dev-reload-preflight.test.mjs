@@ -13,13 +13,17 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import ts from "typescript";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
 import {
   checkDevDependencyDrift,
+  checkDevDependencyDriftAsync,
   dependencyManifestPaths,
   installedLock,
   rootLock,
+  shouldSkipDevReloadPreflight,
+  shouldSkipDevReloadPreflightAsync,
+  skipDevReloadPreflightEnv,
 } from "../../../../scripts/dev-reload-dependencies.mjs";
 
 import { watchDevDependencies } from "../../src/watcher/DevDependencyWatcher.js";
@@ -37,10 +41,14 @@ afterEach(async () => {
 });
 
 describe("dependency drift", () => {
+  let lockHeader;
   let wanted;
-  beforeEach(async () => {
+  beforeAll(async () => {
     const contents = await readFile(join(root, rootLock), "utf8");
-    wanted = parse(contents.split(/^packages:/m, 1)[0]);
+    lockHeader = parse(contents.split(/^packages:/m, 1)[0]);
+  });
+  beforeEach(async () => {
+    wanted = structuredClone(lockHeader);
     await mkdir(join(directory, dirname(installedLock)), { recursive: true });
     await writeFile(join(directory, rootLock), stringify(wanted));
     for (const manifest of dependencyManifestPaths) {
@@ -53,9 +61,17 @@ describe("dependency drift", () => {
     await writeFile(join(directory, installedLock), stringify(value));
   }
 
+  async function drift() {
+    const sync = checkDevDependencyDrift(directory);
+    await expect(checkDevDependencyDriftAsync(directory)).resolves.toEqual(
+      sync,
+    );
+    return sync;
+  }
+
   it("accepts full and core-only install metadata", async () => {
     await installed();
-    expect(checkDevDependencyDrift(directory)).toBeUndefined();
+    expect(await drift()).toBeUndefined();
     const core = structuredClone(wanted);
     const coreImporters = [
       ".",
@@ -67,7 +83,7 @@ describe("dependency drift", () => {
       if (!coreImporters.includes(name)) delete core.importers[name];
     }
     await installed(core);
-    expect(checkDevDependencyDrift(directory)).toBeUndefined();
+    expect(await drift()).toBeUndefined();
   });
 
   it.each([
@@ -95,11 +111,11 @@ describe("dependency drift", () => {
       await installed();
       edit(wanted);
       await writeFile(join(directory, rootLock), stringify(wanted));
-      expect(checkDevDependencyDrift(directory)?.issues).toEqual([
+      expect((await drift())?.issues).toEqual([
         expect.objectContaining({ kind, path: rootLock }),
       ]);
       await installed();
-      expect(checkDevDependencyDrift(directory)).toBeUndefined();
+      expect(await drift()).toBeUndefined();
     },
   );
 
@@ -109,7 +125,7 @@ describe("dependency drift", () => {
     const manifest = JSON.parse(await readFile(join(directory, path), "utf8"));
     manifest.dependencies.hono = "^0.0.0";
     await writeFile(join(directory, path), JSON.stringify(manifest));
-    expect(checkDevDependencyDrift(directory)?.issues).toEqual([
+    expect((await drift())?.issues).toEqual([
       { kind: "manifest-specifiers", path, importer: "packages/server" },
     ]);
   });
@@ -131,11 +147,11 @@ describe("dependency drift", () => {
     await writeFile(join(directory, path), JSON.stringify(manifest));
     await writeFile(join(directory, rootLock), stringify(wanted));
     await installed();
-    expect(checkDevDependencyDrift(directory)).toBeUndefined();
+    expect(await drift()).toBeUndefined();
 
     manifest.dependencies.hono = "^5.0.0";
     await writeFile(join(directory, path), JSON.stringify(manifest));
-    expect(checkDevDependencyDrift(directory)?.issues).toEqual([
+    expect((await drift())?.issues).toEqual([
       { kind: "manifest-specifiers", path, importer: "packages/server" },
     ]);
   });
@@ -153,14 +169,45 @@ describe("dependency drift", () => {
     await writeFile(manifestPath, JSON.stringify(manifest));
     await writeFile(join(directory, rootLock), stringify(wanted));
     await installed();
-    expect(checkDevDependencyDrift(directory)).toBeUndefined();
+    expect(await drift()).toBeUndefined();
   });
 
-  it("reports missing install metadata", () => {
-    expect(checkDevDependencyDrift(directory)?.issues).toEqual([
+  it("reports missing install metadata", async () => {
+    expect((await drift())?.issues).toEqual([
       { kind: "missing-lockfile", path: installedLock },
     ]);
   });
+
+  it("reports an abort during lockfile reads instead of stale dependencies", async () => {
+    await installed();
+    const controller = new AbortController();
+    const pending = checkDevDependencyDriftAsync(directory, controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toBe(controller.signal.reason);
+  });
+});
+
+it("uses the same .env and process override precedence for async preflight", async () => {
+  const supplied = process.env[skipDevReloadPreflightEnv];
+  try {
+    delete process.env[skipDevReloadPreflightEnv];
+    await writeFile(
+      join(directory, ".env"),
+      `${skipDevReloadPreflightEnv}=1\n`,
+    );
+    expect(shouldSkipDevReloadPreflight(directory)).toBe(true);
+    await expect(shouldSkipDevReloadPreflightAsync(directory)).resolves.toBe(
+      true,
+    );
+    process.env[skipDevReloadPreflightEnv] = "0";
+    expect(shouldSkipDevReloadPreflight(directory)).toBe(false);
+    await expect(shouldSkipDevReloadPreflightAsync(directory)).resolves.toBe(
+      false,
+    );
+  } finally {
+    if (supplied === undefined) delete process.env[skipDevReloadPreflightEnv];
+    else process.env[skipDevReloadPreflightEnv] = supplied;
+  }
 });
 
 function preflight(checkout) {
@@ -274,6 +321,7 @@ it("loads compiled dev-reload wiring in a layout without checkout scripts", asyn
     await adapter.initializeDevDependencyDrift();
     assert.equal(adapter.getDevReloadSourceRoot(), undefined);
     assert.equal(adapter.getDevDependencyDrift(), undefined);
+    assert.equal(await adapter.getDevDependencyDriftAsync(), undefined);
     assert.equal(await adapter.readDevManualRestartStatus(), undefined);
   `,
       join(dist, "dev-reload-dependencies.mjs"),

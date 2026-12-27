@@ -2,16 +2,19 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   compareCodexCliVersions,
   detectCodexCli,
+  discoverCodexCliCandidates,
   findCodexCliPath,
   getCodexCommonPaths,
   getCodexCliVersion,
@@ -19,14 +22,69 @@ import {
   normalizeCodexCliVersion,
   parseCommandLookupOutput,
   probeCodexCliVersion,
+  resetCodexCliDiscovery,
   selectCommandLookupTarget,
 } from "../../src/sdk/cli-detection.js";
+import {
+  CODEX_INSTALLATION_FAMILY,
+  ProviderInstallationCoordinator,
+} from "../../src/services/ProviderInstallationCoordinator.js";
+
+const launcherFixture = vi.hoisted(() => ({ path: "", target: "" }));
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  const run = promisify(actual.execFile);
+  const runShell = promisify(actual.exec);
+  return {
+    ...actual,
+    exec: Object.assign(actual.exec.bind(undefined), {
+      [promisify.custom]: (command: string, options: object) =>
+        launcherFixture.path &&
+        ["where codex", "which -a codex"].includes(command)
+          ? Promise.resolve({ stdout: launcherFixture.path })
+          : runShell(command, options),
+    }),
+    execFile: Object.assign(actual.execFile.bind(undefined), {
+      [promisify.custom]: (file: string, args: string[], options: object) => {
+        if (file === launcherFixture.path && args[0] === "--version")
+          return Promise.resolve({
+            stdout: readFileSync(launcherFixture.target, "utf8"),
+          });
+        if (
+          launcherFixture.path &&
+          args.includes("prefix") &&
+          args.includes("-g")
+        )
+          return Promise.resolve({ stdout: "" });
+        return run(file, args, options);
+      },
+    }),
+  };
+});
 
 const tempDirs: string[] = [];
-const originalPath = process.env.PATH;
+const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+const systemPath =
+  process.platform === "win32"
+    ? [system32, join(system32, "WindowsPowerShell", "v1.0")].join(delimiter)
+    : ["/usr/bin", "/bin"].join(delimiter);
+
+beforeEach(() => {
+  const absent = join(tmpdir(), "unconfigured-codex-locations");
+  vi.stubEnv("PATH", systemPath);
+  vi.stubEnv("USERPROFILE", absent);
+  vi.stubEnv("HOME", absent);
+  vi.stubEnv("LOCALAPPDATA", absent);
+  vi.stubEnv("APPDATA", absent);
+  vi.stubEnv("FNM_DIR", absent);
+  vi.stubEnv("npm_config_cache", join(tmpdir(), "npm-cache"));
+});
 
 afterEach(() => {
-  process.env.PATH = originalPath;
+  vi.unstubAllEnvs();
+  launcherFixture.path = launcherFixture.target = "";
+  resetCodexCliDiscovery();
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -39,23 +97,61 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-function createFakeCodex(dir: string, version: string): string {
+function createFakeCodex(
+  dir: string,
+  version: string,
+  countProbes = false,
+): string {
   if (process.platform === "win32") {
     const path = join(dir, "codex.cmd");
-    writeFileSync(path, `@echo off\r\necho codex-cli ${version}\r\n`, "utf-8");
+    const count = countProbes ? 'echo probe>>"%~dp0probes.txt"\r\n' : "";
+    writeFileSync(
+      path,
+      `@echo off\r\n${count}echo codex-cli ${version}\r\n`,
+      "utf-8",
+    );
     return path;
   }
 
   const path = join(dir, "codex");
-  writeFileSync(path, `#!/bin/sh\necho codex-cli ${version}\n`, "utf-8");
+  const count = countProbes ? `echo probe >> "\${0%/*}/probes.txt"\n` : "";
+  writeFileSync(
+    path,
+    `#!/bin/sh\n${count}echo codex-cli ${version}\n`,
+    "utf-8",
+  );
   chmodSync(path, 0o755);
   return path;
 }
 
 function prependPath(...dirs: string[]): void {
-  process.env.PATH = [dirs.join(delimiter), originalPath ?? ""]
-    .filter(Boolean)
-    .join(delimiter);
+  process.env.PATH = [...dirs, systemPath].join(delimiter);
+}
+
+function createLauncherFixture(dir: string) {
+  launcherFixture.path = join(
+    dir,
+    process.platform === "win32" ? "codex.exe" : "codex",
+  );
+  launcherFixture.target = join(dir, "target-version.txt");
+  writeFileSync(launcherFixture.path, "unchanged launcher");
+  return (version: string) =>
+    writeFileSync(launcherFixture.target, `codex-cli ${version}\n`);
+}
+
+function createCodexScript(
+  dir: string,
+  windows: string,
+  posix: string,
+): string {
+  const path = join(dir, process.platform === "win32" ? "codex.cmd" : "codex");
+  if (process.platform === "win32")
+    writeFileSync(path, `@echo off\r\n${windows}\r\n`);
+  else {
+    writeFileSync(path, `#!/bin/sh\n${posix}\n`);
+    chmodSync(path, 0o755);
+  }
+  return path;
 }
 
 describe("command lookup output", () => {
@@ -228,6 +324,156 @@ describe("Codex CLI detection", () => {
       version: "codex-cli 99.2.0",
     });
   });
+
+  it("shares concurrent inventories and reuses unchanged probes across requests", async () => {
+    const dir = makeTempDir("codex-discovery-");
+    const path = createFakeCodex(dir, "99.5.0", true);
+    prependPath(dir, dir);
+    const getCandidate = async () =>
+      (await discoverCodexCliCandidates()).find(
+        (candidate) => candidate.path === path,
+      );
+    const probeCount = () =>
+      readFileSync(join(dir, "probes.txt"), "utf8").trim().split(/\r?\n/)
+        .length;
+    const expected = { path, version: "codex-cli 99.5.0" };
+
+    expect(await Promise.all([getCandidate(), getCandidate()])).toEqual([
+      expected,
+      expected,
+    ]);
+    expect(await getCandidate()).toEqual(expected);
+    expect(probeCount()).toBe(1);
+
+    // An external install replacing the launcher must be visible before expiry.
+    createFakeCodex(dir, "99.60.0", true);
+    expect(await getCandidate()).toEqual({
+      path,
+      version: "codex-cli 99.60.0",
+    });
+    expect(probeCount()).toBe(2);
+
+    resetCodexCliDiscovery();
+    expect(await getCandidate()).toEqual({
+      path,
+      version: "codex-cli 99.60.0",
+    });
+    expect(probeCount()).toBe(3);
+  });
+
+  it.skipIf(process.platform !== "win32")(
+    "refreshes an unchanged native shim after its version cache expires",
+    async () => {
+      const dir = makeTempDir("codex-native-shim-");
+      const setVersion = createLauncherFixture(dir);
+      setVersion("99.1.0");
+      const clock = vi.spyOn(Date, "now");
+      try {
+        const now = Date.now();
+        clock.mockReturnValue(now);
+        await expect(detectCodexCli()).resolves.toMatchObject({
+          version: "codex-cli 99.1.0",
+        });
+        setVersion("99.2.0");
+        clock.mockReturnValue(now + 299_999);
+        await expect(detectCodexCli()).resolves.toMatchObject({
+          version: "codex-cli 99.1.0",
+        });
+        clock.mockReturnValue(now + 300_000);
+        await expect(detectCodexCli()).resolves.toMatchObject({
+          version: "codex-cli 99.2.0",
+        });
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+
+  it("refreshes an unchanged launcher inside an update and after another coordinator publishes", async () => {
+    const dir = makeTempDir("codex-update-shim-");
+    const setVersion = createLauncherFixture(dir);
+    const options = {
+      rootDir: join(dir, "leases"),
+      ownerProbe: {
+        aliveState: () => "alive" as const,
+        startId: async () => "fixture-process",
+      },
+    };
+    const coordinator = new ProviderInstallationCoordinator(options);
+    const peer = new ProviderInstallationCoordinator(options);
+    const check = (version: string) =>
+      expect(detectCodexCli(undefined, coordinator)).resolves.toMatchObject({
+        version: `codex-cli ${version}`,
+      });
+    setVersion("99.1.0");
+    await check("99.1.0");
+    await coordinator.runExclusiveUpdate(
+      CODEX_INSTALLATION_FAMILY,
+      async () => {
+        await check("99.1.0");
+        setVersion("99.2.0");
+        await check("99.2.0");
+      },
+    );
+    await check("99.2.0");
+    await peer.runExclusiveUpdate(CODEX_INSTALLATION_FAMILY, async () => {
+      setVersion("99.3.0");
+    });
+    await check("99.3.0");
+  });
+
+  it("retries a failed automatic version probe while its negative cache entry is fresh", async () => {
+    const dir = makeTempDir("codex-discovery-retry-");
+    const path = createCodexScript(
+      dir,
+      'if not exist "%~dp0attempted" (type nul > "%~dp0attempted" & exit /b 1)\r\necho codex-cli 99.5.0',
+      `mark="\${0%/*}/attempted"\nif [ ! -f "$mark" ]; then touch "$mark"; exit 1; fi\necho codex-cli 99.5.0`,
+    );
+    prependPath(dir);
+
+    await expect(detectCodexCli()).resolves.toMatchObject({
+      found: true,
+      path,
+      version: "codex-cli 99.5.0",
+    });
+  });
+
+  it.skipIf(process.platform !== "win32")(
+    "ignores extensionless PATH shims and re-probes an unchanged npm shim after a package update",
+    async () => {
+      const dir = makeTempDir("codex-npm-discovery-");
+      const shim = join(dir, "codex.cmd");
+      const manifest = join(
+        dir,
+        "node_modules",
+        "@openai",
+        "codex",
+        "package.json",
+      );
+      const version = join(dir, "version.txt");
+      mkdirSync(join(manifest, ".."), { recursive: true });
+      writeFileSync(join(dir, "codex"), "#!/bin/sh\n");
+      writeFileSync(shim, '@echo off\r\ntype "%~dp0version.txt"\r\n');
+      writeFileSync(manifest, '{"name":"@openai/codex","version":"99.1.0"}');
+      writeFileSync(version, "codex-cli 99.1.0");
+      prependPath(dir);
+
+      const first = await discoverCodexCliCandidates();
+      expect(first.find(({ path }) => path === shim)?.version).toBe(
+        "codex-cli 99.1.0",
+      );
+      expect(
+        first.find(({ path }) => path === join(dir, "codex")),
+      ).toBeUndefined();
+
+      writeFileSync(manifest, '{"name":"@openai/codex","version":"99.20.0"}');
+      writeFileSync(version, "codex-cli 99.20.0");
+      const updated = await discoverCodexCliCandidates();
+      expect(updated.find(({ path }) => path === shim)?.version).toBe(
+        "codex-cli 99.20.0",
+      );
+    },
+  );
 
   it("keeps a desktop app's bundled prerelease from replacing a stable install", async () => {
     const stableDir = makeTempDir("codex-stable-");

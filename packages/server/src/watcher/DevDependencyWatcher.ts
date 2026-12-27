@@ -5,8 +5,8 @@ import { posix, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { DevDependencyDrift } from "@yep-anywhere/shared/safe-restart";
 import {
-  getDevDependencyDrift,
-  isDevReloadPreflightSkipped,
+  getDevDependencyDriftAsync,
+  isDevReloadPreflightSkippedAsync,
 } from "../dev-reload-dependencies.js";
 import { watchSharedDirectory } from "./SharedDirectoryWatcher.js";
 import { readFileFingerprint } from "./SourceTreeBaseline.js";
@@ -39,13 +39,14 @@ interface InputState {
 
 async function readInput(
   path: string,
+  signal: AbortSignal,
   previous: InputState = {},
 ): Promise<InputState> {
   try {
     const metadata = await readFileFingerprint(path);
-    if (metadata === previous.metadata) return previous;
+    if (signal.aborted || metadata === previous.metadata) return previous;
     if (!metadata) return {};
-    const contents = await readFile(path);
+    const contents = await readFile(path, { signal });
     return {
       metadata,
       sha256: createHash("sha256").update(contents).digest("hex"),
@@ -72,12 +73,8 @@ export class DevDependencyBaseline {
     private readonly signal: AbortSignal,
   ) {}
 
-  /** `.env` matters only for its preflight override. */
-  isAffectedBy(file: string): boolean {
-    return (
-      file !== ".env" ||
-      isDevReloadPreflightSkipped(this.root) !== this.skipPreflight
-    );
+  get currentDrift(): DevDependencyDrift | undefined {
+    return this.drift;
   }
 
   /**
@@ -86,16 +83,33 @@ export class DevDependencyBaseline {
    */
   async takeChanges(): Promise<string[]> {
     const changed: string[] = [];
+    if (this.signal.aborted) return changed;
     const previousDrift = this.drift;
-    this.drift = getDevDependencyDrift();
-    if (this.isAffectedBy(".env")) {
-      this.skipPreflight = !this.skipPreflight;
-      changed.push(".env");
+    try {
+      const skipped = await isDevReloadPreflightSkippedAsync(
+        this.root,
+        this.signal,
+      );
+      if (this.signal.aborted) return changed;
+      const drift = await getDevDependencyDriftAsync(this.signal, skipped);
+      if (this.signal.aborted) return changed;
+      this.drift = drift;
+      if (skipped !== this.skipPreflight) {
+        this.skipPreflight = skipped;
+        changed.push(".env");
+      }
+    } catch (error) {
+      if (this.signal.aborted) return changed;
+      throw error;
     }
     for (const file of inputs) {
       if (file === ".env") continue;
       const previous = this.contents.get(file);
-      const next = await readInput(join(this.root, file), previous);
+      const next = await readInput(
+        join(this.root, file),
+        this.signal,
+        previous,
+      );
       if (this.signal.aborted) return changed;
       this.contents.set(file, next);
       if (next.sha256 !== previous?.sha256) changed.push(file);

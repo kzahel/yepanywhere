@@ -22,16 +22,17 @@ const manualRestartUrl = new URL(
 let detector: Detector | undefined;
 let loading: Promise<void> | undefined;
 
-export function getDevReloadSourceRoot(): string | undefined {
+function configuredSourceRoot(): string | undefined {
   const wrapperRoot = process.env.YEP_DEV_SOURCE_ROOT;
-  if (
-    wrapperRoot &&
-    resolve(wrapperRoot) === resolve(sourceRoot) &&
-    existsSync(detectorUrl)
-  ) {
+  if (wrapperRoot && resolve(wrapperRoot) === resolve(sourceRoot)) {
     return sourceRoot;
   }
   return undefined;
+}
+
+export function getDevReloadSourceRoot(): string | undefined {
+  const root = configuredSourceRoot();
+  return root && existsSync(detectorUrl) ? root : undefined;
 }
 
 export async function initializeDevDependencyDrift(): Promise<void> {
@@ -82,6 +83,36 @@ export async function readDevManualRestartStatus(
 
 export function isDevReloadPreflightSkipped(root: string): boolean {
   return detector?.shouldSkipDevReloadPreflight(root) ?? false;
+}
+
+export async function isDevReloadPreflightSkippedAsync(
+  root: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  return (
+    (await detector?.shouldSkipDevReloadPreflightAsync(root, signal)) ?? false
+  );
+}
+
+export async function getDevDependencyDriftAsync(
+  signal?: AbortSignal,
+  preflightSkipped?: boolean,
+): Promise<DevDependencyDrift | undefined> {
+  signal?.throwIfAborted();
+  const root = configuredSourceRoot();
+  if (!root) return;
+  if (!detector) {
+    await initializeDevDependencyDrift();
+    signal?.throwIfAborted();
+    if (!detector) return;
+  }
+  if (
+    preflightSkipped ??
+    (await isDevReloadPreflightSkippedAsync(root, signal))
+  )
+    return;
+  signal?.throwIfAborted();
+  return detector.checkDevDependencyDriftAsync(root, signal);
 }
 
 export function getDevDependencyDrift(): DevDependencyDrift | undefined {

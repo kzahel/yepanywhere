@@ -1,7 +1,8 @@
 import { exec, execFile } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import * as os from "node:os";
-import { join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 import { promisify } from "node:util";
 import { getLogger } from "../logging/logger.js";
 import {
@@ -21,23 +22,25 @@ import { getCliInstallationService } from "./cli-installation-context.js";
 export type InstallationReadCoordinator = Pick<
   ProviderInstallationCoordinator,
   "withReadLease"
->;
+> &
+  Partial<Pick<ProviderInstallationCoordinator, "getReadCacheVersion">>;
 
 const isWindows = os.platform() === "win32";
 const CODEX_VERSION_PROBE_TIMEOUT_MS = 3000;
 const CODEX_AUTH_PROBE_TIMEOUT_MS = 5000;
 const CODEX_FAILED_DISCOVERY_RETRY_MS = 100;
 const NPM_GLOBAL_PATH_CACHE_TTL_MS = 5 * 60_000;
+const WINDOWS_PATH_CACHE_TTL_MS = 5_000;
+const CODEX_FAILED_VERSION_CACHE_TTL_MS = 5_000;
+const CODEX_VERSION_CACHE_TTL_MS = 5 * 60_000;
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 const log = getLogger().child({ component: "cli-detection" });
-let npmGlobalCodexPathsCache:
-  | { paths: string[]; expiresAt: number }
-  | undefined;
-let npmGlobalCodexPathsRequest: Promise<string[]> | undefined;
+let discoveries = new WeakMap<InstallationReadCoordinator, CodexDiscovery>();
 
 export function resetCodexCliDiscovery(): void {
-  npmGlobalCodexPathsCache = undefined;
+  // A scan already in flight can finish for its caller, but cannot refill this cache.
+  discoveries = new WeakMap();
 }
 
 /**
@@ -104,6 +107,28 @@ export type CodexCliVersionProbeResult =
 
 interface VersionedCodexCandidate extends CodexCliInstall {
   order: number;
+  error?: string;
+}
+
+interface DiscoveredPaths {
+  paths: string[];
+  expiresAt: number;
+}
+
+interface CodexDiscovery {
+  context: string;
+  pending?: Promise<VersionedCodexCandidate[]>;
+  pendingRetry?: Promise<VersionedCodexCandidate[]>;
+  pathLookup?: DiscoveredPaths;
+  npmGlobal?: DiscoveredPaths;
+  versions: Map<
+    string,
+    {
+      fingerprint: string;
+      expiresAt: number;
+      result: CodexCliVersionProbeResult;
+    }
+  >;
 }
 
 export interface CodexCommonPathOptions {
@@ -259,7 +284,7 @@ export async function selectCommandLookupTarget(
 }
 
 function dedupePathKey(path: string): string {
-  return isWindows ? path.toLowerCase() : path;
+  return isWindows ? win32.normalize(path).toLowerCase() : path;
 }
 
 function uniquePaths(paths: string[]): string[] {
@@ -381,8 +406,12 @@ async function getPathCodexCandidates(): Promise<string[]> {
 
 async function findAutoCodexCliInstall(
   installationCoordinator: InstallationReadCoordinator,
+  retryFailures: boolean,
 ): Promise<CodexCliInstall | null> {
-  const candidates = await discoverCodexCliCandidates(installationCoordinator);
+  const candidates = await discoverCodexCliCandidates(
+    installationCoordinator,
+    retryFailures,
+  );
   const best = candidates.find((candidate) => !candidate.error);
   return best
     ? {
@@ -396,17 +425,114 @@ async function findAutoCodexCliInstall(
 /** Ordered inventory retains rejected version probes for settings diagnostics. */
 export async function discoverCodexCliCandidates(
   installationCoordinator: InstallationReadCoordinator = providerInstallationCoordinator,
+  retryFailures = false,
 ): Promise<Array<{ path: string; version?: string; error?: string }>> {
-  const candidatePaths = uniquePaths([
-    ...(await getPathCodexCandidates()),
-    ...fnmCodexPaths(),
-    ...(await getNpmGlobalCodexPaths()),
-    ...getCodexCommonPaths().filter((path) => existsSync(path)),
+  return installationCoordinator.withReadLease(
+    CODEX_INSTALLATION_FAMILY,
+    async () => {
+      const generation = await installationCoordinator.getReadCacheVersion?.(
+        CODEX_INSTALLATION_FAMILY,
+      );
+      const context = discoveryContext(generation);
+      const cached =
+        generation === undefined
+          ? undefined
+          : discoveries.get(installationCoordinator);
+      const discovery: CodexDiscovery =
+        cached?.context === context ? cached : { context, versions: new Map() };
+      if (generation !== undefined && discovery !== cached) {
+        discoveries.set(installationCoordinator, discovery);
+      }
+      if (retryFailures) {
+        discovery.pendingRetry ??= (async () => {
+          await discovery.pending;
+          return scanCodexCliCandidates(discovery, true);
+        })().finally(() => {
+          discovery.pendingRetry = undefined;
+        });
+      }
+      let pending = discovery.pendingRetry;
+      if (!pending) {
+        discovery.pending ??= scanCodexCliCandidates(discovery, false).finally(
+          () => {
+            discovery.pending = undefined;
+          },
+        );
+        pending = discovery.pending;
+      }
+      return (await pending).map(({ path, version, error }) => ({
+        path,
+        version,
+        ...(error === undefined ? {} : { error }),
+      }));
+    },
+  );
+}
+
+function discoveryContext(generation: string | undefined): string {
+  const env = process.env;
+  return JSON.stringify([
+    generation,
+    process.cwd(),
+    os.homedir(),
+    env.PATH,
+    env.PATHEXT,
+    env.COMSPEC,
+    env.FNM_DIR,
+    env.APPDATA,
+    env.LOCALAPPDATA,
+    env.XDG_DATA_HOME,
+    env.npm_config_prefix,
   ]);
+}
+
+async function scanCodexCliCandidates(
+  discovery: CodexDiscovery,
+  retryFailures: boolean,
+): Promise<VersionedCodexCandidate[]> {
+  if (
+    retryFailures ||
+    !discovery.pathLookup ||
+    discovery.pathLookup.expiresAt <= Date.now()
+  ) {
+    const paths = await getPathCodexCandidates();
+    const ttl = !isWindows
+      ? 0
+      : paths.length > 0
+        ? WINDOWS_PATH_CACHE_TTL_MS
+        : CODEX_FAILED_DISCOVERY_RETRY_MS;
+    discovery.pathLookup = {
+      paths,
+      expiresAt: Date.now() + ttl,
+    };
+  }
+  if (!discovery.npmGlobal || discovery.npmGlobal.expiresAt <= Date.now()) {
+    discovery.npmGlobal = {
+      paths: await resolveNpmGlobalCodexPaths(),
+      expiresAt: Date.now() + NPM_GLOBAL_PATH_CACHE_TTL_MS,
+    };
+  }
+  const candidatePaths = uniquePaths([
+    ...discovery.pathLookup.paths,
+    ...fnmCodexPaths(),
+    ...discovery.npmGlobal.paths,
+    ...getCodexCommonPaths().filter((path) => existsSync(path)),
+  ])
+    .filter((path) => !isWindows || /\.(?:exe|com|cmd|bat)$/i.test(path))
+    .slice(0, 64);
+
+  const candidateKeys = new Set(candidatePaths.map(dedupePathKey));
+  for (const key of discovery.versions.keys()) {
+    if (!candidateKeys.has(key)) discovery.versions.delete(key);
+  }
 
   const candidates = await Promise.all(
-    candidatePaths.slice(0, 64).map(async (path, order) => {
-      const result = await probeCodexCliVersion(path, installationCoordinator);
+    candidatePaths.map(async (path, order) => {
+      const result = await readDiscoveredCodexVersion(
+        path,
+        discovery,
+        retryFailures,
+      );
       return {
         path,
         order,
@@ -423,6 +549,54 @@ export async function discoverCodexCliCandidates(
       Number(Boolean(a.error)) - Number(Boolean(b.error)) ||
       compareCodexCandidates(b, a),
   );
+}
+
+async function fileFingerprint(path: string): Promise<string | undefined> {
+  const info = await stat(path).catch(() => undefined);
+  if (info?.isFile())
+    return `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+  return undefined;
+}
+
+async function readDiscoveredCodexVersion(
+  path: string,
+  discovery: CodexDiscovery,
+  retryFailures: boolean,
+): Promise<CodexCliVersionProbeResult> {
+  const key = dedupePathKey(path);
+  const executable = await fileFingerprint(path);
+  if (!executable) {
+    discovery.versions.delete(key);
+    return { ok: false, reason: "not-found" };
+  }
+  // A global npm update can change the package while leaving its shim intact.
+  const native = isWindows && /\.(?:exe|com)$/i.test(path);
+  const dir = dirname(path);
+  const prefix = isWindows ? dir : join(dirname(dir), "lib");
+  const npm = native
+    ? undefined
+    : await fileFingerprint(
+        join(prefix, "node_modules", "@openai", "codex", "package.json"),
+      );
+  const fingerprint = JSON.stringify([executable, npm]);
+  const cached = discovery.versions.get(key);
+  if (
+    cached?.fingerprint === fingerprint &&
+    cached.expiresAt > Date.now() &&
+    (!retryFailures || cached.result.ok)
+  ) {
+    return cached.result;
+  }
+  const result = await runCodexCliVersionProbe(path);
+  const ttl = result.ok
+    ? CODEX_VERSION_CACHE_TTL_MS
+    : CODEX_FAILED_VERSION_CACHE_TTL_MS;
+  discovery.versions.set(key, {
+    fingerprint,
+    result,
+    expiresAt: Date.now() + ttl,
+  });
+  return result;
 }
 
 /**
@@ -468,22 +642,21 @@ async function findCodexCliInstall(
     async () => {
       for (let attempt = 0; attempt < 2; attempt++) {
         if (explicitPath) {
-          if (existsSync(explicitPath)) {
-            const version = await getCodexCliVersion(
-              explicitPath,
-              installationCoordinator,
-            );
-            if (version) {
-              return {
-                path: explicitPath,
-                version,
-                normalizedVersion: normalizeCodexCliVersion(version),
-              };
-            }
+          const version = await getCodexCliVersion(
+            explicitPath,
+            installationCoordinator,
+          );
+          if (version) {
+            return {
+              path: explicitPath,
+              version,
+              normalizedVersion: normalizeCodexCliVersion(version),
+            };
           }
         } else {
           const install = await findAutoCodexCliInstall(
             installationCoordinator,
+            attempt > 0,
           );
           if (install) return install;
         }
@@ -520,17 +693,18 @@ export async function probeCodexCliVersion(
   codexPath: string,
   installationCoordinator: InstallationReadCoordinator = providerInstallationCoordinator,
 ): Promise<CodexCliVersionProbeResult> {
-  return installationCoordinator.withReadLease(CODEX_INSTALLATION_FAMILY, () =>
-    probeCodexCliVersionUncoordinated(codexPath),
+  return installationCoordinator.withReadLease(
+    CODEX_INSTALLATION_FAMILY,
+    async () =>
+      (await pathExists(codexPath))
+        ? runCodexCliVersionProbe(codexPath)
+        : { ok: false, reason: "not-found" },
   );
 }
 
-async function probeCodexCliVersionUncoordinated(
+async function runCodexCliVersionProbe(
   codexPath: string,
 ): Promise<CodexCliVersionProbeResult> {
-  if (!existsSync(codexPath)) {
-    return { ok: false, reason: "not-found" };
-  }
   try {
     const options = {
       encoding: "utf-8",
@@ -595,27 +769,6 @@ export async function isCodexCliAuthenticated(
       }
     },
   );
-}
-
-async function getNpmGlobalCodexPaths(): Promise<string[]> {
-  if (
-    npmGlobalCodexPathsCache &&
-    npmGlobalCodexPathsCache.expiresAt > Date.now()
-  ) {
-    return npmGlobalCodexPathsCache.paths;
-  }
-  if (npmGlobalCodexPathsRequest !== undefined)
-    return npmGlobalCodexPathsRequest;
-
-  npmGlobalCodexPathsRequest = resolveNpmGlobalCodexPaths().finally(() => {
-    npmGlobalCodexPathsRequest = undefined;
-  });
-  const paths = await npmGlobalCodexPathsRequest;
-  npmGlobalCodexPathsCache = {
-    paths,
-    expiresAt: Date.now() + NPM_GLOBAL_PATH_CACHE_TTL_MS,
-  };
-  return paths;
 }
 
 async function resolveNpmGlobalCodexPaths(): Promise<string[]> {

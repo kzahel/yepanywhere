@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { isDeepStrictEqual, parseEnv } from "node:util";
@@ -25,16 +26,33 @@ export { rootLock, installedLock };
 
 export const skipDevReloadPreflightEnv = "YEP_DEV_RELOAD_SKIP_PREFLIGHT";
 
+function skipsPreflight(source) {
+  return parseEnv(source)[skipDevReloadPreflightEnv] === "1";
+}
+
 export function shouldSkipDevReloadPreflight(root) {
   const supplied = process.env[skipDevReloadPreflightEnv];
   if (supplied !== undefined) return supplied === "1";
   try {
-    return (
-      parseEnv(readFileSync(join(root, ".env"), "utf8"))[
-        skipDevReloadPreflightEnv
-      ] === "1"
-    );
+    return skipsPreflight(readFileSync(join(root, ".env"), "utf8"));
   } catch {
+    return false;
+  }
+}
+
+export async function shouldSkipDevReloadPreflightAsync(root, signal) {
+  signal?.throwIfAborted();
+  const supplied = process.env[skipDevReloadPreflightEnv];
+  if (supplied !== undefined) return supplied === "1";
+  try {
+    const source = await readFile(join(root, ".env"), {
+      encoding: "utf8",
+      signal,
+    });
+    signal?.throwIfAborted();
+    return skipsPreflight(source);
+  } catch {
+    signal?.throwIfAborted();
     return false;
   }
 }
@@ -56,8 +74,26 @@ function snapshot(source, previous) {
   return { source, lock };
 }
 
-function readLock(root, file, previous) {
-  return snapshot(readFileSync(join(root, file), "utf8"), previous);
+function installedLockIssue(cause) {
+  return {
+    issues: [
+      {
+        kind:
+          cause.code === "ENOENT" ? "missing-lockfile" : "unreadable-lockfile",
+        path: installedLock,
+      },
+    ],
+    error,
+    hint,
+  };
+}
+
+function desiredLockIssue() {
+  return {
+    issues: [{ kind: "unreadable-lockfile", path: rootLock }],
+    error,
+    hint,
+  };
 }
 
 function packageSelector(selector) {
@@ -181,29 +217,66 @@ function manifestMatches(
 }
 
 export function checkDevDependencyDrift(root) {
-  const issues = [];
+  let installed;
+  let desired;
   try {
-    installedSnapshot = readLock(root, installedLock, installedSnapshot);
+    installed = installedSnapshot = snapshot(
+      readFileSync(join(root, installedLock), "utf8"),
+      installedSnapshot,
+    );
   } catch (cause) {
-    issues.push({
-      kind:
-        cause.code === "ENOENT" ? "missing-lockfile" : "unreadable-lockfile",
-      path: installedLock,
-    });
-    return { issues, error, hint };
+    return installedLockIssue(cause);
   }
   try {
-    desiredSnapshot = readLock(root, rootLock, desiredSnapshot);
+    desired = desiredSnapshot = snapshot(
+      readFileSync(join(root, rootLock), "utf8"),
+      desiredSnapshot,
+    );
   } catch {
-    return {
-      issues: [{ kind: "unreadable-lockfile", path: rootLock }],
-      error,
-      hint,
-    };
+    return desiredLockIssue();
   }
+  const manifests = dependencyManifestPaths.map((path) => {
+    try {
+      return readFileSync(join(root, path), "utf8");
+    } catch {
+      return undefined;
+    }
+  });
+  return compareInputs(root, desired.lock, installed.lock, manifests);
+}
 
-  const desired = desiredSnapshot.lock;
-  const installed = installedSnapshot.lock;
+export async function checkDevDependencyDriftAsync(root, signal) {
+  signal?.throwIfAborted();
+  const options = { encoding: "utf8", signal };
+  let installed;
+  let desired;
+  try {
+    const source = await readFile(join(root, installedLock), options);
+    signal?.throwIfAborted();
+    installed = installedSnapshot = snapshot(source, installedSnapshot);
+  } catch (cause) {
+    signal?.throwIfAborted();
+    return installedLockIssue(cause);
+  }
+  try {
+    const source = await readFile(join(root, rootLock), options);
+    signal?.throwIfAborted();
+    desired = desiredSnapshot = snapshot(source, desiredSnapshot);
+  } catch {
+    signal?.throwIfAborted();
+    return desiredLockIssue();
+  }
+  const manifests = await Promise.all(
+    dependencyManifestPaths.map((path) =>
+      readFile(join(root, path), options).catch(() => undefined),
+    ),
+  );
+  signal?.throwIfAborted();
+  return compareInputs(root, desired.lock, installed.lock, manifests);
+}
+
+function compareInputs(root, desired, installed, manifests) {
+  const issues = [];
   for (const section of ["overrides", "patchedDependencies"]) {
     if (!isDeepStrictEqual(desired[section] ?? {}, installed[section] ?? {})) {
       issues.push({ kind: section, path: rootLock });
@@ -218,7 +291,7 @@ export function checkDevDependencyDrift(root) {
 
     const path = dependencyManifestPaths[index];
     try {
-      const manifest = JSON.parse(readFileSync(join(root, path), "utf8"));
+      const manifest = JSON.parse(manifests[index]);
       if (
         !manifestMatches(
           manifest,

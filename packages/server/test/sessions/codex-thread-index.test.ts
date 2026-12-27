@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CodexSessionMap } from "../../src/sessions/codex-shared-scan-cache.js";
 import { createCodexThreadChangeHints } from "../../src/sessions/codex-thread-index.js";
+import { ProviderSqliteWorkerHost } from "../../src/storage/provider-sqlite-worker-host.js";
 import {
   CODEX_THREADS_SCHEMA as SCHEMA,
   codexStateDriver,
@@ -82,7 +83,11 @@ describe.skipIf(!driver)("Codex thread change hints", () => {
     const canonical = realpathSync(join(codex.sessionsDir, ".."));
     const alias = join(tmpdir(), `codex-thread-alias-${randomUUID()}`);
     roots.push(alias);
-    await symlink(join(codex.sessionsDir, ".."), alias);
+    await symlink(
+      join(codex.sessionsDir, ".."),
+      alias,
+      process.platform === "win32" ? "junction" : "dir",
+    );
     const hints = createCodexThreadChangeHints(
       join(alias, "sessions"),
       codex.databasePath,
@@ -130,6 +135,47 @@ describe.skipIf(!driver)("Codex thread change hints", () => {
     const schemaDrift = createCodexThreadChangeHints(unindexed.sessionsDir);
     expect(await schemaDrift.changedPaths()).toBeNull();
     expect(await schemaDrift.changedPaths()).toBeNull();
+  });
+
+  it("uses filesystem fallback without resubmitting a failed read on each WAL change", async () => {
+    const codex = home();
+    const a = await rollout(codex.sessionsDir, "rollout-a.jsonl");
+    const host = new ProviderSqliteWorkerHost();
+    const clock = vi.spyOn(performance, "now");
+    const run = vi.spyOn(host, "run");
+    try {
+      const hints = createCodexThreadChangeHints(
+        codex.sessionsDir,
+        codex.databasePath,
+        host,
+      );
+      expect(await hints.changedPaths()).toBeNull();
+      clock.mockReturnValue(0);
+      codex.write("a", a);
+      run.mockImplementationOnce(async () => {
+        clock.mockReturnValue(15_000);
+        throw new Error("Provider SQLite worker stalled");
+      });
+      expect(await hints.changedPaths()).toBeNull();
+      expect(run).toHaveBeenCalledTimes(2);
+
+      clock.mockReturnValue(20_000);
+      codex.write("b", a);
+      expect(await hints.changedPaths()).toBeNull();
+      expect(run).toHaveBeenCalledTimes(2);
+
+      clock.mockReturnValue(45_000);
+      expect(await hints.changedPaths()).toBeNull();
+      expect(await hints.changedPaths()).toEqual([]);
+      expect(run).toHaveBeenCalledTimes(3);
+
+      const fresh = await rollout(codex.sessionsDir, "rollout-fresh.jsonl");
+      codex.write("fresh", fresh);
+      expect(await hints.changedPaths()).toEqual([fresh]);
+    } finally {
+      clock.mockRestore();
+      await host.close();
+    }
   });
 });
 

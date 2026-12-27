@@ -138,6 +138,8 @@ const CHANGED_THREADS = `SELECT id, rollout_path AS rolloutPath,
  * can commit out of order, so each read re-covers this much history.
  */
 const OVERLAP_MS = 60_000;
+const SLOW_READ_FAILURE_MS = 5_000;
+const READ_FAILURE_BACKOFF_MS = 30_000;
 
 interface ChangedThreadRow {
   id: string;
@@ -181,10 +183,13 @@ export function createCodexThreadChangeHints(
   let identity: string | undefined;
   let stamp: string | undefined;
   let highWaterMs: number | undefined;
+  let retryAt = 0;
   let locate = createCodexRolloutPathMapper(sessionsDir);
   const seen = new Map<string, number>();
-  const reset = () => {
-    identity = stamp = highWaterMs = undefined;
+  const reset = (databaseIdentity?: string) => {
+    identity = databaseIdentity;
+    stamp = highWaterMs = undefined;
+    retryAt = 0;
     locate = createCodexRolloutPathMapper(sessionsDir);
     seen.clear();
   };
@@ -225,6 +230,7 @@ export function createCodexThreadChangeHints(
   return {
     async changedPaths() {
       if (!databasePath) return null;
+      const startedAt = performance.now();
       try {
         const database = await fileStamp(databasePath);
         if (!database) {
@@ -234,9 +240,9 @@ export function createCodexThreadChangeHints(
         }
         const databaseIdentity = database.split(":").slice(0, 2).join(":");
         if (databaseIdentity !== identity) {
-          reset();
-          identity = databaseIdentity;
+          reset(databaseIdentity);
         }
+        if (performance.now() < retryAt) return null;
         // Read before querying: a commit landing mid-read changes the stamp
         // again, so the next tick re-reads rather than skipping it.
         const next = `${database}|${await fileStamp(`${databasePath}-wal`)}`;
@@ -274,7 +280,12 @@ export function createCodexThreadChangeHints(
         report("active");
         return changed;
       } catch (error) {
-        reset();
+        reset(identity);
+        const failedAt = performance.now();
+        // Back off after an expensive failure. A quick lock error can retry
+        // on the next tick while the filesystem fallback covers this tick.
+        if (failedAt - startedAt >= SLOW_READ_FAILURE_MS)
+          retryAt = failedAt + READ_FAILURE_BACKOFF_MS;
         report("unavailable: read failed", error);
         return null;
       }

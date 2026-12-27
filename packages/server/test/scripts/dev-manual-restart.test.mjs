@@ -44,9 +44,10 @@ const poll = (read) => expect.poll(read, { timeout: 15_000 });
 vi.mock("../../src/dev-reload-dependencies.js", () => ({
   getDevReloadSourceRoot: () => root,
   getDevDependencyDrift: () => undefined,
+  getDevDependencyDriftAsync: async () => undefined,
   getDevManualRestartDescriptorPath: () => env.YEP_PROVIDER_RUNTIME_DESCRIPTOR,
   readDevManualRestartStatus: (signal) => inspectRuntime(root, env, signal),
-  isDevReloadPreflightSkipped: () => false,
+  isDevReloadPreflightSkippedAsync: async () => false,
 }));
 
 vi.mock("../../src/watcher/SharedDirectoryWatcher.js", async (original) => {

@@ -238,6 +238,22 @@ export class ProviderInstallationCoordinator {
     return `${this.getFamilyState(family).generation}\0${persistedGeneration}`;
   }
 
+  /** Read under the family lease. Writers can change files before publishing a generation. */
+  async getReadCacheVersion(family: string): Promise<string | undefined> {
+    this.assertFamily(family);
+    const current = this.context.getStore();
+    if (current?.family === family && current.mode === "writer") return;
+    let persistedGeneration = "initial";
+    try {
+      persistedGeneration = (
+        await readFile(join(this.rootDir, family, "generation.json"), "utf8")
+      ).trim();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return;
+    }
+    return `${this.getFamilyState(family).generation}\0${persistedGeneration}`;
+  }
+
   onGenerationChange(family: string, listener: () => void): () => void {
     const state = this.getFamilyState(family);
     state.listeners.add(listener);
