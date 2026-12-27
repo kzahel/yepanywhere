@@ -177,11 +177,18 @@ export function findSkillInvocations(
   return matches;
 }
 
+/**
+ * Tokens worth warning about because no command or skill has their name. A
+ * `/name` with text before it is prose, most often a directory such as `/gr6`:
+ * providers read a slash command only at the start of a message.
+ */
 export function findUnrecognizedInvocations(
   text: string,
   commands: readonly SlashCommand[],
 ): InvocationCandidate[] {
   return findInvocationCandidates(text).filter((candidate) => {
+    if (candidate.sigil === "/" && text.slice(0, candidate.start).trim())
+      return false;
     const normalizedName = normalizeInvocationName(candidate.name);
     if (
       commands.some(

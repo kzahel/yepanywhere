@@ -153,6 +153,14 @@ describe("skill invocation resolution", () => {
     ]);
   });
 
+  it("takes an unknown slash word for a command only where one can start", () => {
+    const tokens = (text: string) =>
+      findUnrecognizedInvocations(text, commands).map(({ token }) => token);
+    expect(tokens("copy it to /gr6 or /gr6/data")).toEqual([]);
+    expect(tokens("/gr6 is full")).toEqual(["/gr6"]);
+    expect(tokens(" \n/missing now")).toEqual(["/missing"]);
+  });
+
   it("does not rewrite from stale skill metadata", () => {
     const staleCommands: SlashCommand[] = [
       {
