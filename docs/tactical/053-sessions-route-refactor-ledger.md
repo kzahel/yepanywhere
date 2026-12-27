@@ -430,9 +430,8 @@ Implemented:
   project and a copy that fails after admission are as before;
 - the restart handoff, restart fork and fork-summary continuation keep the
   record they write after their process starts: for an unsandboxed session
-  it is the only record of the folder, which the Claude clone still reads
-  at any level
-  ([clone working directory](../../gaps/clone-working-directory-ignores-sandbox-level.md)),
+  it is the only record of the folder, which the Claude clone still read
+  at any level (fixed since),
   and for a project-write source saved before its sandbox folder was
   recorded the restart fork names the unresolved path. "Remaining" under
   plan 177 step 5 records what removing them would change.
@@ -710,9 +709,8 @@ unsandboxed), retitle, fork-summary, restart fork, restart handoff and
 recovered-queue reactivation. It passes against both the old and the new
 code. The Codex clone's sandbox record is covered by
 `test/routes/sessions-clone-codex.test.ts`. One real difference found while
-mapping the paths is recorded in
-[clone working directory](../../gaps/clone-working-directory-ignores-sandbox-level.md),
-not fixed here.
+mapping the paths, that the Claude clone read an unsandboxed session's folder
+record as its working directory, was not fixed here but has been since.
 
 ### SRR-018: Register Start, Resume And Reactivate Routes From Their Own Modules
 

@@ -4,6 +4,7 @@ import type {
   ProviderInfo,
   ProviderName,
   ProviderRuntimeStatus,
+  SessionHandoffTarget,
   ThinkingOption,
 } from "@yep-anywhere/shared";
 import {
@@ -15,6 +16,7 @@ import {
   useState,
 } from "react";
 import { api } from "../api/client";
+import { changedHandoffTarget } from "../api/refusal";
 import type { SessionOptions } from "../api/sessionApiTypes";
 import { useI18n } from "../i18n";
 import type { PermissionMode, Project } from "../types";
@@ -44,6 +46,8 @@ interface RestartSessionModalProps {
     result: {
       sessionId: string;
       processId: string;
+      /** Where the successor is listed, which need not be the source's page. */
+      projectId?: string;
       provider?: ProviderName;
       model?: string;
       title?: string;
@@ -118,12 +122,22 @@ export function RestartSessionModal({
   const canFork =
     sourceProviderInfo?.supportsForkSession === true && !isRateLimited;
   const [restartMode, setRestartMode] = useState<"handoff" | "fork">("handoff");
-  const isFork = canFork && restartMode === "fork";
+  // Reported with the draft, so an older server's never names one.
+  const [handoffTarget, setHandoffTarget] = useState<SessionHandoffTarget>();
+  // It changed after the preview, so the user has to start again to agree.
+  const [targetChanged, setTargetChanged] = useState(false);
+  // A fork continues in the source's folder; a handoff needs only its history.
+  const deletedWorktreePath = handoffTarget?.deletedWorktreePath;
+  const isFork = canFork && !deletedWorktreePath && restartMode === "fork";
 
   const [openInNewWindow, setOpenInNewWindow] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [draftError, setDraftError] = useState<string | null>(null);
+  const [previewAttempt, setPreviewAttempt] = useState(0);
+  // The preview says where the handoff starts, which starting it agrees to. A
+  // fork names no folder: the server refuses it when the worktree is gone.
+  const previewPending = !isFork && draft === null;
 
   // A popup must be opened inside the user gesture or the browser blocks it,
   // but the form's submit runs after its own awaits. Claim the window during
@@ -150,11 +164,14 @@ export function RestartSessionModal({
     [openInNewWindow],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: previewAttempt asks for the preview again.
   useEffect(() => {
     if (!sessionId) return;
     let cancelled = false;
     setDraft(null);
     setDraftError(null);
+    setHandoffTarget(undefined);
+    setTargetChanged(false);
     api
       .getRestartHandoff(projectId, sessionId, {
         // The source session page the user is on now; surfaced verbatim in the
@@ -162,7 +179,9 @@ export function RestartSessionModal({
         sourceUrl: window.location.href,
       })
       .then((result) => {
-        if (!cancelled) setDraft(result.handoff);
+        if (cancelled) return;
+        setDraft(result.handoff);
+        setHandoffTarget(result.handoffTarget);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -173,7 +192,7 @@ export function RestartSessionModal({
     return () => {
       cancelled = true;
     };
-  }, [projectId, sessionId, t]);
+  }, [previewAttempt, projectId, sessionId, t]);
 
   const submit = useCallback(
     async ({
@@ -198,6 +217,7 @@ export function RestartSessionModal({
           reason: isFork ? undefined : "Manual restart from Yep Anywhere",
           sourceUrl: isFork ? undefined : window.location.href,
           handoffText: isFork ? undefined : message,
+          expectedHandoffTarget: isFork ? undefined : handoffTarget,
         });
         onRestarted(result, {
           openInNewWindow: Boolean(targetWindow) || openInNewWindow,
@@ -205,13 +225,31 @@ export function RestartSessionModal({
         });
       } catch (err) {
         targetWindow?.close();
-        setError(
-          err instanceof Error ? err.message : t("sessionRestartFailed"),
-        );
+        const changed = changedHandoffTarget(err);
+        if (changed) {
+          setHandoffTarget(changed);
+          setTargetChanged(true);
+          // Fork becoming available again must not replace the edited draft.
+          setRestartMode("handoff");
+        } else {
+          setError(
+            err instanceof Error ? err.message : t("sessionRestartFailed"),
+          );
+        }
+        // The form keeps its text when a start fails.
         throw err;
       }
     },
-    [isFork, onRestarted, openInNewWindow, projectId, provider, sessionId, t],
+    [
+      handoffTarget,
+      isFork,
+      onRestarted,
+      openInNewWindow,
+      projectId,
+      provider,
+      sessionId,
+      t,
+    ],
   );
 
   return (
@@ -228,8 +266,45 @@ export function RestartSessionModal({
           </Banner>
         )}
         {draftError && !isFork && (
-          <Banner tone="error" compact>
+          <Banner
+            tone="error"
+            compact
+            actions={
+              <Button
+                size="small"
+                onClick={() => setPreviewAttempt((attempt) => attempt + 1)}
+              >
+                {t("sessionRestartPreviewRetry")}
+              </Button>
+            }
+          >
             {draftError}
+          </Banner>
+        )}
+
+        {handoffTarget && targetChanged && !isFork && (
+          <Banner
+            tone="warning"
+            compact
+            title={t("sessionRestartTargetChanged", {
+              path: handoffTarget.path,
+            })}
+          >
+            {t("sessionRestartTargetChangedConfirm")}
+          </Banner>
+        )}
+
+        {handoffTarget && deletedWorktreePath && (
+          <Banner
+            tone="warning"
+            compact
+            title={t("sessionRestartWorktreeDeleted", {
+              path: deletedWorktreePath,
+            })}
+          >
+            {t("sessionRestartWorktreeDeletedTarget", {
+              project: project?.name ?? handoffTarget.path,
+            })}
           </Banner>
         )}
 
@@ -255,12 +330,25 @@ export function RestartSessionModal({
                 {
                   value: "fork",
                   label: t("sessionRestartModeFork"),
-                  tooltip: t("sessionRestartModeForkDescription"),
+                  tooltip: t(
+                    deletedWorktreePath
+                      ? "sessionRestartForkWorktreeDeleted"
+                      : "sessionRestartModeForkDescription",
+                  ),
+                  disabled: deletedWorktreePath !== undefined,
                 },
               ]}
               value={isFork ? "fork" : "handoff"}
               onChange={setRestartMode}
             />
+            {deletedWorktreePath && (
+              <div
+                className={modelSectionStyles.modelSwitchSectionNote}
+                data-model-switch-section-note
+              >
+                {t("sessionRestartForkWorktreeDeleted")}
+              </div>
+            )}
             {isFork && (
               <div
                 className={modelSectionStyles.modelSwitchSectionNote}
@@ -313,9 +401,12 @@ export function RestartSessionModal({
             allowProjectQueue: false,
             composer: isFork ? "muted" : "editable",
             fixedProviderModel: isFork,
+            startPending: previewPending,
             startLabel: isFork
               ? t("sessionRestartStartFork")
-              : t("sessionRestartStart"),
+              : previewPending && !draftError
+                ? t("sessionRestartPreparing")
+                : t("sessionRestartStart"),
             startingLabel: isFork
               ? t("sessionRestartForking")
               : t("sessionRestarting"),

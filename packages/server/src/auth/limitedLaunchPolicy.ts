@@ -33,6 +33,7 @@ import {
   thinkingOptionToConfig,
 } from "@yep-anywhere/shared";
 import { type Principal, PRINCIPAL_VARIABLE } from "./principal.js";
+import { encodeProjectId } from "../projects/paths.js";
 import type { ModelSettings } from "../supervisor/model-settings.js";
 
 export interface LimitedLaunchBody {
@@ -305,7 +306,10 @@ export function savedLimitedCreationError(
     !grants ||
     !request ||
     !launch ||
-    levelFor(grants, request.projectId) !== "new-session"
+    levelFor(grants, request.projectId) !== "new-session" ||
+    // Its project says nothing about a worktree, which needs its own grant.
+    (request.worktreePath !== undefined &&
+      levelFor(grants, encodeProjectId(request.worktreePath)) !== "new-session")
   )
     return "The admitted user can no longer create sessions in this project";
   const hostEscape = hostEscapeError({

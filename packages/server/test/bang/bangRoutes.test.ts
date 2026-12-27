@@ -38,6 +38,7 @@ function createDeps() {
       })),
     },
     sessionMetadataService: {
+      getMetadata: vi.fn(),
       getTranscriptDisplayObjects: vi.fn(() => [object]),
       listTranscriptDisplayObjectSessions: vi.fn(() => []),
     },

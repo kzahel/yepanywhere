@@ -28,6 +28,7 @@ import { findSessionListSummaryAcrossProviders } from "../sessions/provider-reso
 import type { ExternalSessionTracker } from "../supervisor/ExternalSessionTracker.js";
 import type { ProviderForkBoundary } from "../sdk/providers/types.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
+import { successorWorktreeOwner } from "../supervisor/session-launch-folder.js";
 import { ForkSettingsPersistenceError } from "../supervisor/session-copy-types.js";
 import type { Message } from "../supervisor/types.js";
 import { RouterUnavailable } from "../services/AgentAuthRouter.js";
@@ -43,7 +44,7 @@ import {
   resolveForkAfterBoundary,
   resolveForkBeforeBoundary,
 } from "./session-fork-boundary.js";
-import { findSessionWorkProjectId } from "./session-folder-lookup.js";
+import { openSessionWorkProject } from "./session-work-project.js";
 
 type SessionForkKind =
   | "clone-latest-complete"
@@ -249,15 +250,15 @@ export function registerSessionForkRoute(
     }
     const target = await successorTarget(c, requestedProjectId, sessionId);
     if (target.refusal) return target.refusal;
-    const projectId = await findSessionWorkProjectId(
+    const work = await openSessionWorkProject(
       deps,
       sessionId,
       requestedProjectId,
     );
-    const project = await deps.scanner.getOrCreateProject(projectId);
-    if (!project) {
-      return c.json({ error: "Project not found or path does not exist" }, 404);
+    if ("refusal" in work) {
+      return c.json(work.refusal.body, work.refusal.status);
     }
+    const { projectId, project } = work;
 
     let body: Parameters<typeof parseSessionForkRequest>[0] = {};
     try {
@@ -344,6 +345,11 @@ export function registerSessionForkRoute(
       originalMetadata,
       project.path,
     );
+    const worktreeOf = successorWorktreeOwner(
+      originalMetadata,
+      projectId,
+      forkProjectPath,
+    );
     const { claimed, forkLineageRootId, forkTitle } = await claimForkTitle(
       deps.sessionMetadataService,
       sessionId,
@@ -357,6 +363,8 @@ export function registerSessionForkRoute(
         creation: creationForRequest(c, request.creationProvenance),
         sessionId,
         projectPath: forkProjectPath,
+        worktreeOf,
+        worktreeOwner: work.worktreeOwner,
         workingProjectId: inheritedWorkingProject(originalMetadata, projectId),
         providerName,
         upToMessageId,
@@ -390,7 +398,7 @@ export function registerSessionForkRoute(
       return forkFailureResponse(
         c,
         error,
-        listedProjectId(deps.sessionMetadataService, projectId),
+        listedProjectId(deps.sessionMetadataService, worktreeOf ?? projectId),
         request.hasIntentFields,
       );
     }
@@ -404,7 +412,10 @@ export function registerSessionForkRoute(
 
     return c.json({
       sessionId: fork.sessionId,
-      projectId: listedProjectId(deps.sessionMetadataService, projectId),
+      projectId: listedProjectId(
+        deps.sessionMetadataService,
+        worktreeOf ?? projectId,
+      ),
       provider: providerName,
       title: forkTitle,
       forkedFrom: sessionId,

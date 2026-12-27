@@ -1,5 +1,8 @@
 import {
   type ProviderName,
+  HANDOFF_TARGET_CHANGED,
+  isSameHandoffTarget,
+  type SessionHandoffTarget,
   type SessionSandboxLevel,
   type ThinkingOption,
   type UrlProjectId,
@@ -13,6 +16,7 @@ import type {
   SessionMetadataService,
 } from "../metadata/index.js";
 import { listedProjectId } from "../metadata/session-working-project.js";
+import { lostWorktree } from "../core-api/worktree-target.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { createSessionCreationRequests } from "./session-creation-requests.js";
 import {
@@ -46,6 +50,11 @@ import type { SDKMessage, UserMessage } from "../sdk/types.js";
 import type { Process } from "../supervisor/Process.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import { routedSessionUnsupportedMessage } from "../supervisor/routed-session-copies.js";
+import {
+  assertWorktreeOf,
+  copiedSessionLaunch,
+} from "../supervisor/creation-worktree.js";
+import { successorWorktreeOwner } from "../supervisor/session-launch-folder.js";
 import { ForkSettingsPersistenceError } from "../supervisor/session-copy-types.js";
 import { RouterUnavailable } from "../services/AgentAuthRouter.js";
 import type { Project, Session } from "../supervisor/types.js";
@@ -75,7 +84,10 @@ import {
   type RestartRequest,
   resolveRestartRequest,
 } from "./session-restart-request.js";
-import { findSessionWorkProjectId } from "./session-folder-lookup.js";
+import {
+  openHandoffPlace,
+  openSessionWorkProject,
+} from "./session-work-project.js";
 
 function isRestartReplacementActivity(message: SDKMessage): boolean {
   return message.type === "assistant";
@@ -95,6 +107,28 @@ function forkSourceError(
     : `${sourceProvider} does not support transcript fork`;
 }
 
+/** Where a forked successor runs: always the source's own folder. */
+async function openForkPlace(
+  deps: SessionRestartRouteDeps,
+  sessionId: string,
+  requestedProjectId: UrlProjectId,
+) {
+  const work = await openSessionWorkProject(
+    deps,
+    sessionId,
+    requestedProjectId,
+  );
+  if ("refusal" in work) return work;
+  const metadata = deps.sessionMetadataService?.getMetadata?.(sessionId);
+  const folder = sandboxWorkingProjectPath(metadata, work.project.path);
+  return {
+    ...work,
+    folder,
+    worktreeOf: successorWorktreeOwner(metadata, work.projectId, folder),
+    target: undefined,
+  };
+}
+
 /** A validated restart whose source session is loaded and interrupted. */
 interface RestartRun {
   body: RestartSessionBody;
@@ -104,6 +138,11 @@ interface RestartRun {
   sessionId: string;
   /** Where the successor runs: the source's working copy when it has one. */
   projectPath: string;
+  /** The project whose worktree `projectPath` is, for a successor kept there. */
+  worktreeOf: UrlProjectId | undefined;
+  /** As `worktreeOf`, also when only a link records it. */
+  worktreeOwner: UrlProjectId | undefined;
+  handoffTarget: SessionHandoffTarget | undefined;
   originalMetadata: SessionMetadata | undefined;
   sourceSession: Session;
   sourceProvider: ProviderName;
@@ -230,6 +269,7 @@ export function registerSessionRestartRoutes(
     oldProcess?: Process;
     sourceUrl?: string;
     projectPath: string;
+    deletedWorktreePath?: string;
     purpose?: "restart" | "cold-session";
   }): Promise<string> => {
     const { transcript, omittedCount } = buildRestartTranscript(
@@ -261,6 +301,7 @@ export function registerSessionRestartRoutes(
       sourceTranscriptPath,
       sourceTranscriptHost: hostname(),
       projectPath: params.projectPath,
+      deletedWorktreePath: params.deletedWorktreePath,
       omittedCount,
       transcript,
       purpose: params.purpose,
@@ -283,18 +324,11 @@ export function registerSessionRestartRoutes(
         return c.json({ error: "Invalid project ID format" }, 400);
       }
 
-      const projectId = await findSessionWorkProjectId(
-        deps,
-        sessionId,
-        requestedProjectId,
-      );
-      const project = await deps.scanner.getOrCreateProject(projectId);
-      if (!project) {
-        return c.json(
-          { error: "Project not found or path does not exist" },
-          404,
-        );
+      const place = await openHandoffPlace(deps, sessionId, requestedProjectId);
+      if ("refusal" in place) {
+        return c.json(place.refusal.body, place.refusal.status);
       }
+      const { projectId, project, target } = place;
 
       const oldProcess = deps.supervisor.getProcessForSession(sessionId);
       const metadataProvider = deps.sessionMetadataService?.getProvider(
@@ -335,12 +369,18 @@ export function registerSessionRestartRoutes(
         sourceProvider: sourceSession.provider ?? preferredSourceProvider,
         oldProcess,
         sourceUrl: c.req.query("sourceUrl"),
-        projectPath: sandboxWorkingProjectPath(originalMetadata, project.path),
+        projectPath: place.folder,
+        deletedWorktreePath: target.deletedWorktreePath,
       });
 
       // The compact status explains a draft that carries no compact summary
       // without making the client parse the text for one.
-      return c.json({ handoff, handoffTitle, compactStatus: compact.status });
+      return c.json({
+        handoff,
+        handoffTitle,
+        compactStatus: compact.status,
+        handoffTarget: target,
+      });
     },
   );
 
@@ -353,7 +393,10 @@ export function registerSessionRestartRoutes(
     const { sourceSession, sourceProvider, successor, oldProcess } = run;
     const { sandboxLevel, sandboxNetworkFirewall } = run.request;
     const { permissionMode } = successor;
-    const listedId = listedProjectId(deps.sessionMetadataService, projectId);
+    const listedId = listedProjectId(
+      deps.sessionMetadataService,
+      run.worktreeOf ?? projectId,
+    );
     const claimed =
       await deps.sessionMetadataService?.nextForkOrdinal(sessionId);
     const lineageRootId = claimed?.lineageRootId ?? sessionId;
@@ -370,6 +413,8 @@ export function registerSessionRestartRoutes(
         }),
         sessionId,
         projectPath,
+        worktreeOf: run.worktreeOf,
+        worktreeOwner: run.worktreeOwner,
         providerName: sourceProvider,
         upToMessageId: body.forkUpToMessageId,
         initialPrompt: body.reason?.trim() || "Continue from this fork point.",
@@ -437,6 +482,7 @@ export function registerSessionRestartRoutes(
           sandboxStateKey:
             fork.sandboxStateKey ?? originalMetadata?.sandboxStateKey,
         },
+        copiedSessionLaunch(deps.sessionMetadataService, fork.sessionId),
       );
     } catch (error) {
       return c.json(
@@ -446,7 +492,7 @@ export function registerSessionRestartRoutes(
           sessionId: fork.sessionId,
           projectId: listedId,
         },
-        500,
+        lostWorktree(error) ? 409 : 500,
       );
     }
 
@@ -539,6 +585,7 @@ export function registerSessionRestartRoutes(
         oldProcess,
         sourceUrl: body.sourceUrl,
         projectPath,
+        deletedWorktreePath: run.handoffTarget?.deletedWorktreePath,
       }));
 
     const outcome = settleLaunch(
@@ -553,6 +600,11 @@ export function registerSessionRestartRoutes(
         // itself since provider client identity was added.
         { ...successor.settings, clientName: "yep-anywhere" },
         {
+          ...(run.worktreeOf && {
+            projectId: run.worktreeOf,
+            worktreePath: projectPath,
+          }),
+          worktreeOwner: run.worktreeOwner,
           creation: creationForRequest(c, body.creationProvenance, {
             continuedFrom: sessionId,
           }),
@@ -601,6 +653,7 @@ export function registerSessionRestartRoutes(
       recapAfterSeconds: result.recapAfterSeconds,
       sandboxEnforcement: result.sandboxEnforcement,
       restartedFrom: sessionId,
+      handoffTarget: run.handoffTarget,
       oldProcessId: oldProcess?.id,
       oldProcessInterrupted: run.oldProcessInterrupted,
       oldProcessAbortDeferred,
@@ -630,16 +683,6 @@ export function registerSessionRestartRoutes(
     }
     const { body } = parsedBody;
 
-    const projectId = await findSessionWorkProjectId(
-      deps,
-      sessionId,
-      requestedProjectId,
-    );
-    const project = await deps.scanner.getOrCreateProject(projectId);
-    if (!project) {
-      return c.json({ error: "Project not found or path does not exist" }, 404);
-    }
-
     const originalMetadata =
       deps.sessionMetadataService?.getMetadata?.(sessionId);
     const request = resolveRestartRequest(body, {
@@ -650,6 +693,31 @@ export function registerSessionRestartRoutes(
       return c.json({ error: request.error }, request.status);
     }
     const { restartMode, helperSettings } = request;
+
+    const place = await (restartMode === "fork"
+      ? openForkPlace
+      : openHandoffPlace)(deps, sessionId, requestedProjectId);
+    if ("refusal" in place) {
+      return c.json(place.refusal.body, place.refusal.status);
+    }
+    const { projectId, project } = place;
+    // Both before anything touches the source: another folder took the
+    // worktree's place, or the user agreed to another folder.
+    await assertWorktreeOf(place.worktreeOwner, place.folder);
+    if (
+      place.target &&
+      request.expectedHandoffTarget &&
+      !isSameHandoffTarget(place.target, request.expectedHandoffTarget)
+    ) {
+      return c.json(
+        {
+          error: `This handoff now starts in another folder than the one shown: ${place.target.path}. Nothing was started.`,
+          code: HANDOFF_TARGET_CHANGED,
+          handoffTarget: place.target,
+        },
+        409,
+      );
+    }
 
     const oldProcess = deps.supervisor.getProcessForSession(sessionId);
     const metadataProvider = deps.sessionMetadataService?.getProvider(
@@ -708,7 +776,10 @@ export function registerSessionRestartRoutes(
       project,
       projectId,
       sessionId,
-      projectPath: sandboxWorkingProjectPath(originalMetadata, project.path),
+      projectPath: place.folder,
+      worktreeOf: place.worktreeOf,
+      worktreeOwner: place.worktreeOwner,
+      handoffTarget: place.target,
       originalMetadata,
       sourceSession,
       sourceProvider,
@@ -765,18 +836,15 @@ export function registerSessionRestartRoutes(
       }
       const target = await successorTarget(c, requestedProjectId, sessionId);
       if (target.refusal) return target.refusal;
-      const projectId = await findSessionWorkProjectId(
+      const work = await openSessionWorkProject(
         deps,
         sessionId,
         requestedProjectId,
       );
-      const project = await deps.scanner.getOrCreateProject(projectId);
-      if (!project) {
-        return c.json(
-          { error: "Project not found or path does not exist" },
-          404,
-        );
+      if ("refusal" in work) {
+        return c.json(work.refusal.body, work.refusal.status);
       }
+      const { projectId, project } = work;
 
       let body: StartSessionBody;
       try {
@@ -856,6 +924,11 @@ export function registerSessionRestartRoutes(
         originalMetadata,
         project.path,
       );
+      const worktreeOf = successorWorktreeOwner(
+        originalMetadata,
+        projectId,
+        projectPath,
+      );
 
       const handoffTitle = deriveRestartTitle({
         preferredTitle: originalMetadata?.customTitle,
@@ -895,7 +968,13 @@ export function registerSessionRestartRoutes(
           permissionMode,
           settings,
           {
-            projectId: target.launchProjectId ?? project.id,
+            projectId: target.launchProjectId ?? worktreeOf ?? project.id,
+            // A limited user's launch is admitted under the project they were
+            // granted, and the link files it.
+            ...(worktreeOf && !target.launchProjectId
+              ? { worktreePath: projectPath }
+              : {}),
+            worktreeOwner: work.worktreeOwner,
             creation: creationForRequest(c, body.creationProvenance, {
               continuedFrom: sessionId,
             }),

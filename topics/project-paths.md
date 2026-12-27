@@ -83,7 +83,8 @@ afterward.
   project continues in the saved project, as Claude itself does
   ([Claude transcript relocation](session-identity.md#claude-transcript-relocation)).
   A session [created in a worktree](session-identity.md#folder-a-resumed-session-runs-in)
-  is refused like any other when that worktree is gone, naming the worktree.
+  is refused like any other when that worktree is gone, naming the worktree. It
+  can still be [handed off](#continuing-a-worktrees-session) to its project.
   A session whose process is still running keeps accepting input.
 - **A Claude session keeps its saved project when its link changes.** A
   session saved under a link is listed under that saved project even after
@@ -244,15 +245,68 @@ Limits:
 - A worktree deleted before this version ran was never verified. Its sessions
   keep their own card, and so do those of a worktree whose main checkout has no
   matching subfolder.
-- A session is refused, not started in the main checkout, when its worktree is
-  gone.
 - Saving an edit and running a preview need a worktree that discovery lists,
   meaning one with a session.
 - A review or a [project app](project-service.md) is stored for the folder it
   was made in.
-- Fork, clone and restart of a session YA itself created in a worktree run in
-  the main checkout; those of a session started there by hand stay in the
-  worktree.
+- A fork or clone that an earlier version made of a session YA created in a
+  worktree saved no worktree, and keeps running in the main checkout.
+
+### Continuing a worktree's session
+
+A session that runs in a worktree goes on there, whether a person started it in
+a terminal or YA
+[created it there](session-identity.md#folder-a-resumed-session-runs-in):
+
+- **Successors stay in the worktree.** Fork, Clone, Restart in either mode, the
+  handoff of a cold session, fork after a summary and title generation all run
+  in it, and the new session is listed under the main project with the same
+  worktree badge. A bang command runs there too. A successor of a session YA
+  created saves the worktree and its owner, as its source did. One of a session
+  started by hand saves neither, because the worktree's link files it.
+- **A moved session has left.** Successors of a session filed under another
+  project run in that project's folder. A sandboxed session's run in its
+  sandbox folder.
+- **A deleted worktree is refused, not replaced.** Those actions, rewinding and
+  `/clearloop` answer 409 with `reason: "project-folder-missing"`, as sending
+  does. Nothing starts in the main checkout under the name of the worktree.
+  Output of earlier bang commands stays readable for a session YA created.
+- **Only a folder known to be gone counts as deleted.** One that cannot be read,
+  such as on an unmounted volume, answers 503 and nothing starts.
+- **The worktree is checked again at the start.** A summary, a compaction or a
+  full worker queue can hold a successor back while the folder is deleted, or
+  another repository takes its path. Right before the transcript is copied,
+  before a provider writes the summary and before the new session's provider
+  starts, the folder must still be a linked worktree of the project it belonged
+  to when the user asked. That project is saved with the request as
+  `worktreeOwner`, since a scan may have dropped the replaced worktree's link by
+  then. It serves only this check and does not decide where the session is
+  listed. Otherwise nothing is copied or started, and the refusal has the code
+  `worktree_unavailable` or, for a fork, names the session that keeps the saved
+  request. A session that `/clear` starts there is checked the same way.
+  `packages/server/src/supervisor/creation-worktree.ts` owns this check.
+- **A handoff can leave a deleted worktree.** It needs only the transcript, so
+  it reads what the session saved and starts in the folder of the project the
+  session is listed under, with no worktree of its own. That is the main
+  project, or the one a sandboxed session was moved to. This holds for every
+  provider. The preview and the
+  restart report where in
+  [`handoffTarget`](restart-handoff-template.md#where-the-successor-starts).
+  When that project's folder is gone too, both answer 404. A cold session's
+  automatic handoff does not do this, because nobody chose to change folders.
+- **The user is offered that handoff.** The error for a message refused this
+  way has a **Continue in main project** button. It opens the Handoff dialog,
+  as the session menu does. The dialog then names the deleted worktree, says
+  where the handoff starts and disables Fork. Servers
+  without the `deleted-worktree-handoff` capability get no button.
+- **Access goes by the worktree.** A limited user needs to be allowed to start
+  sessions in the worktree to resume, fork or clone its session, whoever
+  started it. A saved request for one is checked against the current grants
+  again before it starts, for the worktree as well as its project. Restart is
+  not open to them.
+
+`packages/server/src/routes/session-work-project.ts` opens the folder, or
+refuses, for all of these.
 
 ### Listing and choosing a repository's worktrees
 
@@ -353,8 +407,10 @@ For worktrees, `test/git/worktrees.test.ts` covers the check itself and
 `test/projects/project-worktree-links.test.ts` the remembered links, both on
 real repositories. `test/routes/folded-worktree-projects.test.ts` lists, reads
 and adds Claude, Codex and Antigravity worktree sessions through the whole app,
-`test/routes/worktree-session.test.ts` resumes, forks and restarts one, and
-`test/auth/project-creation-app.test.ts` covers limited users.
+and hands off all five providers' sessions from a deleted worktree;
+`test/routes/worktree-session.test.ts` resumes and continues one in every way,
+for sessions started by hand and by YA, before and after its worktree is
+deleted; and `test/auth/project-creation-app.test.ts` covers limited users.
 `test/routes/worktree-session-files.test.ts` opens files whose bytes differ
 between the two checkouts through every address, and refuses look-alikes.
 `WorktreeSessionFileLinks.test.tsx` covers the client's links and requests.

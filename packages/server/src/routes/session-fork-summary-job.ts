@@ -33,6 +33,8 @@ import {
 } from "../sessions/session-successor-titles.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import { forkSummarySource } from "../supervisor/fork-summary-source.js";
+import { copiedSessionLaunch } from "../supervisor/creation-worktree.js";
+import { successorWorktreeOwner } from "../supervisor/session-launch-folder.js";
 import type { SessionCopyResult } from "../supervisor/session-copy-types.js";
 import type { createSessionCreationRequests } from "./session-creation-requests.js";
 import type { resolveForkAfterBoundary } from "./session-fork-boundary.js";
@@ -64,6 +66,8 @@ export interface ForkSummaryRequest {
   providerName: ProviderName;
   sourceMessageId: string;
   sourceProjectPath: string;
+  /** The project `sourceProjectPath` was a worktree of when the job started. */
+  worktreeOwner: UrlProjectId | undefined;
   /** The source session's saved metadata when the job started. */
   metadata: SessionMetadata | undefined;
   boundary: Exclude<
@@ -125,6 +129,21 @@ export class ForkSummaryJob {
     }
   }
 
+  /** Both forks run where the source does, and stay its worktree's. */
+  private forkPlace() {
+    const { metadata, projectId, sourceProjectPath } = this.request;
+    return {
+      projectPath: sourceProjectPath,
+      worktreeOf: successorWorktreeOwner(
+        metadata,
+        projectId,
+        sourceProjectPath,
+      ),
+      worktreeOwner: this.request.worktreeOwner,
+      workingProjectId: inheritedWorkingProject(metadata, projectId),
+    };
+  }
+
   private throwIfCancelled(): void {
     if (this.request.signal.aborted) {
       throw new DOMException("Fork summary cancelled", "AbortError");
@@ -157,8 +176,7 @@ export class ForkSummaryJob {
   }
 
   private async forkGenerator(): Promise<SessionCopyResult> {
-    const { sessionId, projectId, providerName, metadata, signal } =
-      this.request;
+    const { sessionId, providerName, metadata, signal } = this.request;
     const generator = await this.deps.supervisor.forkSession({
       creation: {
         context: {
@@ -171,8 +189,7 @@ export class ForkSummaryJob {
         },
       },
       sessionId,
-      projectPath: this.request.sourceProjectPath,
-      workingProjectId: inheritedWorkingProject(metadata, projectId),
+      ...this.forkPlace(),
       providerName,
       title: GENERATOR_TITLE,
       ...inheritedSandboxSettings(metadata),
@@ -188,17 +205,21 @@ export class ForkSummaryJob {
     model: string | undefined,
   ): Promise<string> {
     const { boundary, providerName, signal } = this.request;
-    const generated = await this.deps.supervisor.generateSummary(providerName, {
-      purpose: "fork-after-summary",
-      strategy: "fork",
-      ...forkSummarySource(generator),
-      cwd: this.request.sourceProjectPath,
-      model,
-      afterTurnMessageId: boundary.retainedThroughMessageId,
-      afterTurnContext: boundary.retainedThroughContext,
-      instructions: this.request.instructions,
-      signal,
-    });
+    const generated = await this.deps.supervisor.generateSummary(
+      providerName,
+      {
+        purpose: "fork-after-summary",
+        strategy: "fork",
+        ...forkSummarySource(generator),
+        cwd: this.request.sourceProjectPath,
+        model,
+        afterTurnMessageId: boundary.retainedThroughMessageId,
+        afterTurnContext: boundary.retainedThroughContext,
+        instructions: this.request.instructions,
+        signal,
+      },
+      this.request.worktreeOwner,
+    );
     this.throwIfCancelled();
     return generated.text;
   }
@@ -222,8 +243,7 @@ export class ForkSummaryJob {
     summary: string,
     title: string,
   ): Promise<SessionCopyResult> {
-    const { sessionId, projectId, metadata, mode, boundary, signal } =
-      this.request;
+    const { sessionId, metadata, mode, boundary, signal } = this.request;
     this.targetTitle = title;
     const creation = this.request.targetCreation();
     const target = await this.deps.supervisor.forkSession({
@@ -244,8 +264,7 @@ export class ForkSummaryJob {
       launchSettings: generator.launchSettings,
       launchOverrides:
         mode !== undefined ? { permissionMode: mode } : undefined,
-      projectPath: this.request.sourceProjectPath,
-      workingProjectId: inheritedWorkingProject(metadata, projectId),
+      ...this.forkPlace(),
       providerName: this.request.providerName,
       ...(boundary.providerBoundary
         ? { boundary: boundary.providerBoundary }
@@ -293,6 +312,7 @@ export class ForkSummaryJob {
           yaModelId: model,
         }),
       },
+      copiedSessionLaunch(sessionMetadataService, target.sessionId),
     );
     const outcome = settleLaunch(launched, {
       whenQueued: "cancel",

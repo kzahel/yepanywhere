@@ -24,17 +24,20 @@ interface NewSessionDeliveryInputs {
 export function canStartNewSession({
   composerMuted,
   hasTextOrSpeech,
+  launchPending,
   options: { displayDefaultsPending, hasSelectedProviderModel },
   pendingFileCount,
   project: { canCreateDetached, isDetachedProject, projectPending },
   serverCapabilitiesPending,
 }: NewSessionDeliveryInputs & {
   composerMuted: boolean;
+  launchPending: boolean;
   pendingFileCount: number;
   serverCapabilitiesPending: boolean;
 }): boolean {
   return (
     (hasTextOrSpeech || pendingFileCount > 0 || composerMuted) &&
+    !launchPending &&
     !displayDefaultsPending &&
     hasSelectedProviderModel &&
     !projectPending &&

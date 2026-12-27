@@ -403,6 +403,8 @@ describe("send and queue failures", () => {
           finalError: handoff("Start a handoff session."),
           provider: "claude",
           routedSession: false,
+          worktreePath: undefined,
+          versionInfo: { current: "0.15.2" },
           path: "send",
           t,
         }),
@@ -418,6 +420,8 @@ describe("send and queue failures", () => {
           finalError: handoff("API error: 409 Conflict"),
           provider: "claude",
           routedSession: false,
+          worktreePath: undefined,
+          versionInfo: { current: "0.15.2" },
           path: "queue",
           t,
         }),
@@ -433,6 +437,8 @@ describe("send and queue failures", () => {
           finalError: handoff("Start a handoff session."),
           provider: "claude",
           routedSession: true,
+          worktreePath: undefined,
+          versionInfo: { current: "0.15.2" },
           path: "send",
           t,
         }),
@@ -452,6 +458,8 @@ describe("send and queue failures", () => {
             finalError: new Error("boom"),
             provider: "claude",
             routedSession: false,
+            worktreePath: undefined,
+            versionInfo: { current: "0.15.2" },
             path,
             t,
           }),
@@ -462,10 +470,48 @@ describe("send and queue failures", () => {
           finalError: handoff("Start a handoff session."),
           provider: "codex",
           routedSession: false,
+          worktreePath: undefined,
+          versionInfo: { current: "0.15.2" },
           path: "send",
           t,
         }),
       ).toMatchObject({ openHandoffDialog: false });
+    });
+
+    it("offers the main project only when a deleted worktree is why", () => {
+      const missing = Object.assign(new Error("gone"), {
+        status: 409,
+        reason: "project-folder-missing",
+      });
+      const offer = (
+        overrides: Partial<Parameters<typeof finalFailureNotice>[0]> = {},
+      ) =>
+        finalFailureNotice({
+          finalError: missing,
+          provider: "codex",
+          routedSession: false,
+          worktreePath: "/work/app-feature",
+          versionInfo: { current: "0.15.2" },
+          path: "send",
+          t,
+          ...overrides,
+        });
+      expect(offer()).toEqual({
+        openHandoffDialog: false,
+        offerMainProject: true,
+        message: "t:sessionSendFailed:gone",
+      });
+      for (const overrides of [
+        // A project's own folder has no main project to continue in.
+        { worktreePath: undefined },
+        { finalError: new Error("gone") },
+        { routedSession: true },
+        { versionInfo: { current: "0.15.1" } },
+      ])
+        expect(offer(overrides)).toEqual({
+          openHandoffDialog: false,
+          message: "t:sessionSendFailed:gone",
+        });
     });
   });
 });

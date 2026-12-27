@@ -1958,4 +1958,10 @@ export type {
   FleetInboxEvent,
 } from "./fleet-inbox.js";
 export type { InboxItem, InboxProviderRuntimeStatus } from "./inbox.js";
+export {
+  HANDOFF_TARGET_CHANGED,
+  isSameHandoffTarget,
+  isSessionHandoffTarget,
+  type SessionHandoffTarget,
+} from "./session-handoff-target.js";
 export { worktreeFolderName } from "./worktree-name.js";

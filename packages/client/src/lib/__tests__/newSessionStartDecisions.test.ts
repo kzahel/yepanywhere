@@ -40,6 +40,7 @@ const start = (input: Partial<StartInput> = {}) =>
     launchLimited: false,
     effectiveSandboxLevel: "none",
     hasLaunch: false,
+    launchPending: false,
     composerMuted: false,
     creatingTemplateProject: false,
     templateProjectBusy: false,

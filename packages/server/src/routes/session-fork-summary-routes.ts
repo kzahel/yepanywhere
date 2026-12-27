@@ -25,7 +25,7 @@ import type { createRestartSourceSessionLoader } from "./session-restart-source.
 import { resolveForkAfterBoundary } from "./session-fork-boundary.js";
 import { ForkSummaryJob } from "./session-fork-summary-job.js";
 import type { SessionProviderResolutionDeps } from "./session-provider-resolution.js";
-import { findSessionWorkProjectId } from "./session-folder-lookup.js";
+import { openSessionWorkProject } from "./session-work-project.js";
 
 /** What the fork-summary routes read from the sessions route deps. */
 export interface SessionForkSummaryRouteDeps
@@ -104,18 +104,15 @@ export function registerSessionForkSummaryRoutes(
       if (!isUrlProjectId(requestedProjectId)) {
         return c.json({ error: "Invalid project ID format" }, 400);
       }
-      const projectId = await findSessionWorkProjectId(
+      const work = await openSessionWorkProject(
         deps,
         sessionId,
         requestedProjectId,
       );
-      const project = await deps.scanner.getOrCreateProject(projectId);
-      if (!project) {
-        return c.json(
-          { error: "Project not found or path does not exist" },
-          404,
-        );
+      if ("refusal" in work) {
+        return c.json(work.refusal.body, work.refusal.status);
       }
+      const { projectId, project } = work;
 
       let body: {
         sourceMessageId?: unknown;
@@ -242,6 +239,7 @@ export function registerSessionForkSummaryRoutes(
           providerName,
           sourceMessageId,
           sourceProjectPath,
+          worktreeOwner: work.worktreeOwner,
           metadata: originalMetadata,
           boundary,
           displayObjectId: displayObject.id,

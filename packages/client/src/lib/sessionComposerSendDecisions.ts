@@ -11,6 +11,7 @@ import {
   type TurnEffort,
 } from "@yep-anywhere/shared";
 import {
+  isMissingFolderRefusal,
   isStaleSessionRedirect,
   requiresHandoffAfterClaudeResumeError,
 } from "../api/refusal";
@@ -430,21 +431,31 @@ export const CLAUDE_HANDOFF_REQUIRED_MESSAGE =
  * The notice after a send or queue finally fails: a resume that needs a
  * handoff offers the handoff dialog (unless the session is routed, which
  * cannot hand off yet) and explains; anything else is the path's generic
- * failure toast.
+ * failure toast. When the session's worktree was deleted, that toast also
+ * offers to continue in the main project.
  */
 export function finalFailureNotice({
   finalError,
   provider,
   routedSession,
+  worktreePath,
+  versionInfo,
   path,
   t,
 }: {
   finalError: unknown;
   provider: ProviderName | undefined;
   routedSession: boolean;
+  /** The worktree the session runs in, when it is listed under another folder. */
+  worktreePath: string | undefined;
+  versionInfo: ServerCapabilitySource | null | undefined;
   path: "send" | "queue";
   t: Translate;
-}): { openHandoffDialog: boolean; message: string } {
+}): {
+  openHandoffDialog: boolean;
+  offerMainProject?: true;
+  message: string;
+} {
   const errorMsg =
     finalError instanceof Error ? finalError.message : String(finalError);
   if (requiresHandoffAfterClaudeResumeError(finalError, provider)) {
@@ -459,6 +470,12 @@ export function finalFailureNotice({
   }
   return {
     openHandoffDialog: false,
+    ...(worktreePath &&
+    !routedSession &&
+    isMissingFolderRefusal(finalError) &&
+    serverHasCapability(versionInfo, SERVER_CAPABILITIES.deletedWorktreeHandoff)
+      ? { offerMainProject: true }
+      : {}),
     message: t(path === "send" ? "sessionSendFailed" : "sessionQueueFailed", {
       message: errorMsg,
     }),

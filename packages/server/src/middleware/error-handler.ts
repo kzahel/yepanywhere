@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { lostWorktree } from "../core-api/worktree-target.js";
 import { getLogger } from "../logging/logger.js";
 import { RouterUnavailable } from "../services/AgentAuthRouter.js";
 import { ProviderMemoryCapacityError } from "../sdk/providers/provider-memory-budget.mjs";
@@ -74,6 +75,9 @@ export function structuredErrorHandler(error: Error, c: Context): Response {
     );
     return c.json({ error: error.message }, 409);
   }
+  const lost = lostWorktree(error);
+  // Nothing was launched, and the message says why.
+  if (lost) return c.json({ error: lost.message, code: lost.code }, 409);
   if (error instanceof HTTPException) {
     return error.getResponse();
   }

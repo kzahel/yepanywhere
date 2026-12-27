@@ -1,3 +1,4 @@
+import { lostWorktree } from "../core-api/worktree-target.js";
 import type { EffectiveSessionLaunchSettingsValue } from "../metadata/index.js";
 import type {
   ProviderForkResult,
@@ -29,6 +30,10 @@ export interface SessionCopyOptions {
   initialPrompt?: string;
   creation?: NonNullable<SessionLaunchOptions["creation"]>;
   projectPath: string;
+  /** The project whose worktree `projectPath` is, for a copy that stays there. */
+  worktreeOf?: UrlProjectId;
+  /** As `worktreeOf`, also when only a link said so; checked, never filed. */
+  worktreeOwner?: UrlProjectId;
   /** Project to list the copy under; also saves its record at any level. */
   workingProjectId?: UrlProjectId;
   providerName?: ProviderName;
@@ -53,6 +58,7 @@ export class ForkSettingsPersistenceError extends Error {
   ) {
     super(message, { cause });
     this.name = "ForkSettingsPersistenceError";
-    this.status = cause instanceof RouterUnavailable ? 409 : 500;
+    this.status =
+      cause instanceof RouterUnavailable || lostWorktree(cause) ? 409 : 500;
   }
 }

@@ -307,7 +307,7 @@ export function SessionPageModals({
           onRestarted={(result, options) => {
             setShowHandoffModal(false);
             showToast(t("sessionHandoffStarted"), "success");
-            const handoffUrl = `${basePath}/projects/${projectId}/sessions/${result.sessionId}`;
+            const handoffUrl = `${basePath}/projects/${result.projectId ?? projectId}/sessions/${result.sessionId}`;
             const handoffHref = toBrowserAppHref(handoffUrl);
             if (options?.targetWindow && !options.targetWindow.closed) {
               options.targetWindow.location.href = handoffHref;

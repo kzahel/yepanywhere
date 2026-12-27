@@ -424,11 +424,20 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
       finalError,
       provider: effectiveProvider,
       routedSession,
+      worktreePath: session?.worktreePath,
+      versionInfo,
       path,
       t,
     });
     if (notice.openHandoffDialog) setShowHandoffModal(true);
-    showToast(notice.message, "error");
+    showToast(
+      notice.message,
+      "error",
+      notice.offerMainProject && {
+        label: t("sessionContinueInMainProject"),
+        onClick: () => setShowHandoffModal(true),
+      },
+    );
   };
 
   /** Shows the message as sending and puts the session in its turn. */

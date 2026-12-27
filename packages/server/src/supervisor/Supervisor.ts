@@ -14,6 +14,7 @@ import {
   type ProviderRuntimeStatus,
   type RecapMode,
   type SyntheticSessionBoundaryCommand,
+  type UrlProjectId,
 } from "@yep-anywhere/shared";
 import { DEFAULT_IDLE_TIMEOUT_MS } from "../defaults.js";
 import { getLogger } from "../logging/logger.js";
@@ -878,8 +879,9 @@ export class Supervisor {
   generateSummary(
     providerName: ProviderName | undefined,
     request: SummaryGenerationRequest<string>,
+    worktreeOwner?: UrlProjectId,
   ): Promise<SummaryGenerationResult> {
-    return this.copies.generateSummary(providerName, request);
+    return this.copies.generateSummary(providerName, request, worktreeOwner);
   }
 
   /**

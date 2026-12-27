@@ -87,6 +87,11 @@ export interface NewSessionLaunch {
   startLabel?: string;
   startingLabel?: string;
   /**
+   * Hold the start while the launch still learns what it would do. The
+   * composer stays editable, and nothing typed in it is lost.
+   */
+  startPending?: boolean;
+  /**
    * Withhold the provider and model pickers. A fork continues an existing
    * provider transcript, so changing either would not be a fork; offering
    * the choice would only invite a request the server refuses.
@@ -766,6 +771,7 @@ export async function startNewSession(
     launchLimited: deps.launchLock.limited,
     effectiveSandboxLevel: deps.effectiveSandboxLevel,
     hasLaunch: Boolean(launch),
+    launchPending: launch?.startPending === true,
     composerMuted: deps.composerMuted,
     creatingTemplateProject: deps.creatingTemplateProject,
     templateProjectBusy: deps.templateProjectBusy,

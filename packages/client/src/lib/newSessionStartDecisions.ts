@@ -78,6 +78,8 @@ export function planNewSessionStart(input: {
   launchLimited: boolean;
   effectiveSandboxLevel: SessionSandboxLevel;
   hasLaunch: boolean;
+  /** The launch does not yet know what it would do. */
+  launchPending: boolean;
   composerMuted: boolean;
   creatingTemplateProject: boolean;
   templateProjectBusy: boolean;
@@ -107,6 +109,7 @@ export function planNewSessionStart(input: {
     input.creatingTemplateProject ||
     input.templateProjectBusy ||
     input.isStarting ||
+    input.launchPending ||
     input.displayDefaultsPending ||
     !input.hasSelectedProviderModel ||
     input.projectPending ||

@@ -710,6 +710,7 @@ export function NewSessionForm({
   const canStart = canStartNewSession({
     composerMuted,
     hasTextOrSpeech,
+    launchPending: launch?.startPending === true,
     options: newSessionOptions,
     pendingFileCount,
     project: projectState,

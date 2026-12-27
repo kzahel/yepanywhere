@@ -77,7 +77,7 @@ import type { UserUsageService } from "../auth/UserUsageService.js";
 import type { EventBus } from "../watcher/index.js";
 import { resolveExistingSessionIdentity } from "./session-existing-identity.js";
 import type { SessionReaderFactory } from "../sessions/types.js";
-import { findSessionWorkProjectId } from "./session-folder-lookup.js";
+import { openSessionWorkProject } from "./session-work-project.js";
 import {
   filedProjectId,
   listedProjectId,
@@ -553,13 +553,13 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
   // other scheduler hooks this module calls.
   deps.projectQueueScheduler?.setYaCommandRunner?.({
     run: async ({ sessionId, command, commandText, ...item }) => {
-      const projectId = await findSessionWorkProjectId(
+      const work = await openSessionWorkProject(
         deps,
         sessionId,
         item.projectId,
       );
-      const project = await deps.scanner.getOrCreateProject(projectId);
-      if (!project) throw new Error("Project not found");
+      if ("refusal" in work) throw new Error(work.refusal.body.error);
+      const { projectId, project } = work;
       // The queue refused an unreadable argument when the item was queued,
       // edited, or loaded; the scheduler hands over only commands that read.
       const reading = readQueuedYaCommand(command);
@@ -602,15 +602,15 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     if (!isUrlProjectId(requestedProjectId)) {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
-    const projectId = await findSessionWorkProjectId(
+    const work = await openSessionWorkProject(
       deps,
       sessionId,
       requestedProjectId,
     );
-    const project = await deps.scanner.getOrCreateProject(projectId);
-    if (!project) {
-      return c.json({ error: "Project not found or path does not exist" }, 404);
+    if ("refusal" in work) {
+      return c.json(work.refusal.body, work.refusal.status);
     }
+    const { projectId, project } = work;
     let body: unknown;
     try {
       body = await c.req.json<unknown>();
@@ -653,18 +653,15 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       if (!deps.clearloopService) {
         return c.json({ error: "clearloop is not available" }, 404);
       }
-      const projectId = await findSessionWorkProjectId(
+      const work = await openSessionWorkProject(
         deps,
         sessionId,
         requestedProjectId,
       );
-      const project = await deps.scanner.getOrCreateProject(projectId);
-      if (!project) {
-        return c.json(
-          { error: "Project not found or path does not exist" },
-          404,
-        );
+      if ("refusal" in work) {
+        return c.json(work.refusal.body, work.refusal.status);
       }
+      const { projectId, project } = work;
       let body: unknown;
       try {
         body = await c.req.json<unknown>();

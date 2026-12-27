@@ -1,14 +1,20 @@
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { toUrlProjectId, type YaSessionId } from "@yep-anywhere/shared";
+import {
+  parseNativeSessionId,
+  toUrlProjectId,
+  type YaSessionId,
+} from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectMetadataService } from "../../src/metadata/ProjectMetadataService.js";
 import { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
 import { claudeCwdProjectDirectory } from "../../src/projects/claude-project-directory.js";
+import { CodexProvider } from "../../src/sdk/providers/codex.js";
 import { RecentsService } from "../../src/recents/index.js";
 import { PublicShareService } from "../../src/services/PublicShareService.js";
 import { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
+import { resolveNativeSessionRef } from "../../src/sessions/SessionIdentityStore.js";
 import { DiscoverySqliteService } from "../../src/storage/discovery-sqlite.js";
 import { createApp } from "../setup/create-app.js";
 import { writeAntigravitySummaries } from "../utils/antigravity-store.js";
@@ -17,6 +23,7 @@ import {
   createRepository,
   git,
 } from "../utils/git-worktree-fixture.js";
+import { seedSavedMetadata } from "../utils/session-metadata-database.js";
 
 /**
  * Sessions a user started in a linked git worktree outside YA, through the
@@ -26,6 +33,8 @@ const CLAUDE_MAIN = "11111111-1111-4111-8111-111111111111";
 const CLAUDE_TREE = "22222222-2222-4222-8222-222222222222";
 const CODEX_TREE = "33333333-3333-4333-8333-333333333333";
 const AGY_TREE = "44444444-4444-4444-8444-444444444444";
+const GROK_TREE = "55555555-5555-4555-8555-555555555555";
+const PI_TREE = "66666666-6666-4666-8666-666666666666";
 const IN_TREE = [CLAUDE_TREE, CODEX_TREE, AGY_TREE];
 
 let root: string;
@@ -94,8 +103,72 @@ async function writeCodex(
   );
 }
 
+async function writeGrok(sessionId: string, cwd: string) {
+  const dir = join(root, "grok", encodeURIComponent(cwd), sessionId);
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    join(dir, "summary.json"),
+    JSON.stringify({
+      info: { id: sessionId, cwd },
+      created_at: "2026-11-01T00:00:00Z",
+      updated_at: "2026-11-01T00:00:01Z",
+      generated_title: "grok work",
+      num_messages: 1,
+      current_model_id: "grok-build",
+    }),
+  );
+  await writeFile(
+    join(dir, "updates.jsonl"),
+    `${JSON.stringify({
+      timestamp: 1793491200,
+      method: "session/update",
+      params: {
+        sessionId,
+        update: {
+          sessionUpdate: "user_message_chunk",
+          content: { type: "text", text: `asked in ${cwd}` },
+        },
+      },
+    })}\n`,
+  );
+}
+
+async function writePi(sessionId: string, cwd: string) {
+  const dir = join(root, "pi", "--fixture--");
+  await mkdir(dir, { recursive: true });
+  const timestamp = "2026-11-01T00:00:00.000Z";
+  await writeFile(
+    join(dir, `2026-11-01T00-00-00-000Z_${sessionId}.jsonl`),
+    `${[
+      { type: "session", version: 3, id: sessionId, cwd, timestamp },
+      {
+        type: "message",
+        id: "user",
+        parentId: null,
+        timestamp,
+        message: { role: "user", content: `asked in ${cwd}` },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join("\n")}\n`,
+  );
+}
+
 async function writeAntigravity(sessionId: string, cwd: string) {
   const store = join(root, "agy", "antigravity-cli");
+  const logs = join(store, "brain", sessionId, ".system_generated", "logs");
+  await mkdir(logs, { recursive: true });
+  await writeFile(
+    join(logs, "transcript_full.jsonl"),
+    `${JSON.stringify({
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-11-01T00:00:00Z",
+      content: `<USER_REQUEST>\nasked in ${cwd}\n</USER_REQUEST>`,
+    })}\n`,
+  );
   await writeAntigravitySummaries(store, [
     { id: sessionId, cwd, title: "agy work", stepCount: 2 },
   ]);
@@ -106,7 +179,12 @@ async function writeAntigravity(sessionId: string, cwd: string) {
 }
 
 /** A server on this fixture's data directory; one that is running is stopped. */
-async function startServer() {
+async function startServer(
+  options: Pick<
+    Parameters<typeof createApp>[0],
+    "provider" | "getCatalogFamilies"
+  > = {},
+) {
   await stop?.();
   const dataDir = join(root, "data");
   const storage = new DiscoverySqliteService({
@@ -137,7 +215,10 @@ async function startServer() {
       "antigravity-cli",
       "conversations",
     ),
+    grokSessionsDir: join(root, "grok"),
+    piSessionsDir: join(root, "pi"),
     getCatalogFamilies: () => ["claude", "codex", "antigravity"],
+    ...options,
     sessionMetadataService: metadata,
     projectMetadataService: projects,
     recentsService: recents,
@@ -377,6 +458,148 @@ it("sends an address saved under a worktree to its project, and opens a session 
   await git(main, "worktree", "remove", worktree);
   server = await startServer();
   await followsOldAddress();
+});
+
+const TREE_SESSIONS = {
+  claude: { id: CLAUDE_TREE, write: writeClaude },
+  codex: { id: CODEX_TREE, write: writeCodex },
+  antigravity: { id: AGY_TREE, write: writeAntigravity },
+  grok: { id: GROK_TREE, write: writeGrok },
+  pi: { id: PI_TREE, write: writePi },
+};
+
+describe.each(["by hand", "by YA"])(
+  "a session started %s in a worktree that was deleted",
+  (startedBy) => {
+    it.each(Object.keys(TREE_SESSIONS) as Array<keyof typeof TREE_SESSIONS>)(
+      "hands off from %s to the main project",
+      async (family) => {
+        const { id, write } = TREE_SESSIONS[family];
+        await Promise.all([
+          writeClaude(CLAUDE_MAIN, main),
+          write(id, worktree),
+        ]);
+        const getCatalogFamilies = () => ["claude", family] as const;
+        server = await startServer({ getCatalogFamilies });
+        const mainId = toUrlProjectId(main);
+        // A provider's catalog names its projects a list later than a scan.
+        await vi.waitFor(discover);
+        expect(filing(await listSessions(main))).toEqual({
+          ...underMain([CLAUDE_MAIN]),
+          ...underMain([id], worktree),
+        });
+        if (startedBy === "by YA")
+          await seedSavedMetadata(server.metadata, id, {
+            ...server.metadata.getMetadata(id),
+            workingProjectId: mainId,
+            worktreePath: worktree,
+          });
+        await git(main, "worktree", "remove", worktree);
+        server = await startServer({ getCatalogFamilies });
+        const start = vi
+          .spyOn(server.supervisor, "startSession")
+          .mockResolvedValue({ error: "queue_full", maxQueueSize: 0 });
+
+        const path = `/api/projects/${mainId}/sessions/${id}/restart`;
+        const preview = await server.read<{
+          handoff: string;
+          handoffTarget: object;
+        }>(`${path}/handoff`);
+        expect(preview.handoffTarget).toEqual({
+          projectId: mainId,
+          path: main,
+          deletedWorktreePath: worktree,
+        });
+        expect(preview.handoff).toContain(`asked in ${worktree}`);
+
+        await server.request(path, {});
+        expect(start).toHaveBeenCalledOnce();
+        const [folder, message, , settings, options] = start.mock.calls[0]!;
+        expect(folder).toBe(main);
+        expect(message.text).toBe(preview.handoff);
+        expect(settings?.providerName).toBe(family);
+        expect(options).not.toHaveProperty("worktreePath");
+      },
+    );
+  },
+);
+
+it("forks, clones and restarts a Codex session YA started in a worktree in that worktree", async () => {
+  await writeCodex(CODEX_TREE, worktree);
+  const provider = new CodexProvider();
+  vi.spyOn(provider, "isInstalled").mockResolvedValue(true);
+  vi.spyOn(provider, "isAuthenticated").mockResolvedValue(true);
+  let forks = 0;
+  const forkSession = vi
+    .spyOn(provider, "forkSession")
+    .mockImplementation(async ({ cwd }) => {
+      const id = `77777777-7777-4777-8777-77777777777${forks++}`;
+      await writeCodex(id, cwd);
+      return {
+        nativeSessionId: parseNativeSessionId(id),
+        native: await resolveNativeSessionRef(
+          "codex",
+          join(root, "codex"),
+          parseNativeSessionId(id),
+        ),
+        filePath: join(
+          root,
+          "codex/2026/11/01",
+          `rollout-2026-11-01T00-00-00-${id}.jsonl`,
+        ),
+        transcriptProjectId: toUrlProjectId(cwd),
+      };
+    });
+  const startSession = vi
+    .spyOn(provider, "startSession")
+    .mockRejectedValue(new Error("not started in this test"));
+  server = await startServer({ provider });
+  const mainId = toUrlProjectId(main);
+  await listSessions(main);
+  await seedSavedMetadata(server.metadata, CODEX_TREE, {
+    ...server.metadata.getMetadata(CODEX_TREE),
+    workingProjectId: mainId,
+    worktreePath: worktree,
+  });
+
+  for (const [action, body] of [
+    ["fork", {}],
+    ["clone", { provider: "codex" }],
+    ["restart", { restartMode: "fork" }],
+  ] as const) {
+    startSession.mockClear();
+    const response = await server.request(
+      `/api/projects/${mainId}/sessions/${CODEX_TREE}/${action}`,
+      body,
+    );
+    const { sessionId } = (await response.json()) as { sessionId: string };
+    expect(forkSession.mock.lastCall?.[0]).toMatchObject({ cwd: worktree });
+    expect(server.metadata.getMetadata(sessionId), action).toMatchObject({
+      workingProjectId: mainId,
+      worktreePath: worktree,
+    });
+    if (action !== "restart") {
+      expect(response.status).toBe(200);
+      const resumed = await server.request(
+        `/api/projects/${mainId}/sessions/${sessionId}/resume`,
+        { message: "go on" },
+      );
+      expect(await resumed.text()).toContain("not started in this test");
+    }
+    expect(startSession.mock.lastCall?.[0], action).toMatchObject({
+      cwd: worktree,
+      resumeSessionId: expect.stringMatching(/^77777777/),
+    });
+    const detail = await server.read<{
+      session: ListedSession;
+      messages: unknown[];
+    }>(`/api/projects/${mainId}/sessions/${sessionId}`);
+    expect(detail.session).toMatchObject({
+      projectId: mainId,
+      worktreePath: worktree,
+    });
+    expect(JSON.stringify(detail.messages)).toContain(`asked in ${worktree}`);
+  }
 });
 
 it("keeps recent visits to a worktree's session, under either address", async () => {

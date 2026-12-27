@@ -5206,6 +5206,7 @@ describe("Sessions metadata route", () => {
         sandboxNetworkFirewall: false,
         sandboxStateKey: "project-sandbox",
       }),
+      { authorizeResume: expect.any(Function) },
     );
     expect(setSessionSandbox).toHaveBeenCalledWith("sess-fork", {
       level: "project-write",
@@ -6157,6 +6158,7 @@ describe("Sessions metadata route", () => {
         currentTitle: "old noisy title",
         lengthTarget: 132,
       }),
+      undefined,
     );
     // Creation admission records the generator's title, archiving,
     // source, provider, model and preferences.
@@ -6248,6 +6250,7 @@ describe("Sessions metadata route", () => {
     expect(generateSummary).toHaveBeenCalledWith(
       "codex",
       expect.objectContaining({ purpose: "session-retitle" }),
+      undefined,
     );
     const [forkCallOrder] = forkSession.mock.invocationCallOrder;
     assert.ok(forkCallOrder !== undefined);
@@ -6445,6 +6448,7 @@ describe("Sessions metadata route", () => {
         instructions: "focus on verification and next action",
         sessionSandbox,
       }),
+      undefined,
     );
     expect(forkSession).toHaveBeenNthCalledWith(
       2,
@@ -6478,6 +6482,7 @@ describe("Sessions metadata route", () => {
         sandboxLevel: "project-write",
         sandboxStateKey: "project-sandbox",
       }),
+      { authorizeResume: expect.any(Function) },
     );
     // Both copies record their sandboxes, told the project they are listed
     // under; the route records the target's started sandbox.
@@ -6663,6 +6668,7 @@ describe("Sessions metadata route", () => {
         afterTurnMessageId: "compact-summary",
         afterTurnContext: "Provider compact summary text.",
       }),
+      undefined,
     );
     expect(forkSession).toHaveBeenNthCalledWith(
       2,
@@ -6713,6 +6719,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(),
         getProvider: vi.fn(() => "claude"),
         getTranscriptDisplayObjects: vi.fn(() => []),
         forkLineageRoot: vi.fn((id: string) => id),
@@ -6772,6 +6779,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(),
         getProvider: vi.fn(() => "codex"),
         getTranscriptDisplayObjects: vi.fn(() => []),
         forkLineageRoot: vi.fn((id: string) => id),
@@ -6838,6 +6846,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(),
         getProvider: vi.fn(() => "claude"),
         getTranscriptDisplayObjects: vi.fn(() => []),
         forkLineageRoot: vi.fn((id: string) => id),
@@ -6894,6 +6903,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(),
         getProvider: vi.fn(() => "claude"),
         getTranscriptDisplayObjects: vi.fn(() => []),
         forkLineageRoot: vi.fn((id: string) => id),

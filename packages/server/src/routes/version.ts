@@ -519,6 +519,7 @@ const BASE_CAPABILITIES: string[] = [
   SERVER_CAPABILITIES.providerSteerNowDefaults.name,
   SERVER_CAPABILITIES.queuedSessionCompaction.name,
   SERVER_CAPABILITIES.taskBoundary.name,
+  SERVER_CAPABILITIES.deletedWorktreeHandoff.name,
   SERVER_CAPABILITIES.sessionCreationAdmission.name,
   SERVER_CAPABILITIES.stagedSessionCreation.name,
   SERVER_CAPABILITIES.claudeTextCreation.name,

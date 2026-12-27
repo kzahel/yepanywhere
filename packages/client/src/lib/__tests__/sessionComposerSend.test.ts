@@ -29,8 +29,10 @@ function openSend({
   stopped = false,
   current = "0.15.2",
   leftPage = false,
+  worktreePath = undefined as string | undefined,
 } = {}) {
   const spies = {
+    setShowHandoffModal: vi.fn(),
     handleCustomCommand: vi.fn(() => true),
     navigate: vi.fn(),
     removePendingMessage: vi.fn(),
@@ -68,6 +70,7 @@ function openSend({
     processState: busy ? "in-turn" : "idle",
     projectId: "project",
     rememberSentSubmission: vi.fn(),
+    session: { worktreePath },
     sessionId: "session",
     setComposerAttachments: vi.fn(),
     setCorrectionDraft: vi.fn(),
@@ -261,4 +264,22 @@ it("follows a restarted process: adopts its id and reconnects the stream", async
   });
   expect(session.reconnectStream).toHaveBeenCalledOnce();
   expect(session.setIsCompacting).toHaveBeenCalledWith(true);
+});
+
+it("offers the main project when a send finds the session's worktree deleted", async () => {
+  const session = openSend({ stopped: true, worktreePath: "/app-feature" });
+  resumeSession.mockRejectedValue(
+    Object.assign(refused(409, "gone"), { reason: "project-folder-missing" }),
+  );
+  await expect(session.send.handleSend("go on")).resolves.toBe(false);
+  // The message stays in the composer while the user decides.
+  expect(session.restoreFromStorage).toHaveBeenCalledOnce();
+  expect(session.setShowHandoffModal).not.toHaveBeenCalled();
+  expect(session.showToast).toHaveBeenCalledExactlyOnceWith(
+    "sessionSendFailed",
+    "error",
+    { label: "sessionContinueInMainProject", onClick: expect.any(Function) },
+  );
+  session.showToast.mock.lastCall?.[2]?.onClick();
+  expect(session.setShowHandoffModal).toHaveBeenCalledWith(true);
 });

@@ -54,6 +54,7 @@ import {
   type QueueFullResponse,
   type SessionLaunchOptions,
 } from "./session-launch-contract.js";
+import { authorizeInWorktree } from "./creation-worktree.js";
 import {
   newSessionSandboxOptions,
   type SessionSandboxHost,
@@ -221,7 +222,12 @@ export class SavedCreationDispatcher {
         return store.admit({
           requestId,
           context: creation.context,
-          request: { ...request, attachments },
+          // Outside the fingerprint above: a retry may find its link gone.
+          request: {
+            ...request,
+            worktreeOwner: launchOptions.worktreeOwner,
+            attachments,
+          },
         });
       },
     );
@@ -230,7 +236,10 @@ export class SavedCreationDispatcher {
       if (this.isAtCreationCapacity() && this.pendingCreationStarts < 16) {
         const preemptable = this.host.findPreemptableWorker();
         if (preemptable) {
-          await creation.authorize(saved);
+          await authorizeInWorktree(
+            this.host.sessionMetadataService,
+            creation.authorize,
+          )(saved);
           store.assertCurrent(saved.attempt);
           await this.host.preemptWorker(preemptable);
         }
@@ -488,9 +497,13 @@ export class SavedCreationDispatcher {
 
   async dispatchSavedSession(
     fence: CreationAttemptFence,
-    authorize: AuthorizeSessionCreation,
+    authorizeCaller: AuthorizeSessionCreation,
   ): Promise<Process> {
     const store = this.host.sessionMetadataService!.creations;
+    const authorize = authorizeInWorktree(
+      this.host.sessionMetadataService,
+      authorizeCaller,
+    );
     return this.runCreationAttempt(fence, async (saved, beginDispatch) => {
       const request = saved.request;
       if (!request?.launch || !saved.initialInputId)

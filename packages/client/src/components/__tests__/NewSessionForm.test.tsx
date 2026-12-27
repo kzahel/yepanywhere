@@ -38,6 +38,7 @@ import {
   WebSocketCloseError,
 } from "../../lib/connection/types";
 import { NewSessionForm } from "../NewSessionForm";
+import { RestartSessionModal } from "../RestartSessionModal";
 import draftStyles from "../SpeechDraftField.module.css";
 
 const {
@@ -50,6 +51,8 @@ const {
   mockCreateSession,
   mockCreateDetachedSession,
   mockQueueMessage,
+  mockGetRestartHandoff,
+  mockRestartSession,
   mockCreateProjectQueueItem,
   mockReportProjectQueueCollectionSnapshot,
   mockAddProject,
@@ -92,6 +95,8 @@ const {
   mockCreateSession: vi.fn(),
   mockCreateDetachedSession: vi.fn(),
   mockQueueMessage: vi.fn(),
+  mockGetRestartHandoff: vi.fn(),
+  mockRestartSession: vi.fn(),
   mockCreateProjectQueueItem: vi.fn(),
   mockReportProjectQueueCollectionSnapshot: vi.fn(),
   mockAddProject: vi.fn(),
@@ -390,6 +395,8 @@ vi.mock("../../api/client", () => ({
     createSession: mockCreateSession,
     queueMessage: mockQueueMessage,
     createProjectQueueItem: mockCreateProjectQueueItem,
+    getRestartHandoff: mockGetRestartHandoff,
+    restartSession: mockRestartSession,
   },
 }));
 
@@ -1548,6 +1555,122 @@ describe("NewSessionForm", () => {
     await waitFor(() =>
       expect(composer.value).toBe("Prepared handoff\n\nand also this"),
     );
+  });
+
+  describe("a handoff whose preview is still loading", () => {
+    const previewed = {
+      projectId: toUrlProjectId("/work/app"),
+      path: "/work/app",
+      deletedWorktreePath: "/work/app-feature",
+    };
+
+    /** The real dialog around the real form, with the preview unanswered. */
+    function openHandoff() {
+      let answer = (_preview: object) => {};
+      let fail = (_error: Error) => {};
+      mockGetRestartHandoff.mockReturnValueOnce(
+        new Promise((resolve, reject) => {
+          answer = resolve;
+          fail = reject;
+        }),
+      );
+      mockRestartSession.mockResolvedValue({ sessionId: "successor" });
+      const onRestarted = vi.fn();
+      render(
+        <RestartSessionModal
+          projectId="project-1"
+          sessionId="session-1"
+          project={chooserProjects[0]}
+          provider="claude"
+          onRestarted={onRestarted}
+          onClose={vi.fn()}
+        />,
+      );
+      const composer = document.querySelector<HTMLTextAreaElement>(
+        "textarea[data-new-session-form-textarea]",
+      );
+      const start = document.querySelector<HTMLButtonElement>(
+        "button[data-new-session-submit-button]",
+      );
+      if (!composer || !start) throw new Error("expected the handoff form");
+      const type = (value: string) =>
+        fireEvent.change(composer, { target: { value } });
+      return { composer, start, type, answer, fail, onRestarted };
+    }
+
+    /** Both ways to start; Enter reaches the start with the button disabled. */
+    async function tryToStart(form: ReturnType<typeof openHandoff>) {
+      expect(form.start.disabled).toBe(true);
+      await act(async () => {
+        fireEvent.click(form.start);
+        fireEvent.keyDown(form.composer, { key: "Enter", ctrlKey: true });
+        fireEvent.keyDown(form.composer, { key: "Enter" });
+      });
+      expect(mockRestartSession).not.toHaveBeenCalled();
+    }
+
+    beforeEach(() => {
+      mockGetRestartHandoff.mockReset();
+      mockRestartSession.mockReset();
+    });
+
+    it.each([
+      { server: "names its folder", handoffTarget: previewed },
+      { server: "is too old to name a folder", handoffTarget: undefined },
+    ])(
+      "starts only once the preview is there, when the server $server",
+      async ({ handoffTarget }) => {
+        const form = openHandoff();
+        form.type("and also this");
+        await tryToStart(form);
+        // Typing goes on while the start is held.
+        expect(form.composer.disabled || form.composer.readOnly).toBe(false);
+        expect(form.composer.value).toBe("and also this");
+        form.type("and also this, please");
+
+        await act(async () => {
+          form.answer({ handoff: "Prepared handoff", handoffTarget });
+        });
+        await waitFor(() => expect(form.start.disabled).toBe(false));
+        fireEvent.click(form.start);
+        await waitFor(() => expect(form.onRestarted).toHaveBeenCalled());
+        expect(mockRestartSession).toHaveBeenCalledExactlyOnceWith(
+          "project-1",
+          "session-1",
+          expect.objectContaining({
+            handoffText: "Prepared handoff\n\nand also this, please",
+            expectedHandoffTarget: handoffTarget,
+          }),
+        );
+      },
+    );
+
+    it("holds the start after a failed preview until another one loads", async () => {
+      const form = openHandoff();
+      form.type("my own handoff");
+      await act(async () => form.fail(new Error("no connection")));
+      expect(screen.getByText("no connection")).toBeTruthy();
+      await tryToStart(form);
+
+      mockGetRestartHandoff.mockResolvedValueOnce({
+        handoff: "Prepared handoff",
+        handoffTarget: previewed,
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: "sessionRestartPreviewRetry" }),
+      );
+      await waitFor(() => expect(form.start.disabled).toBe(false));
+      expect(screen.queryByText("no connection")).toBeNull();
+      expect(form.composer.value).toBe("Prepared handoff\n\nmy own handoff");
+      fireEvent.click(form.start);
+      await waitFor(() =>
+        expect(mockRestartSession).toHaveBeenCalledExactlyOnceWith(
+          "project-1",
+          "session-1",
+          expect.objectContaining({ expectedHandoffTarget: previewed }),
+        ),
+      );
+    });
   });
 
   it("does not add a separator after a seed that already ends in whitespace", async () => {

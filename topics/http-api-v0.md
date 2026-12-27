@@ -924,8 +924,9 @@ launch socket or a loopback URL), and sends every other path as given.
   `failure.code: "worktree_unavailable"`. The check is against the project the
   session was created in, so moving a session to another project does not stop
   it. A session made by `/clear` after such a move is refused, because its
-  worktree was never one of the project it was created in. A fork or handoff
-  starts in the project's folder.
+  worktree was never one of the project it was created in. A fork, clone or
+  restart made in the app
+  [stays in the worktree](project-paths.md#continuing-a-worktrees-session).
 - **Schedules** do not accept `worktreePath`: a worktree seldom outlives the
   schedule.
 

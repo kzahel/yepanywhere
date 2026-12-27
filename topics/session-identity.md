@@ -748,7 +748,9 @@ it is
 [listed under the worktree's project](project-paths.md#a-worktrees-sessions-are-listed-under-its-project).
 Nothing is saved for that: a request names the listed project, and the stored
 folder of a session's transcript names the worktree. Its forks, clones and
-restarts run there too. Moved to another project, it follows the rules above.
+restarts run there too, as do those of a session YA created there
+([continuing a worktree's session](project-paths.md#continuing-a-worktrees-session)).
+Moved to another project, it follows the rules above.
 
 Every resume, wake and reactivation follows this rule, in the app and in HTTP
 API v0. The saved project does not change, so the session stays listed where
@@ -781,8 +783,10 @@ started in. That successor saves the first two facts, for its own folder, and
 no `worktreePath`. `/clear` in a worktree session declares the worktree again.
 
 A sandboxed session runs in the folder its sandbox record names, and counts
-under its `workingProjectId` like any other. A fork or clone follows its
-source's transcript, saves no `worktreePath` and runs in the project's folder.
+under its `workingProjectId` like any other. A fork, clone or restart of a
+session created in a worktree saves the same three facts, unless the source was
+moved to another project: it then follows its source's transcript, saves no
+`worktreePath` and runs in that project's folder.
 A Claude session that entered a worktree by itself has no `worktreePath` and
 keeps the [deleted worktree](#claude-transcript-relocation) rule.
 

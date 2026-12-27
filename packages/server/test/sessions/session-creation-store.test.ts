@@ -1160,6 +1160,16 @@ it("splits a worktree session's native project from the project that owns it", a
     });
     expect(elsewhere.request).not.toHaveProperty("worktreePath");
   }
+  // The owner is kept for the checks before the launch and files nothing. A
+  // retry that finds the link gone, or another one, is the same request.
+  const linked = admit("linked-worktree", { worktreeOwner: owner });
+  expect(linked.request).toMatchObject({ worktreeOwner: owner });
+  expect(place(linked.sessionId)).toMatchObject({ worktree: undefined });
+  for (const worktreeOwner of [undefined, toUrlProjectId(worktree)]) {
+    const retried = admit("linked-worktree", { worktreeOwner });
+    expect(retried.sessionId).toBe(linked.sessionId);
+    expect(retried.request?.worktreeOwner).toBe(owner);
+  }
   expect(() =>
     admit("other-worktree", { worktreePath: "/fixture/another" }),
   ).toThrow("Invalid saved creation worktree");

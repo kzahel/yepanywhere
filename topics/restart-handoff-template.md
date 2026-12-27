@@ -31,6 +31,47 @@ apply. Provider-neutral policy—including permission mode and sandbox
 ownership—continues across the handoff unless the request supplies a valid
 override.
 
+## Where the successor starts
+
+A handoff starts in the folder its source works in: the project's, a
+[worktree](project-paths.md#continuing-a-worktrees-session) or a sandbox's. If
+that is a worktree that was deleted, it starts in the project the source is
+listed under instead. The client does not choose. `GET .../restart/handoff` and a handoff
+`POST .../restart` both report the choice:
+
+```ts
+handoffTarget: {
+  projectId: string; // the project the successor is listed under
+  path: string; // the folder it runs in
+  deletedWorktreePath?: string; // set only for that fallback
+}
+```
+
+The worktree can be deleted or restored while the user edits the draft. The
+dialog sends the previewed target back as `expectedHandoffTarget`. When the
+handoff would now start elsewhere, the server answers 409 with
+`code: "handoff_target_changed"` and the current `handoffTarget`, before it
+compacts or interrupts the source. The dialog keeps the edited text, names the
+new folder and asks the user to start again. A request without the field starts
+wherever the source's folder leads, as before.
+
+Starting agrees to that folder, so the dialog holds **Start handoff** until the
+preview has loaded; the message can be written meanwhile. A server without the
+`deleted-worktree-handoff` capability previews no target, and the handoff then
+starts without one. When the preview fails, the dialog says why, offers **Try
+again** and keeps holding the start. A fork needs no preview.
+
+A deleted worktree whose path another repository has taken is refused with
+`code: "worktree_unavailable"` before the targets are compared, because no
+target could be agreed to.
+
+After a fallback the text names both folders: `- Project path:` is the project
+the handoff starts in, and a
+`- Source worktree (deleted, …)` line says that the source's files and
+uncommitted changes are not there. The session-turn hint stays, since the
+source's transcript does. A fork copies a session that must go on in its own
+folder, so it is refused (`deletedWorktreePath` tells the dialog to disable it).
+
 ## Why lean matters here
 
 At handoff time the user often **cannot compact** (over provider quota), so no

@@ -586,8 +586,10 @@ export class SessionCreationStore {
       contextText = JSON.stringify(context),
       bytes = Buffer.byteLength(payload) + Buffer.byteLength(contextText);
     if (bytes > MAX_REQUEST) throw new SessionCreationCapacityError();
+    // A retry may find the worktree's link gone; it is the same request still.
+    const { worktreeOwner: _observed, ...submitted } = request;
     const hash = createHash("sha256")
-      .update(payload)
+      .update(JSON.stringify(submitted))
       .update("\0")
       .update(contextText)
       .digest("hex");

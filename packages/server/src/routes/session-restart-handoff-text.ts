@@ -88,6 +88,8 @@ export function buildRestartHandoff(params: {
   sourceTranscriptPath?: string;
   sourceTranscriptHost?: string;
   projectPath: string;
+  /** The folder the source worked in, when only `projectPath` is left. */
+  deletedWorktreePath?: string;
   omittedCount: number;
   transcript: string;
   /**
@@ -160,6 +162,9 @@ export function buildRestartHandoff(params: {
     `- Session ID: ${sourceSession.id}`,
     urlLine,
     `- Project path: ${projectPath}`,
+    params.deletedWorktreePath
+      ? `- Source worktree (deleted, so its files and uncommitted changes are not here): ${compactRestartLine(params.deletedWorktreePath, 400)}`
+      : undefined,
     `- Provider: ${sourceProvider ?? sourceSession.provider}`,
     `- Model: ${sourceModel ?? sourceSession.model ?? "unknown"}`,
     transcriptPathLine,

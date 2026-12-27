@@ -46,6 +46,12 @@ export interface SavedCreationRequest {
   projectPath: string;
   /** `projectPath` again, when it is a verified worktree the session keeps. */
   worktreePath?: string;
+  /**
+   * The project `projectPath` was a worktree of when this was requested, for
+   * the checks before it runs. It files nothing: a session without
+   * `worktreePath` stays listed by its folder's current link.
+   */
+  worktreeOwner?: UrlProjectId;
   message: string;
   intent?: "prepare" | "copy";
   copy?: CreationCopySnapshot;
@@ -222,10 +228,12 @@ export function snapshotCreationRequest(
     throw new Error("Invalid saved creation request");
   if (
     request.worktreePath !== undefined &&
-    (request.worktreePath !== request.projectPath || copy)
+    request.worktreePath !== request.projectPath
   )
     throw new Error("Invalid saved creation worktree");
   assertUrlProjectId(request.projectId);
+  if (request.worktreeOwner !== undefined)
+    assertUrlProjectId(request.worktreeOwner);
   const settings = snapshotCreationSettings(request.settings);
   return {
     provider: request.provider,
@@ -238,6 +246,7 @@ export function snapshotCreationRequest(
     projectId: request.projectId,
     projectPath: request.projectPath,
     ...(request.worktreePath ? { worktreePath: request.worktreePath } : {}),
+    ...(request.worktreeOwner ? { worktreeOwner: request.worktreeOwner } : {}),
     message: request.message,
     ...(request.intent ? { intent: request.intent } : {}),
     ...(copy ? { copy } : {}),

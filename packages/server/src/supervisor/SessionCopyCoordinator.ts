@@ -28,6 +28,7 @@ import {
   type SessionCopyOptions,
   type SessionCopyResult,
 } from "./session-copy-types.js";
+import { assertWorktreeOf, authorizeInWorktree } from "./creation-worktree.js";
 import {
   inheritSuccessorLaunchSettings,
   type SuccessorLaunchOverrides,
@@ -40,6 +41,7 @@ import {
   parseNativeSessionId,
   parseYaSessionId,
   type ProviderName,
+  type UrlProjectId,
 } from "@yep-anywhere/shared";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -127,6 +129,8 @@ function savedCopyPlan(
       sessionId: copy.sourceSessionId,
       initialPrompt: request.message,
       projectPath: request.projectPath,
+      worktreeOf: request.worktreePath ? request.projectId : undefined,
+      worktreeOwner: request.worktreeOwner,
       upToMessageId: copy.upToMessageId,
       boundary: copy.boundary,
       title: copy.title,
@@ -360,8 +364,10 @@ export class SessionCopyCoordinator {
       context: creation.context,
       request: {
         provider: provider.name,
-        projectId: encodeProjectId(options.projectPath),
+        projectId: options.worktreeOf ?? encodeProjectId(options.projectPath),
         projectPath: options.projectPath,
+        ...(options.worktreeOf ? { worktreePath: options.projectPath } : {}),
+        worktreeOwner: options.worktreeOwner,
         message: options.initialPrompt ?? "",
         intent: "copy",
         settings: launchSettings,
@@ -437,10 +443,13 @@ export class SessionCopyCoordinator {
     dispatch?: DispatchedCopy,
   ): Promise<SessionCopyResult> {
     const { options, kind, provider, nativeSource, launchSettings } = plan;
-    if (dispatch)
-      await dispatch.creation.authorize(
-        dispatch.store.assertCurrent(dispatch.saved.attempt),
+    const authorize =
+      dispatch &&
+      authorizeInWorktree(
+        this.host.sessionMetadataService,
+        dispatch.creation.authorize,
       );
+    await authorize?.(dispatch!.store.assertCurrent(dispatch!.saved.attempt));
     const sessionSandbox = await prepareProviderSessionSandbox({
       instructions: this.host.newSessionSandboxOptions(
         provider.name,
@@ -466,7 +475,7 @@ export class SessionCopyCoordinator {
       )
         throw new Error("Copy sandbox does not match its native source");
       fence = dispatch.beginDispatch(nativeSource!.native);
-      await dispatch.creation.authorize(dispatch.store.assertCurrent(fence));
+      await authorize!(dispatch.store.assertCurrent(fence));
     }
     const { fork, entries } = await copyNativeTranscript(
       plan,
@@ -553,7 +562,8 @@ export class SessionCopyCoordinator {
     childId: string,
     sessionSandbox: CopySandbox,
   ): Promise<void> {
-    const workingProjectId = encodeProjectId(options.projectPath);
+    const workingProjectId =
+      options.worktreeOf ?? encodeProjectId(options.projectPath);
     if (
       fork.transcriptProjectId &&
       fork.transcriptProjectId !== workingProjectId
@@ -635,9 +645,11 @@ export class SessionCopyCoordinator {
     }
   }
 
+  /** `worktreeOwner` is the project the caller found `cwd` a worktree of. */
   async generateSummary(
     providerName: ProviderName | undefined,
     request: SummaryGenerationRequest<string>,
+    worktreeOwner?: UrlProjectId,
   ): Promise<SummaryGenerationResult> {
     const provider = this.host.resolveProvider(
       providerName ? { providerName } : undefined,
@@ -657,6 +669,8 @@ export class SessionCopyCoordinator {
       request.cwd,
       provider.name,
     );
+    // The last wait before the provider starts in `cwd`.
+    await assertWorktreeOf(worktreeOwner, request.cwd);
     if (request.signal?.aborted)
       throw new DOMException("Summary generation cancelled", "AbortError");
     // Production resolves actual native source facts. Legacy stand-alone owners

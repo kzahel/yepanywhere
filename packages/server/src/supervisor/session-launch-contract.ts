@@ -39,6 +39,8 @@ export interface SessionLaunchOptions extends WorkerLaunchOptions {
    * differs from the project's is not kept.
    */
   worktreePath?: string;
+  /** The project the cwd was a worktree of when the launch was requested. */
+  worktreeOwner?: UrlProjectId;
 }
 
 /** Error response when queue is full */

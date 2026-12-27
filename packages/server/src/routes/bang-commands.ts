@@ -24,6 +24,7 @@ import {
   listBangPathCompletions,
 } from "../services/bangCompletions.js";
 import { sessionWorkProjectId } from "../supervisor/session-launch-folder.js";
+import { openWorkProject } from "./session-work-project.js";
 import { listedProjectId } from "../metadata/session-working-project.js";
 
 const COMMAND_MAX_CHARS = 8192;
@@ -213,17 +214,9 @@ export function createBangCommandsRoutes(deps: BangCommandsDeps): Hono {
     sessionId: string,
   ) => {
     const project = await resolveProject(projectId);
-    if (!project || !(await deps.sessionBelongsToProject(project, sessionId))) {
-      return null;
-    }
-    const workProjectId = sessionWorkProjectId(
-      deps.sessionMetadataService,
-      sessionId,
-      project.id,
-    );
-    return workProjectId === project.id
+    return project && (await deps.sessionBelongsToProject(project, sessionId))
       ? project
-      : await resolveProject(workProjectId);
+      : null;
   };
 
   routes.post(
@@ -236,6 +229,20 @@ export function createBangCommandsRoutes(deps: BangCommandsDeps): Hono {
       );
       if (!project) {
         return c.json({ error: "Session not found in project" }, 404);
+      }
+      // Only a new command needs the session's folder: what an earlier one
+      // left behind outlives a deleted worktree.
+      const work = await openWorkProject(
+        deps,
+        sessionId,
+        sessionWorkProjectId(
+          deps.sessionMetadataService,
+          sessionId,
+          project.id,
+        ),
+      );
+      if ("refusal" in work) {
+        return c.json(work.refusal.body, work.refusal.status);
       }
       let body: { command?: unknown; placementAfterMessageId?: unknown };
       try {
@@ -257,7 +264,7 @@ export function createBangCommandsRoutes(deps: BangCommandsDeps): Hono {
           : "";
       const { object } = await deps.bangCommandService.run({
         sessionId,
-        projectPath: project.path,
+        projectPath: work.project.path,
         command,
         placementAfterMessageId,
       });

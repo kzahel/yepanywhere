@@ -656,25 +656,35 @@ describe("a limited user's project creation through the app", () => {
       newSessionProjects: [mainId],
       joinProjects: [mainId],
     });
-    for (const action of ["resume", "reactivate", "fork", "clone"]) {
-      const refused = await instance.app.request(
-        `/api/projects/${mainId}/sessions/${sessionId}/${action}`,
-        {
-          method: "POST",
-          headers: {
-            Cookie: cookie,
-            "X-Yep-Anywhere": "true",
-            "Content-Type": "application/json",
+    const refusesEverySuccessor = async () => {
+      for (const action of ["resume", "reactivate", "fork", "clone"]) {
+        const refused = await instance.app.request(
+          `/api/projects/${mainId}/sessions/${sessionId}/${action}`,
+          {
+            method: "POST",
+            headers: {
+              Cookie: cookie,
+              "X-Yep-Anywhere": "true",
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ message: "go on" }),
           },
-          body: JSON.stringify({ message: "go on" }),
-        },
-      );
-      expect(refused.status, action).toBe(403);
-      expect(await refused.json(), action).toEqual({
-        error:
-          "This session runs in a project where this user cannot start sessions",
-      });
-    }
+        );
+        expect(refused.status, action).toBe(403);
+        expect(await refused.json(), action).toEqual({
+          error:
+            "This session runs in a project where this user cannot start sessions",
+        });
+      }
+    };
+    await refusesEverySuccessor();
+    // The same for one YA started there: what is saved with it grants nothing.
+    await seedSavedMetadata(sessionMetadataService, sessionId, {
+      workingProjectId: mainId,
+      transcriptProjectId: toUrlProjectId(worktree),
+      worktreePath: worktree,
+    });
+    await refusesEverySuccessor();
   });
 
   it("leaves no link behind when adding a worktree is refused", async () => {

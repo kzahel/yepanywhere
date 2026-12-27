@@ -11,6 +11,7 @@ import {
   type WorktreeFiling,
 } from "../metadata/session-working-project.js";
 import { decodeProjectId, encodeProjectId } from "../projects/paths.js";
+import type { SessionCreationStore } from "../sessions/SessionCreationStore.js";
 
 /**
  * Families whose native conversation belongs to the folder it started in:
@@ -29,6 +30,7 @@ export type SessionLaunchFolderSource = Pick<
   "getMetadata"
 > & {
   identities?: Pick<SessionMetadataService["identities"], "resolveYa">;
+  creations?: Pick<SessionCreationStore, "getForSession">;
 } & WorktreeFiling;
 
 /** The folder project a stopped session's conversation started in. */
@@ -71,26 +73,77 @@ export function currentListedProjectId(
 }
 
 /**
+ * Whether a session YA started in a worktree is still listed under that
+ * worktree's owner, not moved to another project since. Without a recorded
+ * link the session's own creation says whose worktree it was.
+ */
+function isUnderWorktreeOwner(
+  saved: SessionLaunchFolderSource,
+  sessionId: string,
+  worktree: { path: string; id: UrlProjectId; filed: UrlProjectId },
+): boolean {
+  if (listedProjectId(saved, worktree.id) === worktree.filed) return true;
+  const created = isYaSessionId(sessionId)
+    ? saved.creations?.getForSession(sessionId)?.request
+    : undefined;
+  return (
+    created?.worktreePath === worktree.path &&
+    listedProjectId(saved, created.projectId) === worktree.filed
+  );
+}
+
+/**
  * The project whose folder an action on this session works in. A request names
- * the project the session is listed under; one that started in a worktree of
+ * the project the session is listed under; one that runs in a worktree of
  * that project still works in the worktree, unless it was filed elsewhere.
+ * It makes no difference whether YA or a terminal started it there.
  */
 export function sessionWorkProjectId(
   saved: SessionLaunchFolderSource | undefined,
   sessionId: string,
   requestedProjectId: UrlProjectId,
 ): UrlProjectId {
+  const metadata = saved?.getMetadata(sessionId);
+  if (saved && metadata?.worktreePath) {
+    const path = metadata.worktreePath;
+    const id = encodeProjectId(path);
+    const filed = filedProjectId(saved, metadata, id);
+    return listedProjectId(saved, requestedProjectId) === filed &&
+      isUnderWorktreeOwner(saved, sessionId, { path, id, filed })
+      ? id
+      : requestedProjectId;
+  }
   // Without links there is nothing to translate, whatever the session is.
   if (!saved?.worktreeLinks) return requestedProjectId;
   const startedIn = startedInProject(saved, sessionId);
   if (!startedIn || listedProjectId(saved, startedIn) === startedIn)
     return requestedProjectId;
-  const pinned = saved?.getMetadata(sessionId)?.workingProjectId;
+  const pinned = metadata?.workingProjectId;
   return (pinned === undefined || pinned === startedIn) &&
     listedProjectId(saved, startedIn) ===
       listedProjectId(saved, requestedProjectId)
     ? startedIn
     : requestedProjectId;
+}
+
+/**
+ * The project to save for a successor in `folder` of a session YA started in
+ * that worktree, along with the worktree itself. The successor is then listed
+ * and resumed as its source is. Undefined for any other session: its successor
+ * is filed by the folder it runs in.
+ */
+export function successorWorktreeOwner(
+  source:
+    | { worktreePath?: string; workingProjectId?: UrlProjectId }
+    | undefined,
+  workProjectId: UrlProjectId,
+  folder: string,
+): UrlProjectId | undefined {
+  return source?.workingProjectId &&
+    source.worktreePath === folder &&
+    encodeProjectId(folder) === workProjectId
+    ? source.workingProjectId
+    : undefined;
 }
 
 /**

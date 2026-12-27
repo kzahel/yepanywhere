@@ -22,6 +22,13 @@ export class WorktreeUnavailable extends CoreApiError {
   }
 }
 
+/** The lost worktree behind a failed launch or copy, however it was wrapped. */
+export function lostWorktree(error: unknown): WorktreeUnavailable | undefined {
+  for (let cause = error; cause instanceof Error; cause = cause.cause)
+    if (cause instanceof WorktreeUnavailable) return cause;
+  return undefined;
+}
+
 /** Verifies a requested worktree and returns the physical folder to launch in. */
 export async function resolveWorktreeTarget(
   projectPath: string,

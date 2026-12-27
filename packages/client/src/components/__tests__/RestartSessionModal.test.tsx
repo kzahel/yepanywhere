@@ -71,12 +71,12 @@ vi.mock("../../api/client", () => ({
   },
 }));
 
-vi.mock("../../i18n", () => ({
-  useI18n: () => ({
-    t: (key: string, params?: Record<string, string>) =>
-      params ? `${key}:${Object.values(params).join(",")}` : key,
-  }),
-}));
+vi.mock("../../i18n", () => {
+  // One function, as in the app: a new one would load the preview again.
+  const t = (key: string, params?: Record<string, string>) =>
+    params ? `${key}:${Object.values(params).join(",")}` : key;
+  return { useI18n: () => ({ t }) };
+});
 
 const providerInfo = (
   provider: "claude" | "codex",
@@ -267,6 +267,132 @@ describe("RestartSessionModal", () => {
     // Handoff remains available: its bounded summary is the way out.
     expect(screen.getByTestId("composer-mode").textContent).toBe("editable");
   });
+
+  it("hands off to the main project when the source's worktree was deleted", async () => {
+    let answer = (_preview: object) => {};
+    mockGetRestartHandoff.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderModal({
+      providers: forkableProviders,
+      project: { id: "proj-1", name: "app", path: "/work/app" },
+    });
+    await screen.findByTestId("new-session-form");
+    const fork = screen.getByRole("radio", { name: "sessionRestartModeFork" });
+    // Chosen before the server has said that the worktree is gone.
+    fireEvent.click(fork);
+    expect(screen.getByTestId("composer-mode").textContent).toBe("muted");
+
+    answer({
+      handoff: "# Handoff",
+      handoffTitle: "Handoff",
+      compactStatus: "completed",
+      handoffTarget: {
+        projectId: "proj-1",
+        path: "/work/app",
+        deletedWorktreePath: "/work/app-feature",
+      },
+    });
+
+    expect(
+      await screen.findByText(
+        "sessionRestartWorktreeDeleted:/work/app-feature",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("sessionRestartWorktreeDeletedTarget:app"),
+    ).toBeTruthy();
+    expect(screen.getByTestId("composer-mode").textContent).toBe("editable");
+    expect(fork.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(fork);
+    expect(fork.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(
+      screen.getByRole("button", { name: "sessionRestartStart" }),
+    );
+    await waitFor(() =>
+      expect(mockRestartSession).toHaveBeenCalledWith(
+        "proj-1",
+        "sess-1",
+        expect.objectContaining({
+          restartMode: undefined,
+          handoffText: "# Handoff",
+        }),
+      ),
+    );
+  });
+
+  it.each([
+    { change: "deleted", before: undefined, after: "/work/app-feature" },
+    { change: "restored", before: "/work/app-feature", after: undefined },
+  ])(
+    "asks again when the worktree is $change after the preview",
+    async ({ before, after }) => {
+      const target = (deletedWorktreePath?: string) => ({
+        projectId: "L3dvcmsvYXBw",
+        path: deletedWorktreePath ? "/work/app" : "/work/app-feature",
+        ...(deletedWorktreePath && { deletedWorktreePath }),
+      });
+      let answer = (_preview: object) => {};
+      mockGetRestartHandoff.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      const started = {
+        sessionId: "sess-new",
+        projectId: "L3dvcmsvYXBw",
+        processId: "proc-new",
+      };
+      mockRestartSession
+        .mockRejectedValueOnce(
+          Object.assign(new Error("changed"), {
+            code: "handoff_target_changed",
+            handoffTarget: target(after),
+          }),
+        )
+        .mockResolvedValueOnce(started);
+      const onRestarted = vi.fn();
+      renderModal({ providers: forkableProviders, onRestarted });
+      if (before)
+        // Overruled by the preview; it must not come back with the worktree.
+        fireEvent.click(
+          screen.getByRole("radio", { name: "sessionRestartModeFork" }),
+        );
+      answer({ handoff: "# Handoff", handoffTarget: target(before) });
+      await waitFor(() =>
+        expect(screen.getByTestId("seeded-message").textContent).toBe(
+          "# Handoff",
+        ),
+      );
+      const form = screen.getByTestId("new-session-form");
+      const start = () =>
+        fireEvent.click(
+          screen.getByRole("button", { name: "sessionRestartStart" }),
+        );
+
+      start();
+      expect(
+        await screen.findByText(
+          `sessionRestartTargetChanged:${target(after).path}`,
+        ),
+      ).toBeTruthy();
+      expect(onRestarted).not.toHaveBeenCalled();
+      // The same form, so what the user wrote in it is still there.
+      expect(screen.getByTestId("new-session-form")).toBe(form);
+
+      start();
+      await waitFor(() =>
+        expect(onRestarted).toHaveBeenCalledWith(started, expect.anything()),
+      );
+      expect(
+        mockRestartSession.mock.calls.map(
+          ([, , options]) => options.expectedHandoffTarget,
+        ),
+      ).toEqual([target(before), target(after)]);
+    },
+  );
 
   it("surfaces a draft that could not be loaded", async () => {
     mockGetRestartHandoff.mockRejectedValue(new Error("no transcript"));

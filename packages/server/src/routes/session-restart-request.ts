@@ -1,4 +1,8 @@
-import type { SessionSandboxLevel } from "@yep-anywhere/shared";
+import {
+  isSessionHandoffTarget,
+  type SessionHandoffTarget,
+  type SessionSandboxLevel,
+} from "@yep-anywhere/shared";
 import type { SessionMetadata } from "../metadata/index.js";
 import { retiredExecutorError } from "../sessions/session-launch-settings.js";
 import { persistedSandboxNetworkFirewall } from "../sessions/session-sandbox-inheritance.js";
@@ -16,6 +20,8 @@ export interface RestartRequest {
   restartMode: "handoff" | "fork";
   /** The edited draft to send, when the user supplied one. */
   handoffText: string | undefined;
+  /** Where the preview the user confirmed said the handoff starts. */
+  expectedHandoffTarget: SessionHandoffTarget | undefined;
   helperSettings: ReturnType<typeof parseHelperSettings>;
   /** The source's own boundary, which a restart cannot change. */
   sandboxLevel: SessionSandboxLevel;
@@ -49,6 +55,14 @@ export function resolveRestartRequest(
 
   const parsedHandoffText = parseRestartHandoffText(body.handoffText);
   if ("error" in parsedHandoffText) return invalid(parsedHandoffText.error);
+
+  if (
+    body.expectedHandoffTarget !== undefined &&
+    !isSessionHandoffTarget(body.expectedHandoffTarget)
+  )
+    return invalid(
+      "expectedHandoffTarget must be the handoffTarget of a handoff preview",
+    );
 
   const bodyExecutorError = retiredExecutorError(body.executor);
   if (bodyExecutorError) return invalid(bodyExecutorError);
@@ -88,6 +102,7 @@ export function resolveRestartRequest(
   return {
     restartMode: body.restartMode ?? "handoff",
     handoffText: parsedHandoffText.handoffText,
+    expectedHandoffTarget: body.expectedHandoffTarget,
     helperSettings,
     sandboxLevel,
     sandboxNetworkFirewall,

@@ -1,4 +1,8 @@
-import type { TaskBoundary, UrlProjectId } from "@yep-anywhere/shared";
+import {
+  isYaSessionId,
+  type TaskBoundary,
+  type UrlProjectId,
+} from "@yep-anywhere/shared";
 import type { Context } from "hono";
 import { actingUsername, principalFor } from "../auth/limitedLaunchPolicy.js";
 import type { UserUsageService } from "../auth/UserUsageService.js";
@@ -17,6 +21,10 @@ import {
 import type { ModelSettings } from "../supervisor/model-settings.js";
 import { requireNewTaskIdle } from "../supervisor/new-task-compaction.js";
 import type { SessionLaunchOptions } from "../supervisor/session-launch-contract.js";
+import {
+  savedWorktreeOwner,
+  worktreeFolderOwner,
+} from "../supervisor/creation-worktree.js";
 import { sessionLaunchPlace } from "../supervisor/session-launch-folder.js";
 
 export type TaskRewind = (
@@ -213,6 +221,18 @@ async function freshTask(
         projectId,
         ...(saved?.worktreePath === folder ? { worktreePath: folder } : {}),
         requireProviderSessionId: true,
+        // Without a link, the source's own creation says whose worktree it is.
+        // `projectId` does not: the source may have been moved since.
+        worktreeOwner: worktreeFolderOwner(
+          metadata,
+          folder,
+          savedWorktreeOwner(
+            isYaSessionId(sessionId)
+              ? metadata?.creations?.getForSession(sessionId)?.request
+              : undefined,
+            folder,
+          ),
+        ),
         creation: {
           requestId: api,
           nativeReceiptId: api,

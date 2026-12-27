@@ -28,8 +28,8 @@ move-only rule and follows these rules instead:
 - Before a step changes code, tests pin what each affected path does today,
   at the route level where the existing coverage is thin.
 - Where copies already disagree, the step keeps each path's current behavior
-  and records the disagreement as a gap, such as
-  [clone working directory](../../gaps/clone-working-directory-ignores-sandbox-level.md).
+  and records the disagreement as a gap, such as the Claude clone's working
+  directory (fixed since).
   Aligning them is separate, named work with its own tests.
 - Response shapes, provider selection, YA session ids, executor and sandbox
   persistence, queue-full and queued behavior, and durable creation recovery
@@ -279,7 +279,7 @@ Every difference found while removing the writes was checked:
 | A restart handoff, restart fork or fork-summary target whose source saved no preferences stores the defaults its process started with; a plain fork stores none | Deliberate: a started session records what it runs with, since prompt suggestions (`2169541e5`, 2026-06-16) and recap delays (`9682c7687`, 2026-06-24) became durable. A later resume starts with the same defaults either way. Admission already resolves a restart handoff's prompt-suggestion preference the same way, so only its recap delay is recorded again | Unchanged; the three paths keep it |
 | The route's title write cleaned a copy's title up (one line, no control characters, none when blank); admission stored it as sent. A `/btw` question aside's title keeps the question's line breaks | User-visible if dropped | Admission now stores a copy's title cleaned the same way. A copy the route never finished, because it failed after admission or was recovered later, also keeps a cleaned title now, as do lists that show a copy before the route ran |
 | An internal retitle or fork-summary generator stored the source's prompt-suggestion preference over admission's "off" | Accidental: admission turns internal helpers' prompt suggestions off (`e86b1caa9`, 2026-11-03), and the route's write predates it. Harmless: a summary is generated through the provider, not by resuming the helper, so the stored value matters only if someone opens an archived helper | Dropped in its own commit; the full-app test pins "off" for a source that shows them |
-| A session without a sandbox stored its project path as a sandbox path through the route's explicit "none" record | Not harmless: the Claude clone reads the folder at any level ([clone gap](../../gaps/clone-working-directory-ignores-sandbox-level.md)); every other reader uses it only for a project-write sandbox or falls back to the working project | Kept: the copy now writes it for fork, the helpers and the fork-summary target, and the restarts and continuation still write it. The Claude clone reads the folder at any level, so for a copy later moved to another project and then cloned, dropping it would change where the clone runs |
+| A session without a sandbox stored its project path as a sandbox path through the route's explicit "none" record | Not harmless then: the Claude clone read the folder at any level (fixed since); every other reader uses it only for a project-write sandbox or falls back to the working project | Kept: the copy now writes it for fork, the helpers and the fork-summary target, and the restarts and continuation still write it. The Claude clone read the folder at any level, so for a copy later moved to another project and then cloned, dropping it would have changed where the clone ran |
 | The route's sandbox record names the source's working project, while a copy's admission and the Supervisor's save name the directory the copy runs in | They differ when the project is opened through a symlinked path; sandboxing runs only on Linux | Part 3: the routes name the working project to the copy, which saves the route's record; checked on the Linux testbed |
 | The fork route computed the copy's model itself when the fork returned no launch settings | Unreachable: `forkSession` always returns them | Removed |
 
@@ -374,10 +374,10 @@ passes unchanged, as do the unsandboxed pins.
   source it repeats the Supervisor's save, except that a restart fork of a
   source saved before its sandbox folder was recorded names the unresolved
   path where the Supervisor names the real one. For an unsandboxed source it
-  is the only record of the folder, which the Claude clone reads at any
-  level ([clone working directory](../../gaps/clone-working-directory-ignores-sandbox-level.md)):
-  dropping it changes where a clone of a session later moved to another
-  project runs. Settle that gap first, then remove these writes.
+  is the only record of the folder. The Claude clone read it at any level
+  until that was fixed, so removing these writes no longer waits on it. The
+  successor guard and the Project Queue scheduler still read the folder at any
+  level; check those first.
 - The same cases show that a resume, a clone, a restart and a fork-summary
   continuation of a symlinked sandboxed source record the folder's real
   path as the working project, so those sessions leave the list of the

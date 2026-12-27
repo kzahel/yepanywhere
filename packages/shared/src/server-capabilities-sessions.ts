@@ -2,6 +2,7 @@ import { condensedSessionDetail } from "./server-capabilities-condensed-detail.j
 import { inboxHierarchy } from "./server-capabilities-inbox-hierarchy.js";
 import { projectBoss } from "./server-capabilities-project-boss.js";
 import { sessionLabels } from "./server-capabilities-session-labels.js";
+import { deletedWorktreeHandoff } from "./server-capabilities-worktree-handoff.js";
 import { ANTIGRAVITY_ROUTER_SERVER_CAPABILITIES } from "./server-capabilities-router-antigravity.js";
 import { HOSTED_ROUTER_SERVER_CAPABILITIES } from "./server-capabilities-router-hosted.js";
 import { CAPABILITY_ID_ALLOCATIONS } from "./capability-ids.js";
@@ -735,6 +736,7 @@ export const SESSIONS_SERVER_CAPABILITIES = {
     },
   },
   sessionLabels,
+  deletedWorktreeHandoff,
   projectBoss,
   inboxHierarchy,
   sessionContentSearch: {

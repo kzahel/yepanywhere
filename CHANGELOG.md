@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Continue a session whose Git worktree was deleted by handing it off to its
+  main project, from the failed message's notice or the session menu.
+
+### Fixed
+- Keep forks, clones and restarts of a session created in a Git worktree in
+  that worktree, and start none that waited while the worktree was deleted or
+  replaced.
+- Clone a session that was moved to another project in that project's folder.
+- Stop serving files from a Git worktree hidden as its own project through
+  absolute file links.
+
 ### Removed
 - Remove the legacy Gemini CLI provider, including read-only viewing of its
   past sessions. Use Antigravity for Gemini models. Gemini CLI's own files are

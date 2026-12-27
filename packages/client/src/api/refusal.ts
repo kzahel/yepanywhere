@@ -1,5 +1,11 @@
 import type { DevReloadFailure } from "@yep-anywhere/shared/safe-restart";
-import { isClaudeProviderName, type ProviderName } from "@yep-anywhere/shared";
+import {
+  HANDOFF_TARGET_CHANGED,
+  isClaudeProviderName,
+  isSessionHandoffTarget,
+  type ProviderName,
+  type SessionHandoffTarget,
+} from "@yep-anywhere/shared";
 import {
   type ConnectionImpactReason,
   parseConnectionImpact,
@@ -27,6 +33,8 @@ export interface ApiRefusalFields {
   recovery?: string;
   /** Why a `connection-impact` refusal would disconnect this client. */
   connectionImpact?: ConnectionImpactReason[];
+  /** Where a refused handoff would start now, on `handoff_target_changed`. */
+  handoffTarget?: SessionHandoffTarget;
 }
 
 export function refusalFields(body: unknown): ApiRefusalFields {
@@ -40,6 +48,7 @@ export function refusalFields(body: unknown): ApiRefusalFields {
     code,
     error,
     hint,
+    handoffTarget,
   } = body as Record<string, unknown>;
   const impact = parseConnectionImpact(connectionImpact);
   return {
@@ -48,6 +57,7 @@ export function refusalFields(body: unknown): ApiRefusalFields {
     ...(staleRedirect === "stale-handoff" ? { staleRedirect } : {}),
     ...(typeof recovery === "string" ? { recovery } : {}),
     ...(impact ? { connectionImpact: impact } : {}),
+    ...(isSessionHandoffTarget(handoffTarget) ? { handoffTarget } : {}),
     ...(ok === false &&
     typeof code === "string" &&
     typeof error === "string" &&
@@ -64,6 +74,23 @@ export function isStaleSessionRedirect(error: unknown): boolean {
     fields?.reason === "stale-session" &&
     fields.staleRedirect === "stale-handoff"
   );
+}
+
+/** Whether a request was refused because the session's folder is gone. */
+export function isMissingFolderRefusal(error: unknown): boolean {
+  return (
+    (error as ApiRefusalFields | null)?.reason === "project-folder-missing"
+  );
+}
+
+/** Where a handoff starts now, when it was refused because that changed. */
+export function changedHandoffTarget(
+  error: unknown,
+): SessionHandoffTarget | undefined {
+  const refused = error as ApiRefusalFields | null;
+  return refused?.code === HANDOFF_TARGET_CHANGED
+    ? refused.handoffTarget
+    : undefined;
 }
 
 /**
