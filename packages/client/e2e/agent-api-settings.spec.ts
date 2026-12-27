@@ -11,6 +11,7 @@ test("agent API discovery previews its bootstrap and acknowledges typing during 
 }, testInfo) => {
   let enabled = false;
   let management = false;
+  let commandGuide = true;
   let release = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -25,6 +26,8 @@ test("agent API discovery previews its bootstrap and acknowledges typing during 
         enabled = updates.agentApiEnabled;
       if (typeof updates.agentApiManagementEnabled === "boolean")
         management = updates.agentApiManagementEnabled;
+      if (typeof updates.agentApiCommandGuideEnabled === "boolean")
+        commandGuide = updates.agentApiCommandGuideEnabled;
       await held;
     }
     await route.fulfill({
@@ -35,6 +38,7 @@ test("agent API discovery previews its bootstrap and acknowledges typing during 
           ...body.settings,
           agentApiEnabled: enabled,
           agentApiManagementEnabled: management,
+          agentApiCommandGuideEnabled: commandGuide,
         },
       },
     });
@@ -117,10 +121,19 @@ test("agent API discovery previews its bootstrap and acknowledges typing during 
     if (!(await details.evaluate((node) => (node as HTMLDetailsElement).open)))
       await preview.click();
     await expect(details).toHaveAttribute("open", "");
-    await expect(details).toContainText("AGENT_YA_V0_AUTHORIZATION");
+    await expect(details).toContainText("AGENT_YA_V0_CLI");
+    const guideToggle = page.getByRole("switch", {
+      name: "Introduce the ya-v0 command",
+      exact: true,
+    });
+    await expect(guideToggle).toBeChecked();
+    await guideToggle.locator("..").click();
     await expect(details).toContainText(
       "Determine current launch authority from /v0/me",
     );
+    await expect(details).not.toContainText("AGENT_YA_V0_CLI");
+    await guideToggle.locator("..").click();
+    await expect(details).toContainText("AGENT_YA_V0_CLI");
     await details.scrollIntoViewIfNeeded();
     await recordUiCapture(page, "agent-api-desktop-preview");
     await page.setViewportSize({ width: 375, height: 812 });
