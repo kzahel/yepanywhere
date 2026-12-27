@@ -203,7 +203,7 @@ function acceptedGenerationKey(
   return `${sourceKey}\0${queryKey}`;
 }
 
-export interface ConditionalReadInputs {
+interface ConditionalReadInputs {
   /** The generation this client last accepted rows for on this query. */
   accepted?: number;
   /** False when no retained collection state exists for the query at all. */
@@ -225,7 +225,7 @@ export interface ConditionalReadInputs {
  * window past the retained rows needs those rows, and the server cannot tell
  * that from the token.
  */
-export function knownGenerationToSend(
+function knownGenerationToSend(
   inputs: ConditionalReadInputs,
 ): number | undefined {
   if (inputs.accepted === undefined || !inputs.retained) {

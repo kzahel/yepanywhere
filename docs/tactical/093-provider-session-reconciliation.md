@@ -1,5 +1,11 @@
 # Add Install-Scoped Provider Catalogs and Boot Reconciliation
 
+> **Retired benchmarks (2026-12-27):** `benchmark:provider-catalog-adapters`
+> and `benchmark:single-flight`
+> were deleted by [Plan 204](204-performance-lock-in-and-cleanup.md) Stage 7.
+> Their measurements below stand as history; `git show c4306ffd8:<path>` prints
+> a script.
+
 > Enumerate each historically used provider store once, reconcile Inbox from a
 > retained snapshot in the background, and identify external harness processes
 > without multiplying storage scans by project count or guessing ownership.

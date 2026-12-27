@@ -1,5 +1,12 @@
 # Client Query Controller
 
+> **Retired benchmarks (2026-12-27):** the client `benchmark:*` commands cited below
+> and the server's `version-route`, `session-collection-generation` and
+> `inbox-collection-walk`
+> were deleted by [Plan 204](204-performance-lock-in-and-cleanup.md) Stage 7.
+> Their measurements below stand as history; `git show c4306ffd8:<path>` prints
+> a script.
+
 Status: In progress; retained query controller and Sidebar starred projection
 landed through 2026-06-29. A 2026-08-05 new-session audit triggered the next
 slice: retain one source-scoped version/capability snapshot and stop repeated
