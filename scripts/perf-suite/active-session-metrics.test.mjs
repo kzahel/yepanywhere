@@ -250,6 +250,42 @@ test("duplicate incremental detail fetches fail the request budget despite zero 
   assert.equal(result.observedGatePass, false);
 });
 
+test("two detail fetches after one write fail however quiet the others were", () => {
+  const get = (write, page = "session") => ({
+    phase: "active",
+    page,
+    write,
+    method: "GET",
+    url: "/api/projects/p/sessions/s?afterMessageId=m",
+  });
+  const judge = (requests) => {
+    const result = targetChecks(eligibleNumericExample(), requests);
+    const find = (metric) => result.checks.find((c) => c.metric === metric);
+    return {
+      pass: result.observedGatePass,
+      average: find("transcript.detailFetchesPerWrite"),
+      most: find("transcript.maxDetailFetchesPerWrite"),
+    };
+  };
+  const burst = judge([get(4), get(4)]);
+  assert.equal(burst.average.actual, 0.2);
+  assert.equal(burst.average.status, "observed-pass");
+  assert.equal(burst.most.actual, 2);
+  assert.equal(burst.most.status, "miss");
+  assert.equal(burst.pass, false);
+  // The budget is for each write in each tab.
+  assert.equal(judge([get(4), get(5)]).pass, true);
+  assert.equal(judge([get(4), get(4, "session-2")]).pass, true);
+  // Partly tagged requests cannot prove the most any write caused.
+  assert.equal(judge([get(4), get(undefined)]).most.status, "unmeasured");
+  assert.equal(judge([get(4), get(undefined)]).pass, false);
+  // Older recordings name no write and keep the average alone.
+  const older = judge([get(undefined), get(undefined)]);
+  assert.equal(older.most, undefined);
+  assert.match(older.average.note, /average only/);
+  assert.equal(older.pass, true);
+});
+
 test("runtime identity follows the server's shared workspace link and detects changed runtime bytes", async () => {
   const { mkdtemp, mkdir, writeFile, symlink, rm, realpath } = await import(
     "node:fs/promises"

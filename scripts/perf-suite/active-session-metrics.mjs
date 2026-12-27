@@ -215,15 +215,22 @@ export function targetChecks(summary, requests) {
             /^\/api\/projects\/[^/]+\/sessions(?:\?|$)/.test(r.url)),
       ).length
     : undefined;
+  const detailGets = requests.filter(
+    (r) =>
+      r.phase === "active" &&
+      r.method === "GET" &&
+      /^\/api\/projects\/[^/]+\/sessions\/[^/?]+(?:\?|$)/.test(r.url),
+  );
   const detailFetches =
-    active?.writes > 0
-      ? requests.filter(
-          (r) =>
-            r.phase === "active" &&
-            r.method === "GET" &&
-            /^\/api\/projects\/[^/]+\/sessions\/[^/?]+(?:\?|$)/.test(r.url),
-        ).length / active.writes
-      : undefined;
+    active?.writes > 0 ? detailGets.length / active.writes : undefined;
+  const taggedGets = detailGets.filter((r) => Number.isInteger(r.write));
+  // Runs recorded before requests carried their write have only the average.
+  const untagged = detailGets.length > 0 && taggedGets.length === 0;
+  const getsPerWrite = new Map();
+  for (const { page, write } of taggedGets) {
+    const key = JSON.stringify([page, write]);
+    getsPerWrite.set(key, (getsPerWrite.get(key) ?? 0) + 1);
+  }
   const typing = summary.phases.typing?.typing ?? active?.typing;
   // `host` is the phase's resource window; every other key is a route.
   const listRoutes = Object.entries(summary.phases.lists ?? {}).filter(
@@ -242,8 +249,22 @@ export function targetChecks(summary, requests) {
       "transcript.detailFetchesPerWrite",
       detailFetches,
       1,
-      "Phase average: recorded requests name no write, so a burst after one write can hide among quiet ones.",
+      untagged
+        ? "Phase average only: these requests name no write, so a burst after one write can hide among quiet ones."
+        : undefined,
     ),
+    ...(untagged
+      ? []
+      : [
+          check(
+            "transcript.maxDetailFetchesPerWrite",
+            active?.writes > 0 && taggedGets.length === detailGets.length
+              ? Math.max(0, ...getsPerWrite.values())
+              : undefined,
+            1,
+            "Most detail GETs one tab started between one write and the next.",
+          ),
+        ]),
     check("writeToVisible.p95Ms", active?.writeToVisibleMs?.p95, 250),
     check("writeToVisible.missing", active?.writeToVisibleMs?.missing, 0),
     check(

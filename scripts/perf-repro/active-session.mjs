@@ -840,6 +840,8 @@ await context.addInitScript(() => {
 });
 
 let phase = "settle";
+// Writes so far in a measured write phase (0 before its first), else undefined.
+let currentWrite;
 const requests = [];
 const frames = [];
 const pages = [];
@@ -860,13 +862,15 @@ async function openTab(name, url) {
       });
     }),
   );
-  // A request belongs to the phase it started in, however long it takes.
+  // A request belongs to the phase and write it started in, however long it takes.
   const startedIn = new WeakMap();
-  page.on("request", (request) => startedIn.set(request, phase));
+  page.on("request", (request) =>
+    startedIn.set(request, { phase, write: currentWrite }),
+  );
   page.on("requestfinished", async (request) => {
     if (!request.url().includes("/api/")) return;
     const entry = {
-      phase: startedIn.get(request) ?? phase,
+      ...(startedIn.get(request) ?? { phase }),
       page: name,
       method: request.method(),
       url: request.url().slice(server.base.length),
@@ -1174,8 +1178,9 @@ async function activePhase(name, options = {}) {
       ? typeDuringWrites(pages.find((p) => p.name === "session").page, seconds)
       : undefined;
     let writes = 0;
+    currentWrite = 0;
     await writeLong(w, Date.now() + seconds * 1000, (marker) => {
-      writes++;
+      currentWrite = ++writes;
       if (marker) written.push({ marker, at: Date.now() });
     });
     return {
@@ -1184,6 +1189,7 @@ async function activePhase(name, options = {}) {
       ...(typing !== undefined ? { typing: await typing } : {}),
     };
   });
+  currentWrite = undefined;
   const tab = pages.find((p) => p.name === "session");
   if (tab) {
     // Wait (up to --visible-wait s) for every write to show, so slow ones are
