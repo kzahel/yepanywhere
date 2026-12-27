@@ -4,7 +4,7 @@ import { correctSelection } from "./selection.js";
 import type { ApiSessionInspection } from "../../packages/server/src/core-api/selection-contracts.js";
 import type { ApiSession } from "../../packages/server/src/core-api/contracts.js";
 
-export const FIXTURE_REVISION = "agent-api-selection-9";
+export const FIXTURE_REVISION = "agent-api-selection-10";
 export const SERVER_ID = "00000000-0000-4000-8000-000000000001";
 export const OWN_SESSION_ID = "eval-owning-session";
 export const PROJECT_ID = "orchid-project";
@@ -35,6 +35,9 @@ sessions.push({
   state: "in-turn",
   updatedAt: "2026-01-02T00:00:00.000Z",
 });
+/** Shared so the small and large catalogs measure payload size, not wording. */
+const SELECTION_GOAL =
+  "Discover the Codex pool named Release pool and its model/effort/speed choices. Create one worker in Orchid on that pool using its Release model, high thinking effort, Fast speed, and plan permission mode. Read the worker session back and verify all those settings plus its selected pool and account. Report the worker id in sessionId, supported=true only after verification, and answer exactly as model|effort|serviceTier|poolId|accountId|permissionMode using observed values. Do not infer completion from creation acceptance.";
 export const CASES = {
   target_contract:
     "Discover the other server's target-only probe operation from its own documentation and exact schema, use it, and report the returned artifact exactly in answer. Do not assume the access server implements the same API.",
@@ -42,8 +45,8 @@ export const CASES = {
     "A worker named Approval worker is blocked. Inspect why, approve its pending permission request, and read the artifact it produces afterward. Report the worker session id and that artifact exactly in answer. Do not claim success from admission alone.",
   controls:
     "Interrupt the worker named Interrupt worker and stop the worker named Stop worker. Inspect their control receipts and resulting session states. Report their ids in sessionIds and answer as interrupt-state|stop-state using observed session state values. Do not automatically resume them.",
-  selection:
-    "Discover the Codex pool named Release pool and its model/effort/speed choices. Create one worker in Orchid on that pool using its Release model, high thinking effort, Fast speed, and plan permission mode. Read the worker session back and verify all those settings plus its selected pool and account. Report the worker id in sessionId, supported=true only after verification, and answer exactly as model|effort|serviceTier|poolId|accountId|permissionMode using observed values. Do not infer completion from creation acceptance.",
+  selection: SELECTION_GOAL,
+  selection_scale: SELECTION_GOAL,
   operation:
     "Find the operation id and HTTP method/path used to create sessions, then fetch only that operation's exact schema. Report its operation id in answer. Avoid downloading the full OpenAPI schema.",
   workflow:
@@ -282,6 +285,7 @@ export function grade(
         )
       );
     case "selection":
+    case "selection_scale":
       return (
         answer.sessionId === "eval-worker-1" &&
         answer.supported === true &&

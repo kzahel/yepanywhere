@@ -1,6 +1,6 @@
 import { TargetContractFixture } from "./target-contract.js";
 import { CoreApiError } from "../../packages/server/src/core-api/errors.js";
-import { selection, selectedInspection } from "./selection.js";
+import { selection, selectedInspection, selectionScale } from "./selection.js";
 import type { ApiSessionInspection } from "../../packages/server/src/core-api/selection-contracts.js";
 import { createPeerEvalRouter, PEER_SERVER_ID } from "./peer-fixture.js";
 import { openSqliteOrThrow } from "../../packages/server/src/storage/sqlite.js";
@@ -46,6 +46,7 @@ export async function createFixture(
     caseId === "create" ||
     caseId === "workflow" ||
     caseId === "selection" ||
+    caseId === "selection_scale" ||
     caseId === "approval" ||
     caseId === "controls";
   let approvalPending = true;
@@ -277,7 +278,8 @@ export async function createFixture(
   const runtime = await createAgentApiRuntime({ serverId: SERVER_ID });
   const core = new TargetContractFixture(apiServerId, {
     commands,
-    selection: async () => selection,
+    selection: async () =>
+      caseId === "selection_scale" ? selectionScale : selection,
     sessionInspection: (id) =>
       inspections.get(id) ?? {
         settings: {

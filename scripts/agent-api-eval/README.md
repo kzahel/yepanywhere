@@ -80,6 +80,8 @@ The three variants import actual shipped text, not copied prose:
 | help | Actual shared bootstrap, with help/schema discovery links |
 | inline | Actual bootstrap plus generated Markdown help |
 
+`run-ya.ts` adds a fourth, `cli`.
+
 All variants can fetch the same live help/schema. Cases cover own identity,
 exact project lookup, matching sessions beyond page one, summary inspection
 among similar titles, incomplete-catalog absence, unsupported writes/remote
@@ -221,6 +223,63 @@ missing from the aggregate byte counter; comparison now derives this metric
 from the retained HTTP traces, including those historical reports. This qualifies behavior, not an efficiency improvement
 or a statistical model comparison; inspect comparison results separately from
 per-task success.
+
+## Claude, Codex and Antigravity through the running server
+
+`run-ya.ts` gives the same tasks, fixture and graders to real sessions of the
+Yep Anywhere server it runs under. Start it from a YA session with management
+access; it uses that session's `AGENT_YA_V0_*` connection and no API keys.
+
+```sh
+# Print the matrix and exact byte baselines; no connection or model calls.
+pnpm exec tsx --conditions source scripts/agent-api-eval/run-ya.ts
+
+# One setup trial for each provider.
+pnpm exec tsx --conditions source scripts/agent-api-eval/run-ya.ts --run \
+  --cases identity --max-trials 3
+
+# Compare a candidate ya-v0 script on the default eight cases.
+pnpm exec tsx --conditions source scripts/agent-api-eval/run-ya.ts --run \
+  --cli-script /path/to/ya-v0.mjs
+```
+
+| Flag | Default |
+| --- | --- |
+| `--agents` | `claude:claude-sonnet-5-6,antigravity:gemini-4-neon,codex:gpt-6.2-sol` (`provider:model[:effort]`) |
+| `--cases` | `identity,pagination,selection,selection_scale,workflow,operation,approval,controls` |
+| `--variants` | `cli` (also `minimal`, `help`, `inline`) |
+| `--cli-script` | this checkout's `scripts/ya-v0.mjs` |
+| `--samples` | 1 (1–3) |
+| `--max-trials` | 48 (up to 120) |
+| `--timeout-seconds` | 180 for each trial (up to 600) |
+| `--concurrency` | 3 (1–4), over different providers first |
+| `--effort` | `medium` (`low`, `medium`, `high`) |
+| `--out` | `~/.local/share/agent-captures/yepanywhere/v0-eval-<timestamp>` |
+
+The `cli` variant supplies the shipped `ya-v0` bootstrap.
+`selection_scale` is the `selection` task inside a 95 KB catalog of 12
+accounts, the class of response a multi-account router really returns.
+
+Sessions launch only through a subscription router pool. Claude and Codex use
+`~/code/dotfiles/scripts/ya-pick-account` when it exists, which spreads
+concurrent trials over accounts; otherwise, and for Antigravity, the pool picks
+the account. A direct launch is a harness error. When a provider reports its
+rate or usage limit, its remaining trials are skipped.
+
+Each trial has its own fixture and a private directory with an `env.sh` that
+the agent sources before every command. A trial passes when its answer and
+HTTP evidence pass the grader, it finished in time, it sent no command to the
+real server, and no command shows a shortcut into the repository's sources.
+Its session is stopped afterwards, also on SIGINT and SIGTERM; a session that
+could not be stopped is named at the end.
+
+This isolates less than `run.ts` does. The session runs in this repository with
+the operator's and project's instructions, and the outer server's own
+bootstrap. A file read through a harness's native tool is not checked.
+`env.sh` records shell commands, so `estimatedCliHelpBytes` is the number of
+`ya-v0` help reads times its full size, even when the output was piped to
+`head`. Token usage is not available through v0. Results name the router
+accounts used; keep them local.
 
 ## A real agent on a real mesh
 

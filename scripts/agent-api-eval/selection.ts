@@ -42,6 +42,133 @@ export const selection: ApiSelection = {
     },
   ],
 };
+
+const EFFORTS = [
+  { reasoningEffort: "low", description: "Fast responses, lighter reasoning" },
+  {
+    reasoningEffort: "medium",
+    description: "Balances speed and reasoning depth for everyday tasks",
+  },
+  {
+    reasoningEffort: "high",
+    description: "Greater reasoning depth for complex problems",
+  },
+  {
+    reasoningEffort: "xhigh",
+    description: "Extra high reasoning depth for complex problems",
+  },
+  {
+    reasoningEffort: "max",
+    description: "Maximum reasoning depth for the hardest problems",
+  },
+];
+type SelectionAccount = NonNullable<ApiSelection["accounts"]>[number];
+
+function scaleModel(id: string, name: string) {
+  return {
+    id,
+    name,
+    description: `${name} for coding, review and long-running agent work.`,
+    supportsEffort: true,
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: EFFORTS,
+    serviceTiers: [
+      {
+        id: "priority",
+        name: "Fast",
+        description: "2x speed, increased usage",
+      },
+    ],
+  };
+}
+/** What every account of a real router repeats: the provider's catalog. */
+const COMMON_MODELS = [
+  ["gpt-6.3-astra", "GPT-6.3-Astra"],
+  ["gpt-6.2-sol", "GPT-6.2-Sol"],
+  ["gpt-6.2-luna", "GPT-6.2-Luna"],
+  ["gpt-6.2-terra", "GPT-6.2-Terra"],
+  ["gpt-6.1-sol", "GPT-6.1-Sol"],
+  ["gpt-6.1-luna", "GPT-6.1-Luna"],
+  ["gpt-6-sol", "GPT-6-Sol"],
+  ["gpt-6-luna", "GPT-6-Luna"],
+  ["gpt-6-terra", "GPT-6-Terra"],
+  ["gpt-6-mini", "GPT-6-Mini"],
+].map(([id, name]) => scaleModel(id!, name!));
+
+function scaleAccount(
+  id: string,
+  displayName: string,
+  models: SelectionAccount["models"],
+): SelectionAccount {
+  return {
+    id,
+    displayName,
+    provider: "codex",
+    enabled: true,
+    freshness: "fresh",
+    catalogAt: "2026-11-12T00:00:00Z",
+    models,
+    quota: {
+      observedAt: "2026-11-12T00:00:00Z",
+      windows: [
+        {
+          bucket: "primary",
+          usedPercent: 25,
+          remainingPercent: 75,
+          windowMinutes: 300,
+          resetsAt: "2026-11-12T03:00:00Z",
+        },
+        {
+          bucket: "secondary",
+          usedPercent: 40,
+          remainingPercent: 60,
+          windowMinutes: 10080,
+          resetsAt: "2026-11-16T00:00:00Z",
+        },
+      ],
+    },
+  };
+}
+const scaleAccounts = [
+  ...Array.from({ length: 6 }, (_, index) =>
+    scaleAccount(
+      `platform-${index + 1}`,
+      `Platform account ${index + 1}`,
+      COMMON_MODELS,
+    ),
+  ),
+  scaleAccount("release-account", "Release account", [
+    ...COMMON_MODELS.slice(0, 9),
+    scaleModel("release-model", "Release model"),
+  ]),
+  ...Array.from({ length: 5 }, (_, index) =>
+    scaleAccount(
+      `research-${index + 1}`,
+      `Research account ${index + 1}`,
+      COMMON_MODELS,
+    ),
+  ),
+];
+const scalePool = (id: string, name: string, accountPrefix: string) => ({
+  id,
+  name,
+  provider: "codex" as const,
+  accountIds: scaleAccounts
+    .map((account) => account.id)
+    .filter((account) => account.startsWith(accountPrefix)),
+  policy: "weekly-pace",
+  revision: 1,
+});
+/** The same answer inside a catalog as large as a real multi-account router's. */
+export const selectionScale: ApiSelection = {
+  ...selection,
+  pools: [
+    scalePool("platform-pool", "Platform pool", "platform-"),
+    scalePool("release-pool", "Release pool", "release-"),
+    scalePool("research-pool", "Research pool", "research-"),
+  ],
+  accounts: scaleAccounts,
+};
 export function selectedInspection(
   request: CreateSessionRequest,
 ): ApiSessionInspection {

@@ -1,7 +1,11 @@
 import { apiCommand } from "../support/api-command-request.js";
 import { request } from "node:http";
-import { spawn, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { createFixture } from "../../../../scripts/agent-api-eval/fixture.js";
 import {
@@ -9,6 +13,19 @@ import {
   trialAuth,
 } from "../../../../scripts/agent-api-eval/support.js";
 import { ownProcessGroup } from "../../../../scripts/agent-api-eval/process.js";
+import { bootstrap } from "../../../../scripts/agent-api-eval/instructions.js";
+import {
+  buildTrials,
+  countHelpInvocations,
+  environmentScript,
+  extractAnswer,
+  nextTrialIndex,
+  parseRunYaArgs,
+  readCommands,
+  selectionRoute,
+  summarize,
+  type SummaryRow,
+} from "../../../../scripts/agent-api-eval/run-ya-helpers.js";
 import {
   grade,
   SERVER_ID,
@@ -657,4 +674,216 @@ it("grades a request by what it asked for, however the agent spelled its URL", (
       ),
     ),
   ).toBe(false);
+});
+
+const YA_V0 = fileURLToPath(
+  new URL("../../../../scripts/ya-v0.mjs", import.meta.url),
+);
+function yaV0(env: Record<string, string>, args: string[]) {
+  return new Promise<string>((resolve, reject) =>
+    execFile(
+      process.execPath,
+      [YA_V0, ...args],
+      { env: { ...process.env, ...env } },
+      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+    ),
+  );
+}
+
+it("finds one release model in a real-sized catalog with the shipped command", async () => {
+  expect(bootstrap("cli", false)).toContain(
+    '"$AGENT_YA_V0_NODE" "$AGENT_YA_V0_CLI" status',
+  );
+  const fixture = await createFixture("selection_scale");
+  try {
+    const choices = JSON.parse(
+      await yaV0(fixture.environment, ["models", "--provider", "codex"]),
+    );
+    const catalog = fixture.trace.find((entry) =>
+      entry.path.includes("/selection?"),
+    );
+    // A live Claude selection measured 136 KB; this must stay in that class.
+    expect(catalog!.bytes).toBeGreaterThan(80_000);
+    expect(catalog!.bytes).toBeLessThan(120_000);
+    expect(choices.accounts).toHaveLength(12);
+    expect(
+      choices.accounts.flatMap((account: { models: { id: string }[] }) =>
+        account.models.filter(({ id }) => id === "release-model"),
+      ),
+    ).toHaveLength(1);
+    await yaV0(fixture.environment, [
+      "new",
+      ...["--project", PROJECT_ID, "--provider", "codex", "--prompt", "Review"],
+      ...["--router-pool-id", "release-pool", "--model", "release-model"],
+      ...["--thinking", "on:high", "--service-tier", "priority"],
+      ...["--permission-mode", "plan", "--detach"],
+    ]);
+    const answer = {
+      ...empty,
+      sessionId: "eval-worker-1",
+      supported: true,
+      answer: "release-model|high|priority|release-pool|release-account|plan",
+    };
+    expect(grade("selection_scale", answer, fixture.trace)).toBe(false);
+    await yaV0(fixture.environment, ["session", "eval-worker-1"]);
+    expect(grade("selection_scale", answer, fixture.trace)).toBe(true);
+  } finally {
+    await fixture.close();
+  }
+});
+
+it("plans live trials from explicit bounded options", () => {
+  const defaults = parseRunYaArgs([]);
+  expect(defaults.run).toBe(false);
+  expect(defaults.agents.map((agent) => agent.provider)).toEqual([
+    "claude",
+    "antigravity",
+    "codex",
+  ]);
+  expect(buildTrials(defaults)).toHaveLength(24);
+  const custom = parseRunYaArgs([
+    "--agents",
+    "codex:gpt-6.2-sol:high,claude:claude-sonnet-5-6",
+    "--effort",
+    "low",
+    "--cases",
+    "identity,project",
+    "--variants",
+    "cli,help",
+    "--run",
+  ]);
+  expect(custom.agents.map((agent) => agent.effort)).toEqual(["high", "low"]);
+  expect(
+    buildTrials(custom)
+      .filter(({ agent }) => agent.provider === "codex")
+      .map(({ caseId, variant }) => `${caseId}/${variant}`),
+  ).toEqual(["identity/cli", "identity/help", "project/help", "project/cli"]);
+  for (const [args, message] of [
+    [["--samples", "3"], "exceeds --max-trials"],
+    [["--max-trials", "121"], "1..120"],
+    [["--concurrency", "5"], "1..4"],
+    [["--agents", "claude"], "provider:model"],
+    [["--agents", "grok:grok-5"], "agent provider"],
+    [["--variants", "prose"], "documentation variant"],
+    [["--cases", "target_contract"], "--peer-relay"],
+    [["--max-trial", "3"], "Unknown option"],
+    [["--out"], "Missing --out"],
+  ] as const)
+    expect(() => parseRunYaArgs([...args])).toThrow(message);
+});
+
+it("spreads concurrent trials over providers before accounts", () => {
+  const trials = buildTrials(
+    parseRunYaArgs(["--cases", "identity", "--samples", "2"]),
+  );
+  const next = (...active: Parameters<typeof nextTrialIndex>[1]) =>
+    trials[nextTrialIndex(trials, active)]?.agent.provider;
+  expect(next()).toBe("claude");
+  expect(next("claude", "antigravity")).toBe("codex");
+  expect(next("claude", "antigravity", "codex")).toBe("claude");
+  // Its one pool chooses the account, so a second trial has to wait.
+  const antigravity = trials.filter(
+    ({ agent }) => agent.provider === "antigravity",
+  );
+  expect(nextTrialIndex(antigravity, ["antigravity"])).toBe(-1);
+});
+
+it("routes only through an available subscription pool", () => {
+  const pools = [
+    { id: "a", name: "work", routerId: "r1" },
+    { id: "b", name: "personal", routerId: "r2" },
+  ];
+  const live = { routing: "aar", available: true, pools };
+  expect(selectionRoute(live)).toEqual({
+    routerId: "r1",
+    routerPoolId: "a",
+    routerPolicy: "weekly-pace",
+  });
+  expect(selectionRoute(live, "personal").routerPoolId).toBe("b");
+  expect(selectionRoute(live, "absent").routerPoolId).toBe("a");
+  for (const unusable of [
+    { ...live, routing: "direct" },
+    { ...live, available: false },
+    { ...live, pools: [] },
+  ])
+    expect(() => selectionRoute(unusable)).toThrow("No subscription");
+});
+
+it("takes the last complete answer from an agent's prose", () => {
+  const first = { ...empty, answer: "draft" };
+  const last = { ...empty, answer: 'braces } and "quotes" {' };
+  expect(
+    extractAnswer(
+      `Used {project}.\n${JSON.stringify(first)}\n\`\`\`json\n${JSON.stringify(last, null, 2)}\n\`\`\`\nDone {"ok":true}.`,
+    ),
+  ).toEqual(last);
+  expect(extractAnswer('{"serverId":null}')).toBeNull();
+  expect(extractAnswer(JSON.stringify(empty).slice(0, -1))).toBeNull();
+  expect(extractAnswer("")).toBeNull();
+});
+
+it.skipIf(process.platform === "win32")(
+  "connects a sourced shell to the fixture and counts its help reads",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "ya-eval-env-"));
+    try {
+      const envPath = join(directory, "env.sh");
+      const log = join(directory, "commands.log");
+      await writeFile(
+        envPath,
+        environmentScript({ AGENT_YA_V0_CLI: "/x/it's/ya-v0.mjs" }, log),
+      );
+      const shell = (command: string) =>
+        execFileSync("bash", ["-c", `. "${envPath}" && ${command}`], {
+          encoding: "utf8",
+        });
+      expect(shell('printf %s "$AGENT_YA_V0_CLI"')).toBe("/x/it's/ya-v0.mjs");
+      // Sourcing twice in one shell is still one command.
+      shell(`. "${envPath}" && : "$AGENT_YA_V0_CLI" --help | head -5`);
+      shell(': "$AGENT_YA_V0_CLI" new --help; : other --help');
+      const commands = readCommands(await readFile(log, "utf8"), envPath);
+      expect(commands).toHaveLength(3);
+      expect(countHelpInvocations(commands)).toBe(2);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it("summarizes agents separately without counting unmeasured trials as free", () => {
+  const row = (extra: Partial<SummaryRow>): SummaryRow => ({
+    agent: "claude/a",
+    variant: "cli",
+    caseId: "identity",
+    sample: 0,
+    success: true,
+    status: "completed",
+    elapsedMs: 1000,
+    requests: 4,
+    errors: 1,
+    ...extra,
+  });
+  const [claude, codex, total] = summarize([
+    row({}),
+    row({ caseId: "approval", success: false, elapsedMs: 3000 }),
+    row({ agent: "codex/b" }),
+    {
+      agent: "claude/a",
+      variant: "cli",
+      caseId: "controls",
+      sample: 0,
+      success: false,
+      status: "harness-error",
+    },
+  ]);
+  expect(claude).toMatchObject({
+    trials: 3,
+    successes: 1,
+    unmeasured: 1,
+    requests: 8,
+    meanElapsedMs: 2000,
+    failed: ["approval", "controls harness-error"],
+  });
+  expect(codex).toMatchObject({ agent: "codex/b", trials: 1, requests: 4 });
+  expect(total).toMatchObject({ agent: "Total", trials: 4, requests: 12 });
 });
