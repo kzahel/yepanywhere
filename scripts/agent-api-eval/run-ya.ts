@@ -268,6 +268,7 @@ type Route = ReturnType<typeof selectionRoute> & { routerAccountId?: string };
 /** Subscription accounts only, each busy one passed over while others are free. */
 class Accounts {
   private readonly busy = new Map<Provider, string[]>();
+  private readonly lastKnown = new Map<string, Route>();
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly server: OwnServer) {}
@@ -276,6 +277,7 @@ class Accounts {
   reserve(agent: AgentSpec): Promise<Route> {
     const pick = this.queue.then(async () => {
       const route = await this.pick(agent);
+      this.lastKnown.set(`${agent.provider}:${agent.model}`, route);
       if (route.routerAccountId)
         this.busy.set(agent.provider, [
           ...(this.busy.get(agent.provider) ?? []),
@@ -294,16 +296,27 @@ class Accounts {
   }
 
   private async pick(agent: AgentSpec): Promise<Route> {
-    if (agent.provider !== "antigravity" && existsSync(ACCOUNT_PICKER)) {
-      const picked = await this.pickAccount(agent);
-      if (picked) return picked;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        if (agent.provider !== "antigravity" && existsSync(ACCOUNT_PICKER)) {
+          const picked = await this.pickAccount(agent);
+          if (picked) return picked;
+        }
+        return selectionRoute(
+          await this.server.call<ApiSelection>("/selection", {
+            query: { provider: agent.provider },
+          }),
+          agent.provider === "antigravity" ? "personal-antigravity" : undefined,
+        );
+      } catch (error) {
+        lastError = error;
+        if (attempt < 2) await delay(1_000 * (attempt + 1));
+      }
     }
-    return selectionRoute(
-      await this.server.call<ApiSelection>("/selection", {
-        query: { provider: agent.provider },
-      }),
-      agent.provider === "antigravity" ? "personal-antigravity" : undefined,
-    );
+    const cached = this.lastKnown.get(`${agent.provider}:${agent.model}`);
+    if (cached) return cached;
+    throw lastError;
   }
 
   /** Null when the picker itself could not run. */
