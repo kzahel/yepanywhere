@@ -1,17 +1,34 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { requestProviderHost } from "../../../../scripts/provider-runtime-discovery.mjs";
-import { processGroupAlive } from "../../../../scripts/provider-process-identity.mjs";
+import {
+  captureProcessIdentity,
+  processGroupAlive,
+} from "../../../../scripts/provider-process-identity.mjs";
+import {
+  ensurePrivateWindowsDirectory,
+  isNamedWindowsJobAlive,
+} from "../../../../scripts/provider-windows-process.mjs";
+import {
+  endpointClosed,
+  shutdownTestWrapper,
+  windowsOwnedProcessGone,
+} from "./fixtures/wrapper-shutdown.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const tsxLoader = createRequire(import.meta.url).resolve("tsx");
+const preloadPath = join(
+  root,
+  "packages/server/test/scripts/fixtures/provider-host-preload.mjs",
+);
+const isWindows = process.platform === "win32";
 async function freePort() {
   const server = createServer();
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -19,19 +36,25 @@ async function freePort() {
   await new Promise((resolve) => server.close(resolve));
   return port;
 }
-async function waitFor(fn, timeout = 60_000) {
+// The first Windows assembly run exhausted 60s during cold backend startup.
+async function waitFor(fn, timeout = isWindows ? 120_000 : 60_000) {
   const deadline = Date.now() + timeout;
+  let lastError;
   while (Date.now() < deadline) {
     try {
       const value = await fn();
       if (value) return value;
-    } catch {}
+    } catch (error) {
+      lastError = error;
+    }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  throw new Error("Assembled provider-host barrier timed out");
+  throw new Error("Assembled provider-host barrier timed out", {
+    cause: lastError,
+  });
 }
 
-describe.skipIf(!["linux", "darwin"].includes(process.platform))(
+describe.skipIf(!["linux", "darwin", "win32"].includes(process.platform))(
   "assembled production provider worker",
   () => {
     // Intel CI 43617217632 exhausted 150s, then passed unchanged in 136.4s.
@@ -43,19 +66,23 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
       );
       const projectPath = join(directory, "project");
       await mkdir(projectPath);
+      const dataDir = join(directory, "data");
       const port = await freePort();
       const vitePort = await freePort();
       const env = {
         ...process.env,
-        NODE_OPTIONS: `--import ${tsxLoader} --import ${join(root, "packages/server/test/scripts/fixtures/provider-host-preload.mjs")}`,
+        NODE_OPTIONS: `--import ${pathToFileURL(tsxLoader).href} --import ${pathToFileURL(preloadPath).href}`,
         YA_HOST_TEST_ROOT: directory,
-        YEP_DATA_DIR: join(directory, "data"),
+        YEP_DATA_DIR: dataDir,
         YEP_PROVIDER_HOST_ENABLED: "true",
+        YEP_ALLOW_SUSPICIOUS_HOME: "true",
+        YEP_DEV_RELOAD_SKIP_PREFLIGHT: "1",
         YEP_PROVIDER_HOST_RUNTIME_DIR: join(directory, "host"),
         CLAUDE_CONFIG_DIR: join(directory, "claude"),
         CODEX_HOME: join(directory, "codex"),
         ENABLED_PROVIDERS: "claude",
         AUTH_DISABLED: "true",
+        LOG_PRETTY: "false",
         PORT: String(port),
         VITE_PORT: String(vitePort),
         YEP_VITE_CACHE_DIR: join(directory, "vite", "node_modules", ".vite"),
@@ -69,6 +96,34 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
         if (/^(npm_|PNPM_)/i.test(name)) delete env[name];
       delete env.VITEST;
       delete env.YEP_PROVIDER_RUNTIME_WORKER_PATH;
+      if (isWindows) {
+        // Keep the fresh profile from inheriting unrelated ACL entries from
+        // the host's temporary directory before the real peer store opens it.
+        ensurePrivateWindowsDirectory(dataDir);
+        // The scenario drives explicit restarts, so omit the Vite and source
+        // scans while Windows starts native helpers.
+        const bin = join(directory, "bin");
+        const server = join(root, "packages/server");
+        await mkdir(bin);
+        await writeFile(
+          join(bin, "pnpm.cmd"),
+          [
+            "@echo off",
+            'if "%2"=="@yep-anywhere/server" goto server',
+            `"${process.execPath}" -e "setInterval(() => {}, 1000)"`,
+            "exit /b %errorlevel%",
+            ":server",
+            "set NO_BACKEND_RELOAD=",
+            `cd /d "${server}"`,
+            `"${process.execPath}" --conditions=source src/index.ts`,
+            "",
+          ].join("\r\n"),
+        );
+        for (const name of Object.keys(env)) {
+          if (name.toLowerCase() === "path") delete env[name];
+        }
+        env.PATH = `${bin}${delimiter}${process.env.PATH}`;
+      }
       let output = "";
       const startWrapper = () => {
         const child = spawn(process.execPath, [join(root, "scripts/dev.js")], {
@@ -85,6 +140,60 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
         return child;
       };
       let wrapper = startWrapper();
+      const readDescriptor = async () =>
+        JSON.parse(await readFile(join(directory, "host/host.json"), "utf8"));
+      const stopWrapper = async () => {
+        const descriptor = await readDescriptor().catch((error) => {
+          if (error.code !== "ENOENT") throw error;
+          return undefined;
+        });
+        const control =
+          isWindows && wrapper.exitCode === null
+            ? await waitFor(
+                async () =>
+                  JSON.parse(
+                    await readFile(
+                      join(directory, `wrapper-${wrapper.pid}.json`),
+                      "utf8",
+                    ),
+                  ),
+                5_000,
+              )
+            : undefined;
+        await shutdownTestWrapper(wrapper, control);
+        await waitFor(
+          () => wrapper.exitCode !== null || wrapper.signalCode !== null,
+          isWindows ? 25_000 : 15_000,
+        );
+        expect(wrapper.exitCode).toBe(0);
+        if (!descriptor) return;
+        await waitFor(
+          () => endpointClosed(descriptor.controlSocketPath),
+          5_000,
+        );
+        for (const path of ["host.json", "host.lock", "token"]) {
+          expect(existsSync(join(directory, "host", path))).toBe(false);
+        }
+        if (isWindows) {
+          expect(windowsOwnedProcessGone(descriptor.owner)).toBe(true);
+          for (const {
+            jobName,
+            processGroupId,
+            leaderStartTime,
+          } of descriptor.processGroups) {
+            expect(await isNamedWindowsJobAlive(jobName)).toBe(false);
+            expect(
+              windowsOwnedProcessGone({
+                pid: processGroupId,
+                startTime: leaderStartTime,
+              }),
+            ).toBe(true);
+          }
+        } else {
+          for (const { processGroupId } of descriptor.processGroups)
+            expect(processGroupAlive(processGroupId)).toBe(false);
+        }
+      };
       const api = async (path, body, method) => {
         const response = await fetch(`http://127.0.0.1:${port}/api${path}`, {
           method: method ?? (body === undefined ? "GET" : "POST"),
@@ -108,10 +217,10 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
           .map(JSON.parse);
       let occupied;
       let worker;
-      let pendingWorker;
       let lastPendingStatus;
+      const failures = [];
       try {
-        await waitFor(() => api("/version"));
+        await waitFor(() => api("/project-queue"));
         const project = await api("/projects", { path: projectPath });
         const session = await api(
           `/projects/${project.project.id}/session-creations`,
@@ -126,9 +235,7 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
         await waitFor(async () =>
           (await barriers()).find((e) => e.type === "turn-started"),
         );
-        const descriptor = JSON.parse(
-          await readFile(join(directory, "host/host.json"), "utf8"),
-        );
+        const descriptor = await readDescriptor();
         const connection = {
           controlSocketPath: descriptor.controlSocketPath,
           token: (await readFile(join(directory, "host/token"), "utf8")).trim(),
@@ -199,9 +306,9 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
           ),
         );
         const pendingInventory = await inventory();
-        pendingWorker = (pendingInventory.runtimes ?? pendingInventory).find(
-          (row) => row.sessionId === pendingSession.sessionId,
-        );
+        const pendingWorker = (
+          pendingInventory.runtimes ?? pendingInventory
+        ).find((row) => row.sessionId === pendingSession.sessionId);
         expect(pendingWorker.creation.initialInputConsumed).toBe(false);
         await api(
           `/sessions/${session.sessionId}/mode`,
@@ -243,7 +350,7 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
         });
         // Reattachment happens during startup, before Hono binds its HTTP
         // listener. Host ownership alone is not an HTTP readiness barrier.
-        await waitFor(() => api("/version"));
+        await waitFor(() => api("/project-queue"));
         expect((await api("/project-queue")).dispatchState).toEqual({
           status: "running",
         });
@@ -338,6 +445,11 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
         expect(facts.find((e) => e.type === "approval-resolved").pid).toBe(
           worker.pid,
         );
+        const providerIdentities = isWindows
+          ? facts
+              .filter((event) => event.type === "provider-started")
+              .map((event) => captureProcessIdentity(event.providerPid))
+          : [];
         const after = await inventory();
         expect((after.runtimes?.[0] ?? after[0]).pid).toBe(worker.pid);
         expect(
@@ -362,16 +474,15 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
           target: { type: "existing-session", sessionId: session.sessionId },
           message: { text: "project after cold restart" },
         });
-        wrapper.kill("SIGTERM");
-        await waitFor(
-          () => wrapper.exitCode !== null || wrapper.signalCode !== null,
-          15_000,
-        );
+        await stopWrapper();
+        for (const identity of providerIdentities) {
+          expect(windowsOwnedProcessGone(identity)).toBe(true);
+        }
         expect(
           existsSync(join(directory, "data/queue-restart-handoff.json")),
         ).toBe(true);
         wrapper = startWrapper();
-        await waitFor(() => api("/version"));
+        await waitFor(() => api("/project-queue"));
         expect((await api("/project-queue")).dispatchState).toEqual({
           status: "running",
         });
@@ -401,16 +512,12 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
             (await api(`/sessions/${interrupted.sessionId}/process`)).process
               ?.state === "waiting-input",
         );
-        wrapper.kill("SIGTERM");
-        await waitFor(
-          () => wrapper.exitCode !== null || wrapper.signalCode !== null,
-          15_000,
-        );
+        await stopWrapper();
         expect(
           existsSync(join(directory, "data/queue-restart-handoff.json")),
         ).toBe(false);
         wrapper = startWrapper();
-        await waitFor(() => api("/version"));
+        await waitFor(() => api("/project-queue"));
         expect((await api("/project-queue")).dispatchState).toMatchObject({
           status: "paused",
           reason: "restart",
@@ -433,11 +540,7 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
           {},
         );
         await api("/project-queue/resume", {});
-        wrapper.kill("SIGTERM");
-        await waitFor(
-          () => wrapper.exitCode !== null || wrapper.signalCode !== null,
-          15_000,
-        );
+        await stopWrapper();
         expect(
           existsSync(join(directory, "data/queue-restart-handoff.json")),
         ).toBe(true);
@@ -455,11 +558,7 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
         await waitFor(() =>
           output.slice(outputStart).includes(`Port ${port} is already in use`),
         );
-        wrapper.kill("SIGTERM");
-        await waitFor(
-          () => wrapper.exitCode !== null || wrapper.signalCode !== null,
-          15_000,
-        );
+        await stopWrapper();
         expect(
           (await barriers()).filter((e) => e.type === "provider-started"),
         ).toHaveLength(beforeFailedStart);
@@ -469,7 +568,7 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
         await new Promise((resolve) => occupied.close(resolve));
         occupied = undefined;
         wrapper = startWrapper();
-        await waitFor(() => api("/version"));
+        await waitFor(() => api("/project-queue"));
         expect((await api("/project-queue")).dispatchState).toMatchObject({
           status: "paused",
           reason: "restart",
@@ -478,29 +577,43 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
           (await api(`/sessions/${session.sessionId}/process`)).process,
         ).toBeNull();
       } catch (error) {
-        throw new Error(
-          `${error.stack}\n${JSON.stringify({ lastPendingStatus, barriers: await barriers() }, null, 2)}\n${output.slice(-16000)}`,
+        failures.push(
+          new Error(
+            `${error.stack}\n${JSON.stringify({ lastPendingStatus, barriers: await barriers().catch(() => []) }, null, 2)}\n${output.slice(-16000)}`,
+            { cause: error },
+          ),
         );
-      } finally {
-        if (occupied) await new Promise((resolve) => occupied.close(resolve));
-        wrapper.kill("SIGTERM");
-        await waitFor(
-          () => wrapper.exitCode !== null || wrapper.signalCode !== null,
-          15_000,
-        ).catch(() => wrapper.kill("SIGKILL"));
-        // Host shutdown terminates workers before closing/unlinking its socket.
-        // Observe both outcomes in the existing cleanup budget; worker exit
-        // alone does not establish that the host has completed shutdown.
-        await waitFor(
-          () =>
-            (!worker || !processGroupAlive(worker.processGroupId)) &&
-            (!pendingWorker ||
-              !processGroupAlive(pendingWorker.processGroupId)) &&
-            !existsSync(join(directory, "host/control.sock")),
-          5000,
-        );
-        await rm(directory, { recursive: true, force: true });
       }
+      try {
+        if (occupied) await new Promise((resolve) => occupied.close(resolve));
+        try {
+          if (wrapper.exitCode === null && wrapper.signalCode === null)
+            await stopWrapper();
+        } catch (error) {
+          if (wrapper.exitCode === null && wrapper.signalCode === null) {
+            if (isWindows) {
+              execFileSync(
+                "taskkill.exe",
+                ["/PID", String(wrapper.pid), "/T", "/F"],
+                {
+                  windowsHide: true,
+                  stdio: "ignore",
+                },
+              );
+            } else wrapper.kill("SIGKILL");
+          }
+          await waitFor(
+            () => wrapper.exitCode !== null || wrapper.signalCode !== null,
+            5_000,
+          );
+          failures.push(error);
+        }
+      } finally {
+        await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+      }
+      if (failures.length === 1) throw failures[0];
+      if (failures.length > 1)
+        throw new AggregateError(failures, failures[0].message);
     }, 300_000);
   },
 );

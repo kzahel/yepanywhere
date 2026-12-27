@@ -10,47 +10,26 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { requestProviderHost } from "../../../../scripts/provider-runtime-discovery.mjs";
+import { processGroupAlive } from "../../../../scripts/provider-process-identity.mjs";
+import { isNamedWindowsJobAlive } from "../../../../scripts/provider-windows-process.mjs";
 import {
-  processGroupAlive,
-  processIdentityState,
-} from "../../../../scripts/provider-process-identity.mjs";
+  endpointClosed,
+  shutdownTestWrapper,
+  windowsOwnedProcessGone,
+} from "./fixtures/wrapper-shutdown.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../../..");
 const isWindows = process.platform === "win32";
 
-/** Windows workers have a Job rather than a process group, so ask by PID. */
-function workerAlive(pid) {
-  if (!isWindows) return processGroupAlive(pid);
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error.code === "ESRCH") return false;
-    throw error;
-  }
-}
-
-function endpointClosed(path) {
-  if (!isWindows) return !existsSync(path);
-  return new Promise((resolve) => {
-    const socket = createConnection(path);
-    socket.once("connect", () => {
-      socket.destroy();
-      resolve(false);
-    });
-    socket.once("error", (error) => resolve(error.code === "ENOENT"));
-  });
-}
-
 async function waitFor(fn) {
-  const deadline = Date.now() + (isWindows ? 30_000 : 20_000);
+  // Cold Windows capability, storage and identity probes can run in sequence.
+  const deadline = Date.now() + (isWindows ? 45_000 : 20_000);
   while (Date.now() < deadline) {
     try {
       const result = await fn();
@@ -65,8 +44,7 @@ describe.skipIf(!["linux", "darwin", "win32"].includes(process.platform))(
   "provider host terminal ownership",
   () => {
     it.each([
-      // The Windows dev wrapper does not own a provider host yet.
-      ...(isWindows ? [] : ["wrapper-loss"]),
+      "wrapper-loss",
       "foreground",
       ...(process.platform === "linux" ? [] : ["source-owner"]),
     ])(
@@ -99,6 +77,7 @@ describe.skipIf(!["linux", "darwin", "win32"].includes(process.platform))(
         const env = {
           ...inherited,
           PATH: `${bin}${delimiter}${process.env.PATH}`,
+          YEP_ALLOW_SUSPICIOUS_HOME: "true",
           PORT: "3498",
           YA_TEST_WRAPPER_EVENTS: events,
           YEP_PROVIDER_HOST_ENABLED: "true",
@@ -131,8 +110,10 @@ describe.skipIf(!["linux", "darwin", "win32"].includes(process.platform))(
         };
         const descriptor = async () =>
           JSON.parse(await readFile(join(runtime, "host.json"), "utf8"));
-        let worker;
+        let workerAlive;
         let cleanupError;
+        const readEvents = async () =>
+          (await readFile(events, "utf8")).trim().split("\n").map(JSON.parse);
         try {
           let owner;
           if (mode === "foreground") {
@@ -170,7 +151,7 @@ describe.skipIf(!["linux", "darwin", "win32"].includes(process.platform))(
             token: (await readFile(join(runtime, "token"), "utf8")).trim(),
             protocolVersion: host.hostProtocolVersion,
           };
-          worker = await requestProviderHost(
+          const worker = await requestProviderHost(
             connection,
             {
               op: "launch",
@@ -182,12 +163,21 @@ describe.skipIf(!["linux", "darwin", "win32"].includes(process.platform))(
             },
             10_000,
           );
-          expect(workerAlive(worker.processGroupId)).toBe(true);
-          wrapper.kill(
-            mode === "wrapper-loss" || mode === "source-owner"
-              ? "SIGKILL"
-              : "SIGTERM",
-          );
+          if (isWindows) {
+            const target = (await descriptor()).processGroups.find(
+              (entry) => entry.processGroupId === worker.processGroupId,
+            );
+            expect(target?.jobName).toBeTruthy();
+            workerAlive = () => isNamedWindowsJobAlive(target.jobName);
+          } else {
+            workerAlive = () => processGroupAlive(worker.processGroupId);
+          }
+          expect(await workerAlive()).toBe(true);
+          if (mode === "foreground") {
+            await shutdownTestWrapper(wrapper, (await readEvents())[0]);
+          } else {
+            wrapper.kill("SIGKILL");
+          }
           await waitFor(
             () => wrapper.exitCode !== null || wrapper.signalCode !== null,
           );
@@ -196,20 +186,20 @@ describe.skipIf(!["linux", "darwin", "win32"].includes(process.platform))(
               (await requestProviderHost(connection, { op: "inventory" }))[0]
                 .pid,
             ).toBe(worker.pid);
-            expect(workerAlive(worker.processGroupId)).toBe(true);
+            expect(await workerAlive()).toBe(true);
             // Windows signals terminate a host before it can clean up.
             if (isWindows)
               owner.send({ type: "shutdown", reason: "test stop" });
             else owner.kill("SIGHUP");
           }
-          await waitFor(() => !workerAlive(worker.processGroupId));
+          await waitFor(async () => !(await workerAlive()));
           await waitFor(
             async () =>
               (await endpointClosed(host.controlSocketPath)) &&
               !existsSync(join(runtime, "host.json")),
           );
           if (isWindows)
-            await waitFor(() => processIdentityState(host.owner) === "absent");
+            await waitFor(() => windowsOwnedProcessGone(host.owner));
         } catch (error) {
           throw new Error(`${error.stack}\n${output}`);
         } finally {
@@ -236,7 +226,7 @@ describe.skipIf(!["linux", "darwin", "win32"].includes(process.platform))(
                 if (error.code !== "ESRCH") cleanupError ??= error;
               }
             }
-          if (worker) await waitFor(() => !workerAlive(worker.processGroupId));
+          if (workerAlive) await waitFor(async () => !(await workerAlive()));
           await rm(directory, { recursive: true, force: true, maxRetries: 5 });
         }
         if (cleanupError) throw cleanupError;

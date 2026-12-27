@@ -128,7 +128,7 @@ export function mountArtifactDeliveryRoutes(
   app.route("/api", artifactPreviews.routes);
   const projectApps = createProjectAppRuntime({
     dataDir: effectiveDataDir,
-    hosted: isProviderRuntimeHostAvailable(),
+    hosted: process.platform !== "win32" && isProviderRuntimeHostAvailable(),
     scanner,
     store: projectAppStore,
     artifacts: artifactServer,

@@ -221,10 +221,11 @@ Scheduled safe restart remembers its own temporary dispatch pause and patient
 preservation separately from an existing user pause. Cancelling the schedule
 restores only that temporary pause; it does not undo a later manual pause.
 
-Paths that forcefully kill Hono, including the current Windows wrapper fallback,
-cannot publish an orderly handoff and retain paused recovery. The portable
-queue/admission checks run on all hosts; the assembled provider-host continuity
-case targets capable Linux/macOS Node launches.
+Paths that forcefully kill Hono leave queued work paused for recovery.
+Windows handoffs record the controller's process creation identity when it is
+available. A newer process that reused the controller's PID does not block
+recovery. A matching or unreadable identity blocks recovery. Older handoff
+records still require the recorded PID to be absent.
 
 Local macOS Node 24.22.1 verification covers successful reload, full cold restart,
 forced interruption, failed port binding without handoff regeneration, retained
@@ -878,6 +879,7 @@ The wrapper owns one explicit state machine:
 | `SIGHUP` to wrapper | same as API Restart | keep eligible runtimes alive |
 | unexpected Hono exit | `running` → bounded `recovering` | keep alive only through recovery deadline |
 | `SIGINT` / `SIGTERM` | any state → `shutting-down` | interrupt/drain, then reap |
+| Authenticated wrapper `shutdown` request | any state → `shutting-down` | interrupt/drain, then reap |
 | wrapper/host control loss | any state → bounded owner-loss shutdown | reap |
 
 The in-app API uses an acknowledged private request to the wrapper. `SIGHUP` is
@@ -888,11 +890,19 @@ waits for the old generation to detach and exit, then starts exactly one
 replacement. It never forwards HUP to Codex app-server.
 
 Delayed exit notifications from a retired backend generation must not start
-recovery or shut down its replacement. On Windows, replacement and terminal
-cleanup stop each owned launcher tree before starting new children; stopping
-only the shell PID must not leave old pnpm, tsx or Vite descendants alive.
-Windows retains ordinary in-Hono provider ownership and interrupting restart
-semantics; process-tree cleanup does not imply provider continuity.
+recovery or shut down its replacement. On Windows, a registered backend can
+attach a persistent connection to the wrapper's authenticated loopback
+control server. The wrapper sends reload or shutdown over that backend's
+connection and allows up to 15 seconds for it to exit. Older backends without
+a connection take the immediate tree-termination fallback. The wrapper reaps
+any remaining launcher after a graceful backend exit. On terminal shutdown
+it keeps the control server open through backend, host and frontend cleanup.
+
+An opt-in Windows Node source checkout running the non-watch wrapper can
+preserve hosted sessions across Hono reload. A verified, live provider host
+that temporarily stops answering keeps its sessions. A dead wrapper releases
+its owned provider host through the host's IPC lifetime lease; named Jobs
+contain its workers and their descendants. Watch mode disables hosting.
 
 ### Development bind takeover
 
@@ -1264,10 +1274,10 @@ render it, and the native-host availability capability is no longer
 advertised. Its capability ids remain reserved for their original meanings.
 
 The shared host is enabled by default on Linux Node source checkouts under the
-non-watch development wrapper. macOS source checkouts default to ordinary
+non-watch development wrapper. macOS and Windows Node source checkouts default to ordinary
 in-Hono provider ownership and opt into the shared host with
 `YEP_PROVIDER_HOST_ENABLED=true`. An explicit false disables automatic host
-discovery and launch on either platform. The explicit `pnpm provider-host`
+discovery and launch. The explicit `pnpm provider-host`
 foreground command remains available, but a server attaches to it only when
 its provider-host policy is enabled. Host capability requires:
 
@@ -1278,7 +1288,7 @@ its provider-host policy is enabled. Host capability requires:
 - wrapper-generation registration for Hono control; and
 - bounded owner-loss cleanup owned by the host and its terminal owner.
 
-Windows, macOS Bun, compiled macOS servers, Desktop, and intentionally disabled
+Windows and macOS Bun, compiled servers, Desktop, and intentionally disabled
 source launches retain ordinary in-Hono provider ownership. Enabled supported
 direct source launches attach or start the host instead of silently skipping
 it. Failed or ambiguous probes on enabled supported launches continue

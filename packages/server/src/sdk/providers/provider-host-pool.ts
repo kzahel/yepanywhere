@@ -10,6 +10,9 @@ import type {
 
 export const MAX_CONCURRENT_PROVIDER_HOSTS = 2;
 const HOST_REQUEST_TIMEOUT_MS = 15_000;
+// A cold Windows worker took 17s in the assembled test. Allow the host's
+// 30s worker-ready budget plus time for Windows Job assignment.
+const WINDOWS_HOST_LAUNCH_TIMEOUT_MS = 45_000;
 const HOST_PROTOCOL_VERSION = 3;
 let nextRequestId = 1;
 
@@ -627,6 +630,9 @@ async function launch(payload: Record<string, unknown>) {
       host,
       "launch",
       payload,
+      process.platform === "win32"
+        ? { timeoutMs: WINDOWS_HOST_LAUNCH_TIMEOUT_MS }
+        : undefined,
     );
     if (host.status) host.status.runtimeCount++;
     return annotate(host, runtime);

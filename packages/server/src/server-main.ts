@@ -20,6 +20,7 @@ import {
   setServerRestartHandler,
   drainServerRequests,
   completeQueueRecovery,
+  finishServerRestart,
 } from "./server-restart-control.js";
 import type { QueueRestartHandoff } from "./services/QueueRestartHandoff.js";
 import { restoreRestartQueues } from "./services/restoreRestartQueues.js";
@@ -29,7 +30,10 @@ import {
   initCodexCorrelationDebugLogger,
 } from "./codex/correlationDebugLogger.js";
 import { loadConfig } from "./config.js";
-import { registerDevWrapperBackend } from "./dev-wrapper-client.js";
+import {
+  connectDevWrapperControl,
+  registerDevWrapperBackend,
+} from "./dev-wrapper-client.js";
 import type { DeviceBridgeService } from "./device/DeviceBridgeService.js";
 import { createDeviceBridgeIfAvailable } from "./device/device-bridge-startup.js";
 import { DESKTOP_BOOTSTRAP_PROTOCOL_VERSION } from "./desktop/DesktopBootstrapService.js";
@@ -150,6 +154,7 @@ let sourceWatcherForShutdown: SourceWatcher | undefined;
 let stopResourceSampling: (() => Promise<void>) | null = null;
 let isShuttingDown = false;
 let queueRestartForShutdown: QueueRestartHandoff | undefined;
+let closeDevWrapperControl: (() => void) | undefined;
 
 /**
  * Graceful shutdown handler.
@@ -289,6 +294,7 @@ async function gracefulShutdown(signal: string, source = signal) {
   console.log("[Shutdown] Credential saves settled");
 
   closeCodexCorrelationDebugLogger();
+  closeDevWrapperControl?.();
   console.log("[Shutdown] Cleanup complete, exiting");
   if (shutdownVerified) queueRestartForShutdown?.commit();
   process.exit(0);
@@ -510,6 +516,10 @@ async function startServer() {
   await serverSettingsService.initialize();
   markStartup("serverSettingsService initialized");
   if (await registerDevWrapperBackend()) {
+    closeDevWrapperControl = await connectDevWrapperControl({
+      onReload: () => finishServerRestart(0, "SIGHUP"),
+      onShutdown: () => void gracefulShutdown("SIGTERM", "wrapper shutdown"),
+    });
     console.log("[DevWrapper] Registered backend process");
   }
   if (await ensureProviderRuntimeHost()) {

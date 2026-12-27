@@ -579,11 +579,10 @@ state reports interruption; the next open in YA relaunches it
 ([start on open](#start-on-open)), as does an opted-in address's next visit
 ([auto-start](#auto-start-on-visit)).
 
-Provider hosting supports Linux and macOS Node source launches; Unix-domain
-IPC is not Linux-specific. Project service execution still requires the
-existing enforced project-write sandbox and network firewall, currently Linux.
-Neither hosting nor fallback relaxes that requirement. Static apps need no
-runner and remain independently available.
+Windows Node provider hosts leave project app delivery with Hono. Project
+service execution still requires the enforced project-write sandbox and
+network firewall, currently Linux. Static apps need no runner and remain
+available.
 
 Project Settings and Settings → Apps show app state and explicit Start/Stop
 separately from reserved-address serving. Dismissing the pane changes neither.

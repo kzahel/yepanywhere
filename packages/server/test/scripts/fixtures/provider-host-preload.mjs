@@ -1,13 +1,19 @@
 // Test-only adapter seam. The real Hono, host, production worker,
 // ProviderSessionOwner, socket adapter and proxy all execute unchanged.
 // Loaded explicitly with Node --import, never from production code.
-import { appendFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 
 const root = process.env.YA_HOST_TEST_ROOT;
-const target = process.argv[1] ?? "";
+const target = (process.argv[1] ?? "").replaceAll("\\", "/");
 if (
   root &&
   (target.endsWith("/src/index.ts") ||
@@ -23,6 +29,15 @@ if (
       `${JSON.stringify({ ...event, pid: process.pid, at: Date.now() })}\n`,
     );
   record({ type: "module", target });
+  if (target.endsWith("/src/index.ts") && process.env.YEP_DEV_WRAPPER_PID) {
+    writeFileSync(
+      join(root, `wrapper-${process.env.YEP_DEV_WRAPPER_PID}.json`),
+      JSON.stringify({
+        port: process.env.YEP_DEV_WRAPPER_PORT,
+        token: process.env.YEP_DEV_WRAPPER_TOKEN,
+      }),
+    );
+  }
   const provider = getRawProvider("claude");
   provider.isInstalled = async () => true;
   provider.isAuthenticated = async () => true;

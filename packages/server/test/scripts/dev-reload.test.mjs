@@ -1,10 +1,11 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   chmod,
   copyFile,
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   writeFile,
   readdir,
@@ -16,9 +17,35 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { requestProviderHost } from "../../../../scripts/provider-runtime-discovery.mjs";
+import { readDevRuntimeSource } from "../../../../scripts/dev-runtime-source.mjs";
+import { shutdownTestWrapper } from "./fixtures/wrapper-shutdown.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../../..");
+const isWindows = process.platform === "win32";
+
+async function fixturePnpmEnv(bin) {
+  await mkdir(bin);
+  const fixture = join(here, "fixtures/dev-wrapper-child.mjs");
+  if (isWindows) {
+    await writeFile(
+      join(bin, "pnpm.cmd"),
+      `@echo off\r\n"${process.execPath}" "${fixture}" %*\r\n`,
+    );
+  } else {
+    await copyFile(fixture, join(bin, "pnpm"));
+    await chmod(join(bin, "pnpm"), 0o755);
+  }
+  return {
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([key]) => key.toLowerCase() !== "path",
+      ),
+    ),
+    PATH: `${bin}${delimiter}${process.env.PATH}`,
+    YEP_ALLOW_SUSPICIOUS_HOME: "true",
+  };
+}
 
 async function readEvents(path) {
   try {
@@ -29,7 +56,29 @@ async function readEvents(path) {
   }
 }
 
-function reload({ port, token }, request = { op: "reload" }) {
+async function stopFixtureWrapper(wrapper, eventsFile) {
+  const connection = (await readEvents(eventsFile)).find(
+    (event) => event.port && event.token,
+  );
+  try {
+    await shutdownTestWrapper(wrapper, connection);
+  } catch (error) {
+    if (isWindows && wrapper.exitCode === null && wrapper.signalCode === null) {
+      execFileSync("taskkill.exe", ["/PID", String(wrapper.pid), "/T", "/F"], {
+        windowsHide: true,
+        stdio: "ignore",
+        timeout: 10_000,
+      });
+    }
+    throw error;
+  }
+}
+
+function reload(
+  { port, token, httpPort },
+  request = { op: "reload" },
+  commit = false,
+) {
   return new Promise((resolveRequest, reject) => {
     const socket = createConnection({ host: "127.0.0.1", port: Number(port) });
     socket.setEncoding("utf8");
@@ -45,10 +94,19 @@ function reload({ port, token }, request = { op: "reload" }) {
     });
     socket.on("data", (chunk) => {
       response += chunk;
+      if (commit && response.includes("\n") && JSON.parse(response).ok) {
+        socket.end(`${JSON.stringify({ token, op: "commitSafeReload" })}\n`);
+      }
     });
     socket.on("end", () => {
       try {
-        resolveRequest(JSON.parse(response));
+        const result = JSON.parse(response);
+        if (commit && result.ok) {
+          void fetch(`http://127.0.0.1:${httpPort}/fixture/safe-exit`).then(
+            () => resolveRequest(result),
+            reject,
+          );
+        } else resolveRequest(result);
       } catch (error) {
         reject(error);
       }
@@ -58,6 +116,7 @@ function reload({ port, token }, request = { op: "reload" }) {
 
 async function makeReloadCheckout(directory) {
   const checkout = join(directory, "checkout");
+  const placeSource = isWindows ? copyFile : symlink;
   const entry = join(checkout, "packages/server/src/index.ts");
   await mkdir(join(checkout, "scripts"), { recursive: true });
   await mkdir(join(checkout, "packages/client/src"), { recursive: true });
@@ -90,38 +149,29 @@ importers:
     join(root, "scripts/dev.js"),
     join(checkout, "scripts/dev.js"),
   );
-  for (const name of [
-    "dev-built-client.mjs",
-    "dev-runtime-source.mjs",
-    "dev-reload-dependencies.mjs",
-    "dev-reload-preflight.mjs",
-    "dev-instance-provenance.mjs",
-    "provider-runtime-discovery.mjs",
-    "provider-runtime-turns.mjs",
-    "provider-project-services.mjs",
-    "provider-process-identity.mjs",
-    "safe-home.js",
-  ]) {
-    await symlink(join(root, "scripts", name), join(checkout, "scripts", name));
-  }
-  await copyFile(
-    join(root, "scripts/provider-runtime-host.mjs"),
-    join(checkout, "scripts/provider-runtime-host.mjs"),
-  );
-  for (const name of [
-    "services/image-preparation.mjs",
-    "sdk/providers/provider-memory-budget.mjs",
-    "sdk/providers/creation-runtime-record.mjs",
-    "sdk/providers/bound-runtime-identity.mjs",
-  ]) {
-    const target = join(checkout, "packages/server/src", name);
+  const host = "scripts/provider-runtime-host.mjs";
+  const sources = new Set([
+    ...readDevRuntimeSource(root, "wrapper").paths,
+    ...readDevRuntimeSource(root, "provider-host").paths,
+    "scripts/dev-reload-preflight.mjs",
+  ]);
+  sources.delete("scripts/dev.js");
+  sources.delete(host);
+  await copyFile(join(root, host), join(checkout, host));
+  for (const name of sources) {
+    const target = join(checkout, name);
     await mkdir(dirname(target), { recursive: true });
-    await symlink(join(root, "packages/server/src", name), target);
+    await placeSource(join(root, name), target);
   }
-  await symlink(
-    join(root, "node_modules/tsx"),
-    join(checkout, "node_modules/tsx"),
-  );
+  for (const name of isWindows
+    ? ["tsx", "typescript", "esbuild", "yaml", "semver"]
+    : ["tsx"]) {
+    await symlink(
+      await realpath(join(root, "node_modules", name)),
+      join(checkout, "node_modules", name),
+      isWindows ? "junction" : "dir",
+    );
+  }
   return { checkout, entry, baseLock };
 }
 
@@ -130,20 +180,14 @@ async function servedPid(event) {
   return response.json();
 }
 
-// The real shared provider host and its process-group ownership run on Linux and macOS.
-describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
+describe.skipIf(!["linux", "darwin", "win32"].includes(process.platform))(
   "development wrapper reload",
   () => {
     it("builds before replacing the backend and retains the last client on failure", async () => {
       const directory = await mkdtemp(join(tmpdir(), "ya-built-client-test-"));
       const bin = join(directory, "bin");
       const eventsFile = join(directory, "events.jsonl");
-      await mkdir(bin);
-      await copyFile(
-        join(here, "fixtures/dev-wrapper-child.mjs"),
-        join(bin, "pnpm"),
-      );
-      await chmod(join(bin, "pnpm"), 0o755);
+      const fixtureEnv = await fixturePnpmEnv(bin);
       const { checkout } = await makeReloadCheckout(directory);
       const wrapper = spawn(
         process.execPath,
@@ -151,8 +195,7 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
         {
           cwd: root,
           env: {
-            ...process.env,
-            PATH: `${bin}${delimiter}${process.env.PATH}`,
+            ...fixtureEnv,
             PORT: "3497",
             YA_TEST_WRAPPER_EVENTS: eventsFile,
             YEP_PROVIDER_HOST_ENABLED: "false",
@@ -181,7 +224,7 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
           await readFile(join(first.distPath, "index.html"), "utf8"),
         ).toContain("built");
         const firstAssets = await readdir(join(first.distPath, "assets"));
-        await reload(first);
+        expect(await reload(first)).toEqual({ ok: true });
         await expect
           .poll(async () => (await servers()).length, { timeout: 10000 })
           .toBe(2);
@@ -203,7 +246,7 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
         expect(await servers()).toHaveLength(2);
         expect(() => process.kill(unchanged.pid, 0)).not.toThrow();
         await rm(`${eventsFile}.fail`);
-        await reload(unchanged);
+        expect(await reload(unchanged)).toEqual({ ok: true });
         await expect
           .poll(async () => (await servers()).length, { timeout: 10000 })
           .toBe(3);
@@ -232,7 +275,7 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
       } catch (error) {
         throw new Error(`${error.message}\n${output}`, { cause: error });
       } finally {
-        wrapper.kill("SIGTERM");
+        await stopFixtureWrapper(wrapper, eventsFile);
         await expect
           .poll(() => wrapper.exitCode ?? wrapper.signalCode, {
             timeout: 10000,
@@ -249,71 +292,77 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
       }
     }, 30000);
 
-    it("keeps provider hosting disabled when explicitly configured", async () => {
-      const directory = await mkdtemp(
-        join(
-          process.platform === "darwin" ? "/tmp" : tmpdir(),
-          "ya-dev-no-provider-host-",
-        ),
-      );
-      const bin = join(directory, "bin");
-      const runtime = join(directory, "host");
-      const eventsFile = join(directory, "events.jsonl");
-      await mkdir(bin);
-      await copyFile(
-        join(here, "fixtures/dev-wrapper-child.mjs"),
-        join(bin, "pnpm"),
-      );
-      await chmod(join(bin, "pnpm"), 0o755);
-      const wrapper = spawn(
-        process.execPath,
-        [join(root, "scripts/dev.js"), "--no-frontend-reload"],
-        {
-          cwd: root,
-          env: {
-            ...process.env,
-            PATH: `${bin}${delimiter}${process.env.PATH}`,
-            PORT: "3498",
-            YA_TEST_WRAPPER_EVENTS: eventsFile,
-            YEP_PROVIDER_HOST_ENABLED: "false",
-            YEP_PROVIDER_HOST_RUNTIME_DIR: runtime,
+    it.each(["disabled policy", "watch mode"])(
+      "keeps provider hosting disabled in %s",
+      async (mode) => {
+        const directory = await mkdtemp(
+          join(
+            process.platform === "darwin" ? "/tmp" : tmpdir(),
+            "ya-dev-no-provider-host-",
+          ),
+        );
+        const bin = join(directory, "bin");
+        const runtime = join(directory, "host");
+        const eventsFile = join(directory, "events.jsonl");
+        const fixtureEnv = await fixturePnpmEnv(bin);
+        const wrapper = spawn(
+          process.execPath,
+          [
+            join(root, "scripts/dev.js"),
+            mode === "watch mode" ? "--watch" : "--no-frontend-reload",
+          ],
+          {
+            cwd: root,
+            env: {
+              ...fixtureEnv,
+              PORT: "3498",
+              YA_TEST_WRAPPER_EVENTS: eventsFile,
+              YEP_PROVIDER_HOST_ENABLED: String(mode === "watch mode"),
+              YEP_PROVIDER_HOST_RUNTIME_DIR: runtime,
+            },
+            stdio: ["ignore", "pipe", "pipe"],
           },
-          stdio: ["ignore", "pipe", "pipe"],
-        },
-      );
-      let output = "";
-      wrapper.stdout.on("data", (chunk) => {
-        output += chunk;
-      });
-      wrapper.stderr.on("data", (chunk) => {
-        output += chunk;
-      });
-      try {
-        await expect
-          .poll(async () => (await readEvents(eventsFile)).length, {
-            timeout: 10000,
-          })
-          .toBe(2);
-        expect(output).toContain("Provider host: DISABLED");
-        expect(() => process.kill(wrapper.pid, 0)).not.toThrow();
-        await expect(
-          readFile(join(runtime, "host.json"), "utf8"),
-        ).rejects.toMatchObject({ code: "ENOENT" });
-      } catch (error) {
-        throw new Error(`${error.message}\n${output}`, { cause: error });
-      } finally {
-        wrapper.kill("SIGTERM");
-        await expect
-          .poll(() => wrapper.exitCode ?? wrapper.signalCode, {
-            timeout: 10000,
-          })
-          .not.toBeNull();
-        for (const event of await readEvents(eventsFile)) {
-          expect(() => process.kill(event.pid, 0)).toThrow();
+        );
+        let output = "";
+        wrapper.stdout.on("data", (chunk) => {
+          output += chunk;
+        });
+        wrapper.stderr.on("data", (chunk) => {
+          output += chunk;
+        });
+        try {
+          await expect
+            .poll(async () => (await readEvents(eventsFile)).length, {
+              timeout: 10000,
+            })
+            .toBe(2);
+          expect(output).toContain("Provider host: DISABLED");
+          expect(
+            (await readEvents(eventsFile)).find(
+              (event) => event.role === "server",
+            ).providerHostEnabled,
+          ).toBe("false");
+          expect(() => process.kill(wrapper.pid, 0)).not.toThrow();
+          await expect(
+            readFile(join(runtime, "host.json"), "utf8"),
+          ).rejects.toMatchObject({ code: "ENOENT" });
+        } catch (error) {
+          throw new Error(`${error.message}\n${output}`, { cause: error });
+        } finally {
+          await stopFixtureWrapper(wrapper, eventsFile);
+          await expect
+            .poll(() => wrapper.exitCode ?? wrapper.signalCode, {
+              timeout: isWindows ? 25_000 : 10_000,
+            })
+            .not.toBeNull();
+          for (const event of await readEvents(eventsFile)) {
+            expect(() => process.kill(event.pid, 0)).toThrow();
+          }
+          await rm(directory, { recursive: true });
         }
-        await rm(directory, { recursive: true });
-      }
-    }, 30000);
+      },
+      30000,
+    );
 
     it("replaces frontend and backend while preserving a live provider worker", async () => {
       const directory = await mkdtemp(
@@ -325,12 +374,7 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
       const bin = join(directory, "bin");
       const runtime = join(directory, "host");
       const eventsFile = join(directory, "events.jsonl");
-      await mkdir(bin);
-      await copyFile(
-        join(here, "fixtures/dev-wrapper-child.mjs"),
-        join(bin, "pnpm"),
-      );
-      await chmod(join(bin, "pnpm"), 0o755);
+      const fixtureEnv = await fixturePnpmEnv(bin);
       const { checkout, entry, baseLock } = await makeReloadCheckout(directory);
       const wrapper = spawn(
         process.execPath,
@@ -338,9 +382,8 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
         {
           cwd: root,
           env: {
-            ...process.env,
+            ...fixtureEnv,
             YEP_DEV_RELOAD_SKIP_PREFLIGHT: undefined,
-            PATH: `${bin}${delimiter}${process.env.PATH}`,
             PORT: "3499",
             YA_TEST_WRAPPER_EVENTS: eventsFile,
             YEP_PROVIDER_HOST_ENABLED: "true",
@@ -363,7 +406,7 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
       try {
         await expect
           .poll(async () => (await readEvents(eventsFile)).length, {
-            timeout: 10000,
+            timeout: isWindows ? 40_000 : 10_000,
           })
           .toBe(2);
         const before = await readEvents(eventsFile);
@@ -385,7 +428,7 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
             sessionId: "reload-worker",
             options: {},
           },
-          5000,
+          isWindows ? 15_000 : 5_000,
         );
         expect(worker.pid).toBeGreaterThan(1);
         const backend = before.find((event) => event.role === "server");
@@ -487,16 +530,33 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
           join(checkout, ".env"),
           "YEP_DEV_RELOAD_SKIP_PREFLIGHT=1\n",
         );
-        wrapper.kill("SIGHUP");
-        await expect
-          .poll(
-            async () =>
-              (await readEvents(eventsFile)).filter(
-                (event) => event.role === "client",
-              ).length,
-            { timeout: 10000 },
-          )
-          .toBe(3);
+        if (!isWindows) {
+          wrapper.kill("SIGHUP");
+          await expect
+            .poll(
+              async () =>
+                (await readEvents(eventsFile)).filter(
+                  (event) => event.role === "client",
+                ).length,
+              { timeout: 10000 },
+            )
+            .toBe(3);
+        } else {
+          const incumbent = after
+            .filter((event) => event.role === "server")
+            .at(-1);
+          expect(
+            await reload(
+              incumbent,
+              {
+                op: "safeReload",
+                generation: incumbent.generation,
+                pid: incumbent.pid,
+              },
+              true,
+            ),
+          ).toEqual({ ok: true });
+        }
         await expect
           .poll(
             async () =>
@@ -522,7 +582,7 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
       } catch (error) {
         throw new Error(`${error.message}\n${output}`, { cause: error });
       } finally {
-        wrapper.kill("SIGTERM");
+        await stopFixtureWrapper(wrapper, eventsFile);
         await expect
           .poll(() => wrapper.exitCode ?? wrapper.signalCode, {
             timeout: 10000,
@@ -533,6 +593,6 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
         }
         await rm(directory, { recursive: true });
       }
-    }, 30000);
+    }, 60_000);
   },
 );

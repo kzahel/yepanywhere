@@ -7,6 +7,11 @@ export function captureProcessIdentity(pid?: number): {
   startTime: string;
 };
 
+export function processIdentityState(target: {
+  pid: number;
+  startTime: string;
+}): "absent" | "same" | "different";
+
 export function isNamedPipePath(value: unknown): boolean;
 
 export function windowsProviderHostCapability():

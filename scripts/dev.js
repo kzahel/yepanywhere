@@ -19,7 +19,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer as createNetServer } from "node:net";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
@@ -40,6 +40,7 @@ import {
   providerHostCapability,
   providerHostEnabled,
 } from "./provider-process-identity.mjs";
+import { reapRecordedWindowsJobs } from "./provider-windows-process.mjs";
 import { exitIfUnsafeHome } from "./safe-home.js";
 import { prepareBuiltClient } from "./dev-built-client.mjs";
 import { readDevRuntimeSource } from "./dev-runtime-source.mjs";
@@ -52,10 +53,9 @@ import {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = join(__dirname, "..");
 const isWindows = process.platform === "win32";
+const providerHostStartupMs = isWindows ? 20_000 : 5_000;
+const windowsBackendStopMs = 15_000;
 const pnpmBin = isWindows ? "pnpm.cmd" : "pnpm";
-// Node 24+ on Windows requires shell:true to spawn .cmd files (CVE-2024-27980).
-// DEP0190 warns about unescaped args, but all args here are hardcoded literals.
-const shellOption = isWindows ? { shell: true } : {};
 
 exitIfUnsafeHome({ entrypoint: "pnpm dev" });
 
@@ -149,7 +149,7 @@ const backendWatch = args.includes("--watch");
 const noFrontendReload = args.includes("--no-frontend-reload");
 const builtClient = args.includes("--built-client");
 const extensionDevelopment = args.includes("--extension");
-const providerHostPolicyEnabled = providerHostEnabled();
+const providerHostPolicyEnabled = providerHostEnabled() && !backendWatch;
 
 // Port configuration: PORT + 0 = server, PORT + 1 = maintenance, PORT + 2 = vite
 const basePort = process.env.PORT
@@ -212,7 +212,6 @@ const clientBuildEnv = { ...env };
 const reloadSafeRuntimeHostsEnabled =
   providerHostPolicyEnabled &&
   providerHostCapability().supported &&
-  !backendWatch &&
   (env.USE_MOCK_SDK !== "true" ||
     Boolean(env.YEP_PROVIDER_RUNTIME_WORKER_PATH));
 const providerHostPaths = reloadSafeRuntimeHostsEnabled
@@ -287,6 +286,7 @@ function reportedProcessGroups(message) {
         target.leaderStartTime,
     );
   }
+  if (isWindows) return [];
   return (message?.processGroupIds ?? [])
     .filter(
       (processGroupId) =>
@@ -367,31 +367,64 @@ function waitForChildExit(child, timeoutMs) {
   });
 }
 
+function managedTargetAlive(child, target) {
+  if (isWindows && target === child.pid)
+    return child.exitCode === null && child.signalCode === null;
+  return processTargetAlive(target);
+}
+
+function sendBackendControl(child, op) {
+  const socket = child?.controlSocket;
+  if (
+    !socket ||
+    socket.destroyed ||
+    !socket.writable ||
+    socket.yaBackendPid !== child.backendPid ||
+    socket.yaGeneration !== child.yaGeneration
+  )
+    return false;
+  socket.write(`${JSON.stringify({ op })}\n`);
+  return true;
+}
+
+async function stopWindowsChild(child, targets, name) {
+  // Preserve the launcher's ancestry until taskkill has reaped its tree.
+  for (const target of targets) {
+    if (!managedTargetAlive(child, target)) continue;
+    try {
+      await promisify(execFile)(
+        "taskkill.exe",
+        ["/PID", String(target), "/T", "/F"],
+        { windowsHide: true, timeout: 10_000 },
+      );
+    } catch (error) {
+      if (!(await waitForProcessTargetsExit(child, [target], 1_500)))
+        throw error;
+    }
+  }
+  if (!(await waitForProcessTargetsExit(child, targets, 1_500))) {
+    throw new Error(`${name} process target survived tree termination`);
+  }
+}
+
+function waitForWindowsBackendExit(child, timeoutMs) {
+  return waitForProcessTargetsExit(child, [child.backendPid], timeoutMs);
+}
+
 async function stopManagedChild(child, name, firstWaitMs = 3_000) {
   const targets = managedTargets(child);
-  if (!targets.some(processTargetAlive)) return;
   if (isWindows) {
-    // Kill the tree while its launcher still exists. Killing cmd.exe first
-    // loses the ancestry needed to stop pnpm, tsx, Vite and their descendants.
-    for (const target of targets) {
-      if (!processTargetAlive(target)) continue;
-      await new Promise((resolve, reject) => {
-        execFile(
-          "taskkill.exe",
-          ["/PID", String(target), "/T", "/F"],
-          { windowsHide: true, timeout: 10_000 },
-          (error) => {
-            if (error && processTargetAlive(target)) reject(error);
-            else resolve();
-          },
-        );
-      });
+    if (name === "backend" && sendBackendControl(child, "shutdown")) {
+      if (await waitForWindowsBackendExit(child, firstWaitMs)) {
+        await stopWindowsChild(child, [child.pid], name);
+        return;
+      }
+      console.warn("[Shutdown] Backend did not finish shutdown; escalating");
     }
-    if (!(await waitForProcessTargetsExit(targets, 1_500))) {
-      throw new Error(`${name} process target survived tree termination`);
-    }
+    await stopWindowsChild(child, targets, name);
     return;
   }
+  if (!targets.some(processTargetAlive)) return;
   // pnpm/tsx can terminate their descendants when signaled. Let the known
   // backend finish its own shutdown before reclaiming its launcher group.
   // Watch mode must stop its launcher so it cannot restart that backend.
@@ -405,7 +438,7 @@ async function stopManagedChild(child, name, firstWaitMs = 3_000) {
   } else {
     signalManagedChild(child, "SIGTERM");
   }
-  if (await waitForProcessTargetsExit(targets, firstWaitMs)) return;
+  if (await waitForProcessTargetsExit(child, targets, firstWaitMs)) return;
   console.warn(`[Shutdown] ${name} did not stop after SIGTERM; forcing it`);
   for (const target of targets) {
     if (!processTargetAlive(target)) continue;
@@ -415,14 +448,14 @@ async function stopManagedChild(child, name, firstWaitMs = 3_000) {
       if (error?.code !== "ESRCH") throw error;
     }
   }
-  if (!(await waitForProcessTargetsExit(targets, 1_500))) {
+  if (!(await waitForProcessTargetsExit(child, targets, 1_500))) {
     throw new Error(`${name} process target survived SIGKILL`);
   }
 }
 
-async function waitForProcessTargetsExit(targets, timeoutMs) {
+async function waitForProcessTargetsExit(child, targets, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
-  while (targets.some(processTargetAlive)) {
+  while (targets.some((target) => managedTargetAlive(child, target))) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) return false;
     await new Promise((resolve) =>
@@ -454,6 +487,14 @@ async function reapRuntimeProcessGroup(reportedTarget) {
 }
 
 function spawnManaged(command, childArgs, options) {
+  if (isWindows && command === pnpmBin) {
+    // Arguments are fixed literals or the generated path relative to rootDir.
+    return spawn(
+      process.env.ComSpec || "cmd.exe",
+      ["/d", "/s", "/c", [command, ...childArgs].join(" ")],
+      { ...options, windowsVerbatimArguments: true },
+    );
+  }
   return spawn(command, childArgs, {
     ...options,
     detached: !isWindows,
@@ -481,7 +522,7 @@ function discoverCompatibleProviderHost(options) {
   });
 }
 
-async function waitForProviderHost(timeoutMs = 5_000) {
+async function waitForProviderHost(timeoutMs = providerHostStartupMs) {
   const deadline = Date.now() + timeoutMs;
   let discovery = await discoverCompatibleProviderHost();
   while (
@@ -534,7 +575,8 @@ async function startProviderRuntimeHost() {
   const host = spawn(process.execPath, [providerHostEntrypoint], {
     cwd: rootDir,
     env: hostEnvironment,
-    detached: !isWindows,
+    detached: true,
+    windowsHide: isWindows,
     stdio: ["ignore", "inherit", "inherit", "ipc"],
   });
   providerRuntimeHostChild = host;
@@ -568,18 +610,24 @@ async function startProviderRuntimeHost() {
           finish(() =>
             reject(new Error("Provider runtime host startup timed out")),
           ),
-        5_000,
+        providerHostStartupMs,
       );
       host.on("message", onMessage);
       host.once("error", onError);
       host.once("exit", onExitBeforeReady);
     });
   } catch (error) {
-    if (providerRuntimeHostChild === host) providerRuntimeHostChild = null;
+    if (!host.pid && providerRuntimeHostChild === host)
+      providerRuntimeHostChild = null;
     const concurrentHost = await waitForProviderHost();
     if (concurrentHost.state === "available") {
-      configureProviderHostEnvironment(concurrentHost);
-      console.log("[ProviderRuntimeHost] Attached after a concurrent start");
+      if (concurrentHost.descriptor.owner.pid === host.pid) {
+        ownProviderRuntimeHost(host, concurrentHost);
+      } else {
+        if (providerRuntimeHostChild === host) providerRuntimeHostChild = null;
+        configureProviderHostEnvironment(concurrentHost);
+        console.log("[ProviderRuntimeHost] Attached after a concurrent start");
+      }
       return;
     }
     throw error;
@@ -588,11 +636,15 @@ async function startProviderRuntimeHost() {
   discovery = await waitForProviderHost();
   if (discovery.state !== "available") {
     throw new Error(
-      `Provider runtime host did not publish a usable descriptor (${discovery.state})`,
+      `Provider runtime host did not publish a usable descriptor (${discovery.state})${discovery.error ? `: ${discovery.error}` : ""}`,
     );
   }
-  configureProviderHostEnvironment(discovery, "wrapper");
+  ownProviderRuntimeHost(host, discovery);
+}
 
+function ownProviderRuntimeHost(host, discovery) {
+  providerRuntimeHostChild = host;
+  configureProviderHostEnvironment(discovery, "wrapper");
   host.on("message", (message) => {
     if (message?.type === "runtimeLaunched") {
       const targets = reportedProcessGroups(message);
@@ -623,9 +675,8 @@ async function startProviderRuntimeHost() {
 }
 
 /**
- * A reload keeps the provider host so its sessions survive. A host that stays
- * unanswering for the whole wait has no usable sessions left, and the
- * replacement backend could not start one, so replace it instead.
+ * A verified Windows host that has stopped answering keeps its sessions.
+ * Discovery reports unresponsive-live separately from a gone owner.
  */
 async function replaceUnresponsiveProviderRuntimeHost() {
   if (!providerHostPaths) return;
@@ -659,10 +710,9 @@ async function stopProviderRuntimeHost({ terminal = false } = {}) {
 async function stopBaseProviderRuntimeHost() {
   const host = providerRuntimeHostChild;
   if (host && host.exitCode === null && host.signalCode === null) {
-    try {
-      host.send({ type: "shutdown", reason: "dev wrapper shutdown" });
-    } catch {
-      // The fallback process-group sweep below remains authoritative.
+    if (host.connected) {
+      // Losing IPC during shutdown still goes through exit and worker checks.
+      host.send({ type: "shutdown", reason: "dev wrapper shutdown" }, () => {});
     }
     if (!(await waitForChildExit(host, 7_000))) {
       host.kill("SIGTERM");
@@ -681,6 +731,11 @@ async function stopBaseProviderRuntimeHost() {
       groups.set(processGroupId, target);
     }
   }
+  if (isWindows) {
+    await reapRecordedWindowsJobs([...groups.values()]);
+    providerRuntimeProcessGroups.clear();
+    return;
+  }
   const results = await Promise.allSettled(
     [...groups.values()].map(reapRuntimeProcessGroup),
   );
@@ -691,6 +746,28 @@ async function stopBaseProviderRuntimeHost() {
       `Failed to reap ${failures.length} provider runtime process group(s)`,
     );
   }
+}
+
+function attachBackendControl(socket, server, request) {
+  if (
+    !server?.backendPid ||
+    request.generation !== server.yaGeneration ||
+    request.pid !== server.backendPid
+  ) {
+    socket.end(
+      `${JSON.stringify({ ok: false, error: "stale backend control attachment" })}\n`,
+    );
+    return;
+  }
+  const previous = server.controlSocket;
+  socket.yaBackendPid = request.pid;
+  socket.yaGeneration = request.generation;
+  server.controlSocket = socket;
+  if (previous !== socket) previous?.destroy();
+  socket.once("close", () => {
+    if (server.controlSocket === socket) server.controlSocket = undefined;
+  });
+  socket.write(`${JSON.stringify({ ok: true })}\n`);
 }
 
 async function startWrapperControlServer() {
@@ -718,10 +795,25 @@ async function startWrapperControlServer() {
           );
           return;
         }
-        if (request.token !== wrapperToken) {
+        if (request?.token !== wrapperToken) {
           socket.end(
             `${JSON.stringify({ ok: false, error: "unauthorized" })}\n`,
           );
+          return;
+        }
+        if (wrapperState === "shutting-down") {
+          socket.end(
+            `${JSON.stringify({ ok: false, error: "wrapper is shutting down" })}\n`,
+          );
+          return;
+        }
+        if (request.op === "attachBackendControl") {
+          attachBackendControl(socket, serverChild, request);
+          continue;
+        }
+        if (request.op === "shutdown") {
+          socket.end(`${JSON.stringify({ ok: true })}\n`);
+          void shutdownWrapper("Control socket shutdown");
           return;
         }
         if (request.op === "registerBackend") {
@@ -1006,10 +1098,20 @@ async function completeServerReload(server, backendStopping = false) {
   }
   const client = clientChild;
   try {
-    if (isWindows && !backendStopping) {
-      await stopManagedChild(server, "backend reload");
+    if (isWindows) {
+      const graceful = backendStopping || sendBackendControl(server, "reload");
+      if (!graceful) {
+        await stopManagedChild(server, "backend reload");
+      } else if (
+        await waitForWindowsBackendExit(server, windowsBackendStopMs)
+      ) {
+        await stopWindowsChild(server, [server.pid], "backend reload");
+      } else {
+        console.warn("[Reload] Backend did not finish shutdown; escalating");
+        await stopManagedChild(server, "backend reload", 2_000);
+      }
     } else if (
-      !(await waitForProcessTargetsExit(managedTargets(server), 10_000))
+      !(await waitForProcessTargetsExit(server, managedTargets(server), 10_000))
     ) {
       console.warn("[Reload] Backend did not finish shutdown; escalating");
       await stopManagedChild(server, "backend reload", 2_000);
@@ -1079,11 +1181,11 @@ async function shutdownWrapper(reason, exitCode = 0) {
   shutdownPromise = (async () => {
     console.log(`[Shutdown] ${reason}`);
     const failures = [];
-    await closeWrapperControlServer().catch((error) => failures.push(error));
-
-    await stopManagedChild(serverChild, "backend", 7_000).catch((error) =>
-      failures.push(error),
-    );
+    await stopManagedChild(
+      serverChild,
+      "backend",
+      isWindows ? windowsBackendStopMs : 7_000,
+    ).catch((error) => failures.push(error));
     await stopProviderRuntimeHost({ terminal: true }).catch((error) =>
       failures.push(error),
     );
@@ -1101,6 +1203,7 @@ async function shutdownWrapper(reason, exitCode = 0) {
       );
     }
     await removeRetiredClientBuilds().catch((error) => failures.push(error));
+    await closeWrapperControlServer().catch((error) => failures.push(error));
 
     for (const failure of failures) {
       console.error(`[Shutdown] ${errorMessage(failure)}`);
@@ -1151,7 +1254,6 @@ function startServer() {
         YEP_SERVER_GENERATION: generation,
       },
       stdio: "inherit",
-      ...shellOption,
     },
   );
   server.yaGeneration = generation;
@@ -1189,7 +1291,6 @@ function startClient() {
       cwd: rootDir,
       env,
       stdio: ["ignore", "pipe", "pipe"],
-      ...shellOption,
     },
   );
 
@@ -1239,10 +1340,10 @@ async function buildClient() {
           "vite",
           "build",
           "--outDir",
-          directory,
+          isWindows ? relative(rootDir, directory) : directory,
           "--emptyOutDir",
         ],
-        { cwd: rootDir, env: clientBuildEnv, stdio: "inherit", ...shellOption },
+        { cwd: rootDir, env: clientBuildEnv, stdio: "inherit" },
       );
       clientChild = child;
       await new Promise((resolve, reject) => {

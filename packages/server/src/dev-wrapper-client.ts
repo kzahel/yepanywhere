@@ -180,6 +180,87 @@ export function registerDevWrapperBackend(): Promise<boolean> {
   );
 }
 
+export function connectDevWrapperControl(handlers: {
+  onReload: () => void;
+  onShutdown: () => void;
+}): Promise<() => void> {
+  const wrapperEnv = getModuleEnv("dev-wrapper");
+  const port = Number(wrapperEnv.PORT);
+  const token = wrapperEnv.TOKEN?.trim();
+  const generation = process.env.YEP_SERVER_GENERATION?.trim();
+  if (!token || !generation || !wrapperEnv.PORT?.trim())
+    return Promise.resolve(() => {});
+  if (!Number.isInteger(port) || port < 1 || port > 65_535)
+    return Promise.reject(
+      new Error("Invalid development wrapper control port"),
+    );
+
+  return new Promise((resolve, reject) => {
+    const socket = createConnection({ host: "127.0.0.1", port });
+    const close = () => socket.destroy();
+    let attached = false;
+    let buffer = "";
+    const timeout = setTimeout(() => {
+      socket.destroy(
+        new Error("Development wrapper control attachment timed out"),
+      );
+    }, REQUEST_TIMEOUT_MS);
+    socket.setEncoding("utf8");
+    socket.once("connect", () => {
+      socket.write(
+        `${JSON.stringify({ token, op: "attachBackendControl", generation, pid: process.pid })}\n`,
+      );
+    });
+    socket.on("data", (chunk) => {
+      const lines = (buffer + chunk).split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        let message: { ok?: boolean; error?: string; op?: string } | null;
+        try {
+          message = JSON.parse(line);
+        } catch {
+          socket.destroy(
+            new Error("Invalid development wrapper control message"),
+          );
+          return;
+        }
+        if (!attached) {
+          clearTimeout(timeout);
+          if (message?.ok === false && message.error === "unknown operation") {
+            close();
+            resolve(() => {});
+            return;
+          }
+          if (message?.ok !== true) {
+            socket.destroy(
+              new Error(
+                message?.error ??
+                  "Development wrapper control attachment rejected",
+              ),
+            );
+            return;
+          }
+          attached = true;
+          socket.unref();
+          resolve(close);
+        } else if (message?.op === "reload") {
+          handlers.onReload();
+        } else if (message?.op === "shutdown") {
+          handlers.onShutdown();
+        }
+      }
+    });
+    socket.once("error", reject);
+    socket.once("close", () => {
+      clearTimeout(timeout);
+      if (!attached)
+        reject(
+          new Error("Development wrapper closed during control attachment"),
+        );
+    });
+  });
+}
+
 /** Tell the wrapper that this generation proved ownership of its main bind. */
 export function reportDevWrapperListening(args: {
   host: string;

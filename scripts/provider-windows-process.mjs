@@ -8,6 +8,9 @@ import {
   rmSync,
 } from "node:fs";
 import { win32 } from "node:path";
+import { retryWindowsFileContention } from "./windows-file-contention.mjs";
+
+export { retryWindowsFileContention } from "./windows-file-contention.mjs";
 
 const PROCESS_SOURCE = `
 using System;
@@ -400,7 +403,6 @@ const CLOSE_TIMEOUT_MS = 2_000;
 const OUTPUT_LIMIT = 4 * 1024;
 const ACCESS_TIMEOUT_MS = 15_000;
 const ACCESS_OUTPUT_LIMIT = 256 * 1024;
-const FILE_CONTENTION_MS = 1_500;
 const WORKER_EXIT_MS = 2_000;
 const LOCAL_SYSTEM_SID = "S-1-5-18";
 const ADMINISTRATORS_SID = "S-1-5-32-544";
@@ -1049,28 +1051,6 @@ export function holdWorkerMessages(child) {
     child.off("message", hold);
     for (const message of held) child.emit("message", message);
   };
-}
-
-/**
- * Windows refuses to rename or delete a file another process has open, which
- * an ordinary concurrent reader or a virus scanner does briefly. The operation
- * runs again from the start, so it must recheck anything it relies on.
- */
-export function retryWindowsFileContention(operation) {
-  if (process.platform !== "win32") return operation();
-  const deadline = performance.now() + FILE_CONTENTION_MS;
-  for (let delayMs = 5; ; delayMs = Math.min(50, delayMs * 2)) {
-    try {
-      return operation();
-    } catch (error) {
-      if (
-        !["EPERM", "EBUSY", "EACCES"].includes(error?.code) ||
-        performance.now() >= deadline
-      )
-        throw error;
-    }
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
-  }
 }
 
 function pathPresent(path) {

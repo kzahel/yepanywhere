@@ -13,9 +13,12 @@ const token = process.env.YEP_DEV_WRAPPER_TOKEN;
 const port = Number(process.env.YEP_DEV_WRAPPER_PORT);
 let httpPort;
 if (!isBuild) {
-  const server = createServer((_request, response) =>
-    response.end(JSON.stringify(process.pid)),
-  );
+  const server = createServer((request, response) => {
+    response.end(JSON.stringify(process.pid), () => {
+      if (role === "server" && request.url === "/fixture/safe-exit")
+        process.exit(0);
+    });
+  });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   httpPort = server.address().port;
 }
@@ -51,6 +54,7 @@ appendFileSync(
     httpPort,
     nodeEnv: process.env.NODE_ENV,
     distPath: process.env.CLIENT_DIST_PATH,
+    providerHostEnabled: process.env.YEP_PROVIDER_HOST_ENABLED,
   })}\n`,
 );
 if (isBuild) {

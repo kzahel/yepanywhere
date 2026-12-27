@@ -35,7 +35,7 @@ function readHostDescriptor(root, paths) {
 }
 
 async function legacyHostOwnership(pid, wrapperPid, signal) {
-  if (!wrapperPid) return "external";
+  if (process.platform === "win32" || !wrapperPid) return "external";
   const { stdout } = await promisify(execFile)(
     "ps",
     ["-o", "ppid=", "-p", String(pid)],
