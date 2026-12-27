@@ -7,6 +7,7 @@ import type { Project } from "../supervisor/types.js";
 import { encodeProjectId } from "../projects/paths.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import {
+  type HiddenProjects,
   indexProjectRoots,
   linkedWorktreeFolderHolding,
   type ProjectRootIndex,
@@ -101,13 +102,15 @@ export async function findFileOwner(
 /**
  * `findFileOwner`, but a file in a linked worktree of these projects belongs
  * to the worktree even when none of them is it: its project has other bytes
- * under the same relative path, or none.
+ * under the same relative path, or none. A worktree hidden as a project of its
+ * own is never named.
  */
 async function findFolderOwner(
   written: string,
   resolvedFile: string,
   projects: readonly OwningProject[],
   roots: ProjectRootIndex,
+  hiding: HiddenProjects,
   currentProjectPath: string,
 ): Promise<FileOwnerProject | null> {
   const owner = await findFileOwner(
@@ -116,7 +119,11 @@ async function findFolderOwner(
     projects,
     currentProjectPath,
   );
-  const worktree = await linkedWorktreeFolderHolding(resolvedFile, roots);
+  const worktree = await linkedWorktreeFolderHolding(
+    resolvedFile,
+    roots,
+    hiding,
+  );
   // An owner below the worktree's folder, or the listed worktree itself.
   if (
     worktree === null ||
@@ -145,7 +152,8 @@ function isInOrAt(path: string, folder: string): boolean {
  * also before discovery lists it.
  */
 export async function findKnownFileOwners(
-  scanner: Pick<ProjectScanner, "listProjects" | "readRetainedProjects">,
+  scanner: Pick<ProjectScanner, "listProjects" | "readRetainedProjects"> &
+    HiddenProjects,
   files: readonly { written: string; resolved: string }[],
   currentProjectPath?: string,
 ): Promise<(FileOwnerProject | null)[]> {
@@ -169,6 +177,7 @@ export async function findKnownFileOwners(
           file.resolved,
           resolved,
           roots,
+          scanner,
           currentProjectPath ?? file.written,
         ),
       ),

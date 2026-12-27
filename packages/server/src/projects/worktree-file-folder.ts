@@ -36,6 +36,11 @@ function isPathInFolder(path: string, folder: string): boolean {
 /** The folders of listed projects, to look an owner up in without reading any. */
 export type ProjectRootIndex = ReadonlySet<string>;
 
+/** Tells which folders are hidden projects; a source without it hides none. */
+export type HiddenProjects = Partial<
+  Pick<ProjectScanner, "isHiddenProjectPath">
+>;
+
 /** Index project folders whose links the caller has already resolved. */
 export function indexProjectRoots(
   resolvedPaths: readonly string[],
@@ -48,10 +53,15 @@ export function indexProjectRoots(
  * the projects has in the same repository, or null. Where projects nest, the
  * deepest folder holds it. A repository nested in the worktree belongs to it,
  * as it does to any project folder.
+ *
+ * Null as well when that folder is hidden as a project of its own, as naming
+ * its id is refused ({@link isOpenWorktreeOf}); no folder around it is tried
+ * then.
  */
 export async function linkedWorktreeFolderHolding(
   path: string,
   projects: ProjectRootIndex,
+  hiding: HiddenProjects,
 ): Promise<string | null> {
   if (projects.size === 0) return null;
   for (let at = path; ; ) {
@@ -69,7 +79,7 @@ export async function linkedWorktreeFolderHolding(
           projects.has(worktreeIdentityKey(owner)) &&
           (await isLinkedWorktreeOf(owner, folder))
         )
-          return folder;
+          return hiding.isHiddenProjectPath?.(folder) ? null : folder;
         if (dirname(folder) === folder) break;
       }
     if (dirname(worktreeRoot) === worktreeRoot) return null;

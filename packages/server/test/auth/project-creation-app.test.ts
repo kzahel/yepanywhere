@@ -506,6 +506,26 @@ describe("a limited user's project creation through the app", () => {
     expect((await get(`/api/projects/${treeId}/git`)).status).toBe(404);
     const file = await get(`/api/projects/${treeId}/files?path=README.md`);
     expect(file.status).toBe(404);
+
+    // Nor by a path into it, which its listed main project does not vouch for.
+    const at = (kind: string, path: string) =>
+      get(`/api/${kind}?path=${encodeURIComponent(path)}`);
+    const ownerOf = (path: string) =>
+      at(`projects/${toUrlProjectId(main)}/file-owner`, path);
+    for (const folder of [tree, join(outside, "way-in")]) {
+      if (folder !== tree) await symlink(tree, folder);
+      const text = join(folder, "packages/app/a.txt");
+      const shot = join(folder, "shot.png");
+      await writeFile(shot, "not shown");
+      expect((await at("local-file", text)).status).toBe(403);
+      expect((await at("local-image", shot)).status).toBe(403);
+      expect((await ownerOf(text)).status).toBe(403);
+    }
+    const beside = join(other, "packages/app/a.txt");
+    expect((await at("local-file", beside)).status).toBe(200);
+    expect(await (await ownerOf(beside)).json()).toMatchObject({
+      owner: { projectId: toUrlProjectId(other) },
+    });
   });
 
   it("shows a worktree session's images only as far as its folder is granted", async () => {

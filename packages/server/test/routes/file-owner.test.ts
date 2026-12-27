@@ -217,6 +217,41 @@ describe("file-owner route", () => {
     }
   });
 
+  it("names no owner in a worktree hidden as its own project", async () => {
+    const main = await createRepository(join(base, "repo"));
+    const tree = await addWorktree(main, join(base, "fix"), "fix");
+    const other = await addWorktree(main, join(base, "other"), "other");
+    const within = (folder: string) => join(folder, "packages/app/a.txt");
+    const ownersWith = async (hidden: string, names: string[]) => {
+      const projects = names.map(known);
+      const owners = await findKnownFileOwners(
+        {
+          listProjects: async () => projects,
+          readRetainedProjects: async () => ({
+            projects,
+            complete: true,
+            refreshing: false,
+          }),
+          isHiddenProjectPath: (path) => path === hidden,
+        },
+        [tree, other].map((folder) => ({
+          written: within(folder),
+          resolved: within(folder),
+        })),
+      );
+      return owners.map((owner) => owner?.projectPath ?? null);
+    };
+    const app = "packages/app";
+    expect(await ownersWith(tree, ["repo"])).toEqual([null, other]);
+    // The deepest folder decides, and the one around it does not stand in.
+    expect(await ownersWith(join(tree, app), ["repo", `repo/${app}`])).toEqual([
+      null,
+      join(other, app),
+    ]);
+    // Folders that enclose a hidden worktree still hold its files.
+    expect(await ownersWith(tree, ["repo", "."])).toEqual([base, other]);
+  });
+
   it("refuses missing files, disallowed files, and limited users", async () => {
     const lookup = await createApp();
     expect((await lookup(join(base, "b/missing.md"))).status).toBe(404);

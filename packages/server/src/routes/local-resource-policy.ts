@@ -17,7 +17,12 @@ import {
  * Files are granted by folder, so every read lists a worktree as its own.
  */
 type LocalResourceScanner = Pick<ProjectScanner, "listProjects"> &
-  Partial<Pick<ProjectScanner, "listSettledProjects" | "readRetainedProjects">>;
+  Partial<
+    Pick<
+      ProjectScanner,
+      "isHiddenProjectPath" | "listSettledProjects" | "readRetainedProjects"
+    >
+  >;
 
 interface LocalResourcePolicyDeps {
   /**
@@ -283,9 +288,10 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
 
   /**
    * Whether a project folder, or a worktree of one that no scan has listed
-   * yet, contains what was located. Only for a reader who may read every
-   * project: `settled` checks never ask, and a limited reader's policy has no
-   * projects.
+   * yet, contains what was located. A worktree hidden as a project of its own
+   * admits nothing, though its main project is listed. Only for a reader who
+   * may read every project: `settled` checks never ask, and a limited reader's
+   * policy has no projects.
    */
   async function inProjectOrWorktree(
     path: string,
@@ -294,7 +300,11 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     index: ProjectRootIndex = indexProjectRoots(projectRoots),
   ): Promise<boolean> {
     if (projectRoots.some((root) => contains(path, root))) return true;
-    const folder = await linkedWorktreeFolderHolding(path, index);
+    const folder = await linkedWorktreeFolderHolding(
+      path,
+      index,
+      deps.scanner ?? {},
+    );
     return folder !== null && contains(path, folder);
   }
 

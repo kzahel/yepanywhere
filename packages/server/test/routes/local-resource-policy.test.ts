@@ -24,6 +24,10 @@ import {
   createLocalResourcePathPolicy,
 } from "../../src/routes/local-resource-policy.js";
 import { stalledDiscovery } from "../support/stalled-discovery.js";
+import {
+  addWorktree,
+  createRepository,
+} from "../utils/git-worktree-fixture.js";
 import { projectForPath } from "./route-fixtures.js";
 
 /** Runs between resolving a path and recording which file it names. */
@@ -368,6 +372,39 @@ describe("opening a path while project discovery is stalled", () => {
       expect(await named).toBe(moved);
     },
   );
+
+  it("admits nothing in a worktree hidden as its own project", async () => {
+    const main = await createRepository(path.join(root, "repo"));
+    const tree = await addWorktree(main, path.join(root, "fix"), "fix");
+    const inside = path.join(tree, "packages/app/a.txt");
+    const link = path.join(root, "way-in");
+    await symlink(tree, link);
+    let hidden: string | undefined;
+    const policy = createLocalResourcePathPolicy({
+      allowedPaths: [],
+      scanner: {
+        listProjects: async () => [projectForPath(main)],
+        isHiddenProjectPath: (folder) => folder === hidden,
+      },
+    });
+    const answers = async () => [
+      (await policy.resolveAllowedFilePath(inside)).ok,
+      (
+        await policy.resolveAllowedFilePath(
+          path.join(link, "packages/app/a.txt"),
+        )
+      ).ok,
+      (await policy.findAllowedFilePaths([inside])).size === 1,
+      await policy.isAllowedDirectory(tree),
+      (await policy.resolveAllowedDirectory(tree)).ok,
+    ];
+    expect(new Set(await answers())).toEqual(new Set([true]));
+    // Applies to the next request, link discovery's cached projects included.
+    hidden = tree;
+    expect(new Set(await answers())).toEqual(new Set([false]));
+    expect((await policy.resolveAllowedFilePath(main)).ok).toBe(false);
+    expect(await policy.isAllowedDirectory(main)).toBe(true);
+  });
 
   it("stops admitting a project once it is hidden or projects are excluded", async () => {
     const metadata = new ProjectMetadataService({

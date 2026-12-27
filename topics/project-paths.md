@@ -215,8 +215,12 @@ stands in for the worktree:
   listed only for its worktrees' sessions counts, and so do its own files. A
   folder beside a project, a `.git` file the repository does not name back, a
   worktree of a repository that is no project here, a hidden project's
-  worktree, and a worktree that is itself a hidden project are refused. Its id must spell the folder's real path, because access
-  is judged by the path as written.
+  worktree, and a worktree that is itself a hidden project are refused. That
+  holds for the worktree's id and for an absolute path alike: a hidden
+  worktree's file is not served, and `file-owner` names no project for it,
+  though its main project is listed. The deepest worktree holding the file
+  decides. Its id must spell the folder's real path, because access is judged
+  by the path as written.
 - **A reader without the folder learns nothing about it.** For a limited user
   whose grants do not cover the worktree, its requests answer 404 and the
   session's messages mark no name as an existing file. An image a tool named by
