@@ -49,6 +49,7 @@ Official apps from AI providers:
 | [Paradev](paradev.md) | Desktop + native mobile + headless host | Any CLI; structured chat for Claude, Codex, OpenCode, Pi | Managed Git worktrees, integrated GitHub review, cloud workspaces and event-triggered runs |
 | [HAPI](hapi.md) | Web + CLI | Claude, Codex, Gemini, OpenCode | CLI-wrapper architecture, terminal page |
 | [Happy](happy.md) | Desktop + headless runtime + native mobile; legacy CLI | Claude, Codex, Grok | Unified harness, persistent bots, encrypted mobile sync, shared team sessions and collaborative documents |
+| [Pi Roam](pi-roam.md) | Local Node server + web/mobile browser + macOS app + optional Radius relay | Pi (`pi-durable` / `pi-ai` own loop, 44 provider kinds) | 3-facet hot-reloading plugin OS, Places/Things/Roles multiplayer RBAC, sandboxed HTML widgets, shared canvas/docs, `pi-env` terminals, waterfall trace debugger (2026-12-27) |
 | [CosmoRemote](cosmoremote.md) | Native mobile + Mac bridge | Claude, Codex, Cursor, terminal | Multi-Mac mobile fleet and interactive simulator/emulator streaming |
 
 See also [Community Projects](community-projects.md) for smaller tools shared on Reddit/forums.
