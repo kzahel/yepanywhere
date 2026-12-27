@@ -531,7 +531,9 @@ replacement.
 
 The macOS port uses the shared host/worker protocol with Node source checkouts.
 Its availability probe reads the current process identity before starting a
-host. Windows, macOS Bun, compiled/package servers, and Desktop retain ordinary
+host. Windows Node source checkouts use the same protocol opt-in (see the
+Windows wrapper and host boundary below). Windows and macOS Bun,
+compiled/package servers, and Desktop retain ordinary
 in-Hono ownership; their hosting enablement requires separate native evidence.
 `--watch` does not promise continuity. Existing ordinary sessions cannot migrate
 into hosted workers, and volatile input remains a seamless-reload blocker.

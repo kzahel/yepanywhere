@@ -23,8 +23,9 @@ Status: stable same-user discovery, foreground headless bootstrap,
 attach-or-start recovery, bounded auxiliary session turns, detached
 submission observation, recent orderly-restart recovery, explicit
 provider-session generation options, and an authenticated Hono adapter are
-implemented on Linux and macOS Node source checkouts. macOS Bun, compiled
-servers and Desktop are not enabled; see the [runtime support boundary](reload-safe-provider-runtimes.md#macos-source-runtime-boundary). The non-watch development wrapper attaches to a
+implemented on Linux, macOS, and Windows Node source checkouts (opt-in on
+macOS and Windows via `YEP_PROVIDER_HOST_ENABLED=true`). Windows and macOS
+Bun, compiled servers and Desktop are not enabled; see the [runtime support boundary](reload-safe-provider-runtimes.md#macos-source-runtime-boundary). The non-watch development wrapper attaches to a
 compatible incumbent host or starts one, and Codex uses the shared provider
 host rather than a separate native host. Public feature copy labels this
 source-checkout surface experimental and points back to this exact availability
@@ -69,20 +70,34 @@ remains useful for authenticated remote callers.
 
 ## Current topology and protocols
 
-On Linux and macOS Node source checkouts, `pnpm provider-host` starts
+On Linux, macOS, and Windows Node source checkouts, `pnpm provider-host` starts
 `scripts/provider-runtime-host.mjs` in the foreground without Hono or Vite.
-The host publishes `host.json`, `token`, `host.lock`, and `control.sock` under
-`$YEP_PROVIDER_HOST_RUNTIME_DIR` when explicit. Linux uses
+The host publishes `host.json`, `token`, `host.lock`, and (on POSIX)
+`control.sock` under `$YEP_PROVIDER_HOST_RUNTIME_DIR` when explicit. Linux uses
 `$XDG_RUNTIME_DIR/yep-anywhere/provider-host` when available. The home default,
-`~/.yep-anywhere/provider-host`, applies on macOS and on Linux without
+`~/.yep-anywhere/provider-host`, applies on macOS, Windows, and on Linux without
 `XDG_RUNTIME_DIR` when Linux machine, boot and PID namespace identities are
 available. Minimal Linux environments without those identities still use
 the private per-user temp directory. These defaults are shared across YA
-profiles and independent of `YEP_DATA_DIR`. The directory is mode 0700. The
-descriptor, token, locks and sockets allow only owner access. On Linux the
-descriptor, token and locks also carry the sticky bit to protect them from
-XDG age-based cleanup. The descriptor records owner and worker process
-identities plus source/build identity without exposing the token value.
+profiles and independent of `YEP_DATA_DIR`. On POSIX the directory is mode
+0700 and the descriptor, token, locks and sockets allow only owner access (on
+Linux the descriptor, token and locks also carry the sticky bit to protect them
+from XDG age-based cleanup). On Windows the runtime directory and its private
+files enforce SID-based owner-only NTFS ACLs (rejecting symlinks, junctions,
+and insecure pre-existing directories without silently repairing them), while
+host and worker listeners use Windows Named Pipes (`\\.\pipe\yep-anywhere-...`)
+whose names include a per-runtime-directory hash and a 64-bit random nonce
+published only inside owner-only `host.json` or host IPC. Because Node/libuv's
+default Named Pipe DACL grants `FILE_READ_DATA` to `Everyone`/`ANONYMOUS`, the
+non-squattable nonce plus mandatory 256-bit bearer token authentication
+(stored only in owner-only `token`) are the local access boundary on Windows;
+pipe paths are never passed to filesystem (`fs.*`) APIs. Each Windows worker
+is contained in a named Win32 Job Object (`Local\ya-ph-...`) armed with
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and IOCP empty notifications. The
+descriptor records owner and worker process identities (and Job names on
+Windows) plus source/build identity without exposing the token value. On
+Windows v1, `project-services`, `retainProcessGroup`, and `--rolling` rollover
+are excluded and rejected explicitly.
 
 Starting at the home default checks the previous location under the system
 temp directory. A live host there must be stopped first. An abandoned
@@ -411,11 +426,12 @@ approvals, or acknowledges/reorders Hono's replay stream.
 
 ## Hybrid access
 
-The Unix socket is the primary same-host API. Unix-domain transport avoids HTTP
-parsing and network exposure, but latency is not the design reason: provider
-inference and YA processing dominate either local transport. Filesystem
-ownership, narrow capability scope, headless availability, and direct access to
-the runtime owner are the reasons to keep it.
+The Unix socket (and on Windows, the private nonced Named Pipe) is the primary
+same-host API. Local IPC avoids HTTP parsing and network exposure, but latency
+is not the design reason: provider inference and YA processing dominate either
+local transport. Owner-scoped storage, narrow capability scope, headless
+availability, and direct access to the runtime owner are the reasons to keep
+it.
 
 Authenticated Hono routes adapt remote and relayed clients to the same host:
 
@@ -488,7 +504,7 @@ Replacing a nonresponsive host may interrupt active provider turns and reports
 that outcome. Endpoint absence alone never authorizes killing an unverified
 process.
 
-On macOS, a host started by a direct source server holds an IPC lease to that
+On macOS and Windows, a host started by a direct source server holds an IPC lease to that
 server. Its exit ends that newly created host; this mode alone does not promise
 continuity across replacing the source process. The non-watch wrapper owns the
 lease across Hono replacement. A separately launched foreground host remains
@@ -506,7 +522,7 @@ must not equate `Server changed` or `Reload` with provider-runtime refresh.
 
 Shared provider hosting requires both launch capability and operator policy.
 `YEP_PROVIDER_HOST_ENABLED=true|false` is authoritative; when unset, Linux
-defaults enabled and macOS defaults disabled. One rule,
+defaults enabled and macOS and Windows default disabled. One rule,
 `providerHostEnabled` in `scripts/provider-process-identity.mjs`, applies
 this for both the dev wrapper and server boot, so the wrapper never starts a
 host that the server declines, or the reverse. Enabled supported server boot

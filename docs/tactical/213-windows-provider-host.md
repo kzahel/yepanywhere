@@ -1,9 +1,9 @@
 # Windows provider-host support and reload-safe restarts
 
-Status: approved for implementation (opt-in via `YEP_PROVIDER_HOST_ENABLED=true`
-on Windows Node source checkouts) after adversarial plan reviews by Fable
-(`claude-fable-5-2`, with live Node 24.18 / libuv 1.52.1 measurements on this
-Windows 11 host) and Astra (`gpt-6.3-astra`).
+Status: implemented (opt-in via `YEP_PROVIDER_HOST_ENABLED=true` on Windows Node
+source checkouts) after adversarial plan reviews by Fable (`claude-fable-5-2`,
+with live Node 24.18 / libuv 1.52.1 measurements on this Windows 11 host) and
+Astra (`gpt-6.3-astra`), plus cross-model code review by Opus 5.6.
 
 Topic: reload-safe-provider-runtimes
 
@@ -126,8 +126,12 @@ round-trip); startup deadlines account for this explicitly.
   - `OpenProcess` fails with `ERROR_INVALID_PARAMETER` (87) -> `null` (`"absent"`).
   - `WaitForSingleObject(handle, 0) === WAIT_OBJECT_0` (terminated process object
     whose handle is still open) -> `null` (`"absent"`).
-  - `OpenProcess` fails with `ERROR_ACCESS_DENIED` (5) -> throw
-    `Inaccessible process <pid> start identity` (never treated as `"absent"`).
+  - `OpenProcess` fails with `ERROR_ACCESS_DENIED` (5) -> fall back to
+    `NtQuerySystemInformation(SystemProcessInformation = 5)` to read the target
+    PID's `CreateTime` FILETIME without a process handle (so a protected/system
+    process reusing an old PID resolves cleanly as `"different"` instead of
+    blocking recovery indefinitely; any remaining query failure throws and is
+    never treated as `"absent"`).
   - `WaitForSingleObject(handle, 0) === WAIT_TIMEOUT` -> read `GetProcessTimes`
     on the same handle and return `win32:<fileTimeUtc>`.
   - Never use `GetExitCodeProcess === 259` (`STILL_ACTIVE`), which misclassifies
@@ -144,11 +148,18 @@ round-trip); startup deadlines account for this explicitly.
 - **Sync and async boundaries:**
   - Standalone cold callers (`dev.js`, `discoverProviderHost`,
     `recoverProviderHost`, `QueueRestartHandoff`, tests) use a bounded
-    `powershell.exe` probe (`windowsHide: true`, 5 s timeout, 4 KiB output cap).
+    `powershell.exe` probe (`windowsHide: true`, 15 s timeout to absorb cold
+    Windows load spikes, 4 KiB output cap, with `PSModuleAnalysisCachePath`
+    confined to `tmpdir()`). `QueueRestartHandoff` loads the identity module
+    dynamically only when `scripts/` exists in a source checkout and captures
+    controller identity asynchronously under the dev wrapper so bundled/non-
+    wrapper boots never block on PowerShell.
   - Inside `provider-runtime-host.mjs`, hot paths (`list`, `inventory`,
     `isRuntimeClaimable`, teardown) MUST NOT spawn cold PowerShell processes;
     they use the host's cached Job/child state and the persistent helper
-    (0.2–0.5 ms round-trip).
+    (0.2–0.5 ms round-trip). Requests are queued sequentially so timers start at
+    dispatch; read-only timeouts (`identity`, `query`) reject only the caller
+    and ignore late replies without terminating the helper or armed Jobs.
 
 ### 2 — persistent Win32 Job Object helper and named Jobs (`scripts/provider-windows-process.mjs`)
 
@@ -509,3 +520,21 @@ are integrated so a half-wired host is never discoverable mid-series.
 | NTFS ACL & reparse-point rejection | Insecure existing directory, symlinks, and junctions fail closed before token read or host start. |
 | Isolated standalone profiles | Two profiles with distinct `YEP_PROVIDER_HOST_RUNTIME_DIR` derive distinct nonced Named Pipes and never collide. |
 | Terminal shutdown | Graceful backend shutdown precedes control-server close; zero surviving wrapper/Hono/Vite/host/helper/worker/provider processes and closed Named Pipes. |
+
+## Verification evidence (2026-12-27, Windows 11 x64, Node v24.18.0)
+
+- **Landed implementation commits:**
+  - `74a55f4a6` — tactical plan (`docs/tactical/213-windows-provider-host.md`).
+  - `a04f0924b` — Stage 1: Windows process identity (`win32:<fileTimeUtc>`) and named Job Object manager (`scripts/provider-windows-process.mjs`, `scripts/provider-process-identity.mjs`).
+  - `8aa00d980` — Stage 2: nonced Named Pipes, SID-based NTFS ACLs, two-phase Job containment barrier, conservative `unresponsive-live` discovery, v1 exclusions (`project-services`, `retainProcessGroup`, `--rolling`), and opt-in `win32` capability.
+  - `7bff9e638` — Stage 3: `attachBackendControl` graceful Windows reload/shutdown channel, `shutdownWrapper()` ordering, `QueueRestartHandoff` Windows identity + atomic replace, and assembled Windows system/ownership/reload suites.
+  - `3a096be8a` — Cross-model Opus 5.6 code review fixups (all 11 code findings: dynamic/async `QueueRestartHandoff` for npm bundles, idempotent stdin release under delayed containment, queued helper dispatch + Job-preserving read-only timeouts, `NtQuerySystemInformation` fallback verified against PID 4, `unresponsive-live` retry in `dev.js`, `backendStartTime` check before `taskkill`, Windows-only `--watch` policy gate, non-fatal control attachment, `absent` on vanished descriptor, `PSModuleAnalysisCachePath` isolation).
+- **Native Windows automated verification (post-fixup):**
+  - Focused native Windows suites (`provider-process-identity.test.mjs`, `provider-host-ownership.test.mjs`, `provider-runtime-host.test.ts`, `dev-reload.test.mjs`, `dev-reload-portable.test.mjs`, `queue-restart.test.ts`): **98 passed, 10 expected POSIX skips**.
+  - Assembled production system suite (`provider-host-system.test.mjs` — real `dev.js` + Hono + Windows host + production worker + detached approval callback + tool restriction + `QueueRestartHandoff` + cold restart + terminal cleanup): **1 passed, 0 skipped**.
+  - Package & static gates: `pnpm build:bundle`, `node scripts/agent-self-package-smoke.mjs --startup`, exact-file Biome lint/format, `pnpm timers:check`, `pnpm dead-code:check`, and `pnpm typecheck` (16 projects) all passed.
+- **Standalone profile verification (isolated ports 3450/3451/3452, isolated `YEP_DATA_DIR`, explicit `YEP_PROVIDER_HOST_RUNTIME_DIR`, `YEP_PROVIDER_HOST_ENABLED=true`, live `:3400` untouched):**
+  - Real `codex` app-server worker spawned inside a Win32 named Job (`Local\ya-ph-...`) over a nonced Named Pipe and survived immediate `POST /reload` with `hostPidPreserved: true`, `workerPreserved: true`, and `+309ms` reattachment (turn halted at external token refresh because the isolated profile intentionally had no AAR credentials).
+  - End-to-end active-turn standalone run verified `POST /reload` mid-turn (Hono PID replaced, host + worker preserved, detached-period approval and deny-rule replayed, Turn 1 completed), `POST /api/dev/safe-restart` (Hono PID replaced, host + worker preserved, Turn 3 completed on the same worker), and graceful wrapper shutdown (`exitCode: 0`, host/worker/named Job/Named Pipe/`host.json`/`host.lock`/`token` all gone, zero listeners remaining on 3450–3452).
+- **Gap retired:** Deleted `gaps/windows-dev-reload-process-identity.md` now that `dev-reload-portable.test.mjs` verifies Windows process creation identities and preserves the full fixture event journal on failure.
+

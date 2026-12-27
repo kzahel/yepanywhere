@@ -85,7 +85,7 @@ alternatives rather than selecting a new runtime contract.
 
 ## Provider runtime ownership and reload
 
-On an enabled, capable Linux or macOS Node source-checkout non-watch development
+On an enabled, capable Linux, macOS, or Windows Node source-checkout non-watch development
 launch, `scripts/dev.js` owns a shared provider host outside the replaceable
 Hono process. One worker per session owns the real provider adapter, SDK/TUI
 transport, message queue, callbacks, and sequenced output; Hono's `Process`
@@ -99,8 +99,10 @@ The component that spawns a provider owns its
 `YEP_PROVIDER_HOST_ENABLED` is the operator gate. Linux defaults enabled;
 macOS defaults disabled pending resolution of the observed active-turn
 interruptions tracked in
-[`gaps/macos-provider-host-turn-interruptions.md`](gaps/macos-provider-host-turn-interruptions.md).
-An explicit `true` or `false` wins. Intentional disablement is not host
+[`gaps/macos-provider-host-turn-interruptions.md`](gaps/macos-provider-host-turn-interruptions.md),
+and Windows defaults disabled as opt-in (`YEP_PROVIDER_HOST_ENABLED=true`)
+while soaking in daily use. An explicit `true` or `false` wins. Intentional
+disablement is not host
 degradation and does not show the degraded-host warning. The former
 Codex-native setting remains accepted and stored for compatibility, but is
 inert and hidden; when enabled, Codex uses the shared host like every other
@@ -116,8 +118,9 @@ the host). The UI's immediate reload is
 available only when each active blocker has a detachable hosted owner and no
 volatile queued input; **Reload When Safe** remains the fallback otherwise.
 
-The provider host listens on private mode-0600 Unix sockets using
-token-authenticated, versioned JSONL. Stable same-user discovery, foreground
+The provider host listens on private mode-0600 Unix sockets on Linux/macOS and
+private nonced Named Pipes (paired with owner-only NTFS ACLs and Win32 named
+Job Objects) on Windows, using token-authenticated, versioned JSONL. Stable same-user discovery, foreground
 headless startup, attach-or-start recovery, bounded host-mediated session
 turns, and the authenticated Hono adapter are implemented. Worker sockets
 remain private; auxiliary clients submit through the incumbent worker queue,
