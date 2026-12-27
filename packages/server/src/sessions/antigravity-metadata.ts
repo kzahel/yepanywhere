@@ -95,7 +95,7 @@ async function cliSummary(
   if (
     cached?.bulk &&
     cached.version.key !== version.key &&
-    cached.version.withoutSidecarCtime === version.withoutSidecarCtime
+    cached.version.withoutWalCtime === version.withoutWalCtime
   ) {
     // This stat may overlap a bulk read that touches the WAL. Sample again
     // after that read has checked and published its version.
@@ -123,8 +123,8 @@ async function cliSummary(
     ).then(async (result) => {
       const after = await antigravitySummariesVersion(path);
       // SQLite fchowns the WAL when opened as root on Linux. Absorb its
-      // ctime bump only if the DB and both sidecars otherwise stayed put.
-      if (after?.withoutSidecarCtime === before.withoutSidecarCtime) {
+      // ctime bump only if the DB and WAL otherwise stayed put.
+      if (after?.withoutWalCtime === before.withoutWalCtime) {
         entry.version = after;
       }
       return result;

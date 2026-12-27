@@ -24,6 +24,7 @@ import { readAntigravityMetadata } from "../../src/sessions/antigravity-metadata
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
 import {
   AntigravitySummariesReader,
+  antigravitySummariesVersion,
   antigravitySessionWatcherSpec,
   parseAntigravitySummaryTime,
   parseAntigravityWorkspaceUri,
@@ -376,6 +377,9 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     // A transient invalid sidecar leaves the database and its stamp untouched.
     const sidecar = `${f.dbPath}-shm`;
     await mkdir(sidecar);
+    await expect(antigravitySummariesVersion(f.dbPath)).rejects.toThrow(
+      "Invalid Antigravity summaries database file",
+    );
     expect(await f.reader.readActiveDirectChildren(PARENT_ID)).toBeUndefined();
     await rm(sidecar, { recursive: true });
     const recovered = await f.reader.readActiveDirectChildren(PARENT_ID, {
@@ -703,7 +707,11 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     await missing.close();
   });
 
-  it.each(["WAL ctime only", "same-mtime DB rewrite", "WAL commit"] as const)(
+  it.each([
+    "WAL ctime and SHM rebuild",
+    "same-mtime DB rewrite",
+    "WAL commit",
+  ] as const)(
     "shares bulk summaries across batches after %s during a read",
     async (change) => {
       const f = await createSummariesFixture({ oldSchema: true });
@@ -724,10 +732,20 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
         ids.map((id) => writeFile(join(f.conversationsDir, `${id}.db`), "db")),
       );
 
+      const readerOnly = change === "WAL ctime and SHM rebuild";
+      if (readerOnly) {
+        f.db.close();
+        // Warm the sidecars with an ephemeral read, as after the first open
+        // of a closed WAL database.
+        await f.reader.readAllRowsAsync(ids.length, { keepOpen: false });
+      }
+      const beforeVersion = await antigravitySummariesVersion(f.dbPath);
       const ctimeOnlyPath =
         change === "same-mtime DB rewrite" ? f.dbPath : `${f.dbPath}-wal`;
+      const shmPath = `${f.dbPath}-shm`;
       const realStat = fs.promises.stat.bind(fs.promises);
       const before = await realStat(ctimeOnlyPath);
+      const beforeShm = readerOnly ? await realStat(shmPath) : undefined;
       let changed = false;
       const statSpy = vi
         .mocked(fsp.stat)
@@ -739,6 +757,9 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
             found.ctimeMs = before.ctimeMs + 1000;
             if (change !== "WAL commit") found.mtimeMs = before.mtimeMs;
           }
+          if (changed && beforeShm && args[0] === shmPath) {
+            found.mtimeMs = beforeShm.mtimeMs + 1000;
+          }
           return found;
         });
       const readAll = AntigravitySummariesReader.prototype.readAllRowsAsync;
@@ -749,7 +770,7 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
           ...args
         ) {
           const result = await readAll.apply(this, args);
-          if (change !== "WAL ctime only") {
+          if (!readerOnly) {
             f.db.exec("UPDATE conversation_summaries SET title = 'After!'");
           }
           changed = true;
@@ -768,10 +789,21 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
         );
       try {
         expect(await read(ids.slice(0, 8))).toEqual(Array(8).fill("Before"));
-        const title = change === "WAL ctime only" ? "Before" : "After!";
+        const afterVersion = await antigravitySummariesVersion(f.dbPath);
+        expect(afterVersion?.key).not.toBe(beforeVersion?.key);
+        if (readerOnly) {
+          expect(afterVersion?.withoutWalCtime).toBe(
+            beforeVersion?.withoutWalCtime,
+          );
+        } else {
+          expect(afterVersion?.withoutWalCtime).not.toBe(
+            beforeVersion?.withoutWalCtime,
+          );
+        }
+        const title = readerOnly ? "Before" : "After!";
         expect(await read(ids.slice(8, 16))).toEqual(Array(8).fill(title));
         expect(await read(ids.slice(16))).toEqual([title]);
-        expect(bulk).toHaveBeenCalledTimes(change === "WAL ctime only" ? 1 : 2);
+        expect(bulk).toHaveBeenCalledTimes(readerOnly ? 1 : 2);
       } finally {
         bulk.mockRestore();
         statSpy.mockRestore();

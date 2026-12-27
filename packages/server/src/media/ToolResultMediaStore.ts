@@ -7,7 +7,7 @@ import type {
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, mkdir, readFile, realpath, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import path, { dirname, isAbsolute, join, resolve } from "node:path";
 import { registerIdleSweep } from "../lib/processIdleSweep.js";
 import { encodeProjectId } from "../projects/paths.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
@@ -419,26 +419,27 @@ export class ToolResultMediaStore {
     }
 
     const resolvedSource = await realpath(absolutePath).catch(() => null);
-    if (!resolvedSource) return null;
-
-    const providerRoots = (await this.providerSourceRoots?.(context)) ?? [];
-    for (const root of providerRoots) {
-      const resolvedRoot = await realpath(root).catch(() => null);
-      if (resolvedRoot && isWithin(resolvedSource, resolvedRoot)) {
-        return resolvedSource;
+    if (resolvedSource && this.providerSourceRoots) {
+      for (const root of await this.providerSourceRoots(context)) {
+        const resolvedRoot = await realpath(root).catch(() => null);
+        if (resolvedRoot && isWithinMediaRoot(resolvedSource, resolvedRoot)) {
+          return resolvedSource;
+        }
       }
     }
 
     // Transcript projections retry from the source on the next read. Live
     // capture gets one chance before the result goes into replay.
+    // The policy normalizes Windows drive pathnames before resolving them.
     if (this.resolveSourcePath)
       return waitForDiscovery
         ? this.resolveSourcePath(absolutePath, "complete").catch(() => null)
         : null;
+    if (!resolvedSource) return null;
     const resolvedProject = await realpath(context.projectPath).catch(
       () => null,
     );
-    return resolvedProject && isWithin(resolvedSource, resolvedProject)
+    return resolvedProject && isWithinMediaRoot(resolvedSource, resolvedProject)
       ? resolvedSource
       : null;
   }
@@ -475,7 +476,7 @@ export class ToolResultMediaStore {
         "tool-results",
         sessionId,
       )) {
-        const boundary = isWithin(root, this.storagePolicy.dataDir)
+        const boundary = isWithinMediaRoot(root, this.storagePolicy.dataDir)
           ? this.storagePolicy.dataDir
           : projectPath;
         if (await isSafeMediaRoot(boundary, root)) roots.push(root);
@@ -856,18 +857,26 @@ async function isSafeMediaRoot(
         realpath(join(root, "records")),
       ]);
     return (
-      isWithin(resolvedRoot, resolvedContaining) &&
-      isWithin(resolvedBlobs, resolvedRoot) &&
-      isWithin(resolvedRecords, resolvedRoot)
+      isWithinMediaRoot(resolvedRoot, resolvedContaining) &&
+      isWithinMediaRoot(resolvedBlobs, resolvedRoot) &&
+      isWithinMediaRoot(resolvedRecords, resolvedRoot)
     );
   } catch {
     return false;
   }
 }
 
-function isWithin(path: string, directory: string): boolean {
-  const rel = relative(directory, path);
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`));
+export function isWithinMediaRoot(
+  filePath: string,
+  directory: string,
+  paths = path,
+): boolean {
+  const relative = paths.relative(directory, filePath);
+  return (
+    relative !== ".." &&
+    !relative.startsWith(`..${paths.sep}`) &&
+    !paths.isAbsolute(relative)
+  );
 }
 
 function isSafeSegment(value: string): boolean {

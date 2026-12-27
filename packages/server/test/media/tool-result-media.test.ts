@@ -12,14 +12,17 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { promisify } from "node:util";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthService } from "../../src/auth/AuthService.js";
 import { SESSION_COOKIE_NAME } from "../../src/auth/routes.js";
 import { runIdleSweeps } from "../../src/lib/processIdleSweep.js";
-import { ToolResultMediaStore } from "../../src/media/ToolResultMediaStore.js";
+import {
+  isWithinMediaRoot,
+  ToolResultMediaStore,
+} from "../../src/media/ToolResultMediaStore.js";
 import { grokSessionMediaRoots } from "../../src/projects/paths.js";
 import { createAuthMiddleware } from "../../src/middleware/auth.js";
 import {
@@ -42,6 +45,11 @@ import { MessageQueue } from "../../src/sdk/messageQueue.js";
 import { projectForPath } from "../routes/route-fixtures.js";
 import { stalledDiscovery } from "../support/stalled-discovery.js";
 
+vi.mock("node:fs/promises", async (original) => {
+  const files = await original<typeof import("node:fs/promises")>();
+  return { ...files, realpath: vi.fn(files.realpath) };
+});
+
 type RawToolResultMessage = Pick<
   SDKMessage,
   "type" | "toolResultMedia" | "toolUseResult"
@@ -58,6 +66,20 @@ const MP4_BYTES = Buffer.from([
   0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00,
   0x00, 0x00, 0x00, 0x69, 0x73, 0x6f, 0x6d, 0x6d, 0x70, 0x34, 0x31,
 ]);
+
+it("confines Windows media paths to the permitted drive and directory", () => {
+  const root = "C:\\grok\\images";
+  expect(isWithinMediaRoot(root, root, win32)).toBe(true);
+  expect(isWithinMediaRoot("c:\\grok\\images\\frame.png", root, win32)).toBe(
+    true,
+  );
+  expect(isWithinMediaRoot("C:\\grok\\other\\frame.png", root, win32)).toBe(
+    false,
+  );
+  expect(isWithinMediaRoot("D:\\grok\\images\\frame.png", root, win32)).toBe(
+    false,
+  );
+});
 
 describe("tool-result media storage", () => {
   let tempDir: string;
@@ -704,76 +726,108 @@ describe("tool-result media storage", () => {
     });
   });
 
-  it("lets one-shot live capture wait for a project that permits the source", async () => {
-    const project = projectForPath(projectDir);
-    const discovered = projectForPath(join(tempDir, "discovered"));
-    const source = join(discovered.path, "live.png");
-    await mkdir(discovered.path);
-    await writeFile(source, PNG_BYTES);
-    const discovery = stalledDiscovery([project]);
-    const policy = createLocalResourcePathPolicy({
-      allowedPaths: [],
-      scanner: discovery,
-    });
-    const store = new ToolResultMediaStore({
-      dataDir,
-      resolveSourcePath: async (path, discovery) => {
-        const result = await (discovery === "known"
-          ? policy.resolveKnownFilePath(path)
-          : policy.resolveAllowedFilePath(path));
-        return result.ok ? result.file.resolvedPath : null;
-      },
-    });
-    const sessionId = "live-under-discovery";
-    const messages: RawToolResultMessage[] = [
-      {
-        type: "assistant",
-        message: {
-          content: [
-            {
-              type: "tool_use",
-              id: "call",
-              name: "ViewImage",
-              input: { path: source },
-            },
-          ],
+  it.each(["native path", "Windows drive pathname"] as const)(
+    "lets one-shot live capture wait for a project that permits a %s",
+    async (spelling) => {
+      const project = projectForPath(projectDir);
+      const discovered = projectForPath(join(tempDir, "discovered"));
+      const source = join(discovered.path, "live.png");
+      await mkdir(discovered.path);
+      await writeFile(source, PNG_BYTES);
+      const isWindowsPathname = spelling === "Windows drive pathname";
+      const toolPath = isWindowsPathname ? "/C:/fixture/live.png" : source;
+      const discovery = stalledDiscovery([project]);
+      const policy = createLocalResourcePathPolicy({
+        allowedPaths: [],
+        scanner: discovery,
+        platform: isWindowsPathname ? "win32" : process.platform,
+      });
+      const store = new ToolResultMediaStore({
+        dataDir,
+        resolveSourcePath: async (path, discovery) => {
+          const result = await (discovery === "known"
+            ? policy.resolveKnownFilePath(path)
+            : policy.resolveAllowedFilePath(path));
+          return result.ok ? result.file.resolvedPath : null;
         },
-      },
-      {
-        type: "user",
-        message: {
-          content: [
-            { type: "tool_result", tool_use_id: "call", content: "Image read" },
-          ],
-        },
-      },
-    ];
-    const capture = store
-      .createMaterializer(
+      });
+      const sessionId = "live-under-discovery";
+      const messages: RawToolResultMessage[] = [
         {
-          provider: "claude",
-          projectId: project.id,
-          projectPath: project.path,
-          getSessionId: () => sessionId,
+          type: "assistant",
+          message: {
+            content: [
+              {
+                type: "tool_use",
+                id: "call",
+                name: "ViewImage",
+                input: { path: toolPath },
+              },
+            ],
+          },
         },
-        { live: true },
-      )
-      .materializeMessages(messages);
-    try {
-      expect(await discovery.outcome(capture)).toBe("waits");
-      discovery.settle([project, discovered]);
-      const media = (await capture)[1]?.toolResultMedia?.[0];
-      expect(media).toMatchObject({ state: "stored", mimeType: "image/png" });
-      if (media?.state !== "stored") throw new Error("Expected stored media");
-      expect(
-        await store.getMediaFile(project.path, project.id, sessionId, media.id),
-      ).toMatchObject({ bytes: PNG_BYTES, persistent: false });
-    } finally {
-      discovery.settle([project, discovered]);
-      await capture.catch(() => {});
-      store.close();
-    }
-  });
+        {
+          type: "user",
+          message: {
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "call",
+                content: "Image read",
+              },
+            ],
+          },
+        },
+      ];
+      if (isWindowsPathname) {
+        const actual =
+          await vi.importActual<typeof import("node:fs/promises")>(
+            "node:fs/promises",
+          );
+        vi.mocked(realpath).mockImplementation(async (...args) => {
+          if (args[0] === toolPath) {
+            throw Object.assign(new Error("Expected a normalized drive path"), {
+              code: "ENOENT",
+            });
+          }
+          return args[0] === toolPath.slice(1)
+            ? actual.realpath(source)
+            : actual.realpath(...args);
+        });
+      }
+      const capture = store
+        .createMaterializer(
+          {
+            provider: "claude",
+            projectId: project.id,
+            projectPath: project.path,
+            getSessionId: () => sessionId,
+          },
+          { live: true },
+        )
+        .materializeMessages(messages);
+      try {
+        expect(await discovery.outcome(capture)).toBe("waits");
+        discovery.settle([project, discovered]);
+        const media = (await capture)[1]?.toolResultMedia?.[0];
+        expect(media).toMatchObject({ state: "stored", mimeType: "image/png" });
+        if (media?.state !== "stored") throw new Error("Expected stored media");
+        expect(
+          await store.getMediaFile(
+            project.path,
+            project.id,
+            sessionId,
+            media.id,
+          ),
+        ).toMatchObject({ bytes: PNG_BYTES, persistent: false });
+      } finally {
+        discovery.settle([project, discovered]);
+        await capture.catch(() => {});
+        store.close();
+        vi.mocked(realpath).mockRestore();
+      }
+    },
+  );
 
   it("preserves Claude Read image behavior through the shared materializer", async () => {
     const store = new ToolResultMediaStore({ dataDir });

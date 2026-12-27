@@ -310,10 +310,10 @@ async function assertInStoreAsync(
 
 export interface AntigravitySummariesVersion {
   key: string;
-  withoutSidecarCtime: string;
+  withoutWalCtime: string;
 }
 
-function sidecarFileVersion(info: Stats | undefined): string {
+function walVersionWithoutCtime(info: Stats | undefined): string {
   return info ? `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}` : "";
 }
 
@@ -339,15 +339,13 @@ export async function antigravitySummariesVersion(
     `${databasePath}-wal`,
     false,
   );
-  const shmInfo = await assertInStoreAsync(
-    storeDir,
-    `${databasePath}-shm`,
-    false,
-  );
+  // SQLite can rebuild this WAL index while opening a closed database.
+  // Its location still needs validation. The DB and WAL track writes.
+  await assertInStoreAsync(storeDir, `${databasePath}-shm`, false);
   const db = catalogFileVersion(dbInfo);
   return {
     key: `${db}|${walInfo ? catalogFileVersion(walInfo) : ""}`,
-    withoutSidecarCtime: `${db}|${sidecarFileVersion(walInfo)}|${sidecarFileVersion(shmInfo)}`,
+    withoutWalCtime: `${db}|${walVersionWithoutCtime(walInfo)}`,
   };
 }
 
