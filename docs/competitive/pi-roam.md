@@ -55,6 +55,53 @@ live queries, flow-controlled links, hot plugin reload) and
   (QuickJS/WASI scripting) and are gated by per-place **agent tool sets**
   (toggleable per tool, overridable/disableable per place).
 
+## What Chord is
+
+`@earendil-works/chord` (`packages/chord/`, design spec `docs/design.md` ~550 KB)
+is Earendil's custom distributed-object, reactive-state, and hot-reloadable
+plugin runtime underneath Pi Roam. Closest mental model: an in-house fusion of
+**actor / Durable-Object RPC** (addressable objects across server, workers, and
+clients), **reactive SQLite sync** (Convex / Replicache-style transactional
+tables, live queries, and JSON deltas with React hooks), and a **hot-reloadable
+plugin container** (esbuild-compiled facets and typed extension registries).
+
+Its load-bearing primitives:
+
+- **Hosts, links, and principals:** Three roles — unaddressable clients
+  (browser, TUI), one addressable server, and many on-demand addressable workers
+  (`Session({ id })`). Links (`memoryLinkPair`, `ipcLink`, `webSocketLink`)
+  stamp every call with an authenticated `principal`; clients reach workers only
+  through the server. Portable by design (Node first, Cloudflare Durable Objects
+  adapter included).
+- **Contracts, facets, admission, and live references:** A plugin declares a
+  *facet* per host kind serving typed object *contracts* (JSON Schema via
+  `@earendil-works/pi-schema` with params, version, state members, methods, and
+  events). Callers never hold an object directly: `get()` runs an **admission**
+  check before construction and returns a hydrated live **reference** ("hold")
+  that works identically in-process or over a WebSocket, ref-counts object
+  lifetime, and re-holds automatically across disconnects/reloads. Remote objects
+  are keyed per `(type, params, principal key)`.
+- **Transactional SQLite, cached tables, and delta sync:** Objects own
+  SQLite-backed JSON **documents** and **tables**, plus in-memory **cached
+  tables** with declared indexes so `tx.check` (e.g., RBAC checks) runs
+  atomically inside the commit step. Consumers subscribe to **named/live
+  queries**, **lists**, **derives**, and ephemeral **events** (with React
+  `useHold` / `useWatch` bindings). State updates travel via
+  `@earendil-works/chord/delta` as structural JSON op batches that fold under
+  backpressure (collapsing to a full root snapshot past 10,000 pending ops),
+  with a per-origin wire flow window (`WINDOW = 2`) and raw deflate above
+  16 KiB.
+- **Jobs, registries, and live reload:** **Jobs** are persisted owned work
+  (`intent` -> `run` -> `finish`) that outlive the triggering call and survive
+  crashes; **registries** are typed extension points where plugins contribute
+  entries; **reload** (`@earendil-works/chord/plugins`, esbuild-backed) rolls
+  out changed plugin code host-by-host while preserving data, connections, and
+  in-flight work.
+
+This is why Pi Roam's 44-plugin architecture feels terse for plugin authors—and
+why Chord is a non-goal for YA: adopting it would replace YA's entire Hono /
+WebSocket / relay / client-state stack rather than incrementally improve it.
+
 ## Workflow and architecture comparison
 
 | Axis | Pi Roam (`apps/roam` 1.12.0) | Yep Anywhere (`c4306ffd8`) |
