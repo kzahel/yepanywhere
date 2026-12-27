@@ -133,6 +133,7 @@ describe("shared package bundle boundaries", () => {
     );
     expect(addEventListener.mock.calls.map(([event]) => event)).toEqual([
       "message",
+      "message",
       "keydown",
     ]);
   });
