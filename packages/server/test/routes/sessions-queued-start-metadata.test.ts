@@ -6,10 +6,8 @@ import { parseYaSessionId, type UrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
 import { encodeProjectId } from "../../src/projects/paths.js";
-import {
-  createSessionsRoutes,
-  type SessionsDeps,
-} from "../../src/routes/sessions.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
 import { routerFixtureFor } from "../utils/agent-auth-router-fixture.js";
 import type { AgentAuthRouter } from "../../src/services/AgentAuthRouter.js";
 import type { AgentProvider } from "../../src/sdk/providers/types.js";

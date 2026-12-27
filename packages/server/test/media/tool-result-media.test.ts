@@ -25,10 +25,8 @@ import {
 } from "../../src/media/ToolResultMediaStore.js";
 import { grokSessionMediaRoots } from "../../src/projects/paths.js";
 import { createAuthMiddleware } from "../../src/middleware/auth.js";
-import {
-  createSessionsRoutes,
-  type SessionsDeps,
-} from "../../src/routes/sessions.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
 import { createToolResultMediaRoutes } from "../../src/routes/tool-result-media.js";
 import { createLocalResourcePathPolicy } from "../../src/routes/local-resource-policy.js";
 import { normalizeSession } from "../../src/sessions/normalization.js";

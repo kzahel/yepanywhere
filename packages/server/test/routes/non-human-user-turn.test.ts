@@ -13,10 +13,8 @@ import {
   type Project,
 } from "../../src/supervisor/types.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
-import {
-  createSessionsRoutes,
-  type SessionsDeps,
-} from "../../src/routes/sessions.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
 import { createInboxRoutes } from "../../src/routes/inbox.js";
 import {
   closeTestDiscoveryDatabases,

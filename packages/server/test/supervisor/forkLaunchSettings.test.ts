@@ -26,10 +26,8 @@ import type { AgentProvider } from "../../src/sdk/providers/types.js";
 import { Supervisor } from "../../src/supervisor/Supervisor.js";
 import { ForkSettingsPersistenceError } from "../../src/supervisor/session-copy-types.js";
 import type { SupervisorOptions } from "../../src/supervisor/supervisor-options.js";
-import {
-  createSessionsRoutes,
-  type SessionsDeps,
-} from "../../src/routes/sessions.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
 import { encodeProjectId } from "../../src/projects/paths.js";
 import {
   closeTestDiscoveryDatabases,

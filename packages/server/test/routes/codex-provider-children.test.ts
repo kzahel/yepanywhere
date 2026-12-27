@@ -6,10 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeProjectId } from "../../src/projects/paths.js";
-import {
-  createSessionsRoutes,
-  type SessionsDeps,
-} from "../../src/routes/sessions.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
 import { CodexSessionReader } from "../../src/sessions/codex-reader.js";
 import type { ProviderChildStatusProcess } from "../../src/sessions/provider-child-status.js";
 import type { ISessionReader } from "../../src/sessions/types.js";

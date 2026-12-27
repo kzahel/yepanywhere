@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  createSessionsRoutes,
-  type SessionsDeps,
-} from "../../src/routes/sessions.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
 import type { ISessionReader } from "../../src/sessions/types.js";
 
 describe("session detail before the provider transcript exists", () => {

@@ -1,20 +1,11 @@
 import type { UrlProjectId } from "@yep-anywhere/shared";
-import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
-import type { SessionMetadataService } from "../metadata/index.js";
-import type { NotificationService } from "../notifications/index.js";
-import type { ProjectScanner } from "../projects/scanner.js";
-import type { ClearloopService } from "../services/ClearloopService.js";
-import type { ModelInfoService } from "../services/ModelInfoService.js";
-import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
-import type { NestedHarnessRelationshipService } from "../sessions/NestedHarnessRelationshipService.js";
 import type {
   SessionIdentity,
   SessionIdentityLookup,
 } from "../sessions/SessionIdentityStore.js";
-import type { ExternalSessionTracker } from "../supervisor/ExternalSessionTracker.js";
-import type { Supervisor } from "../supervisor/Supervisor.js";
-import type { Message, Project } from "../supervisor/types.js";
+import type { Project } from "../supervisor/types.js";
 import type { SessionProviderResolutionDeps } from "./session-provider-resolution.js";
+import type { SessionsDeps } from "./sessions-deps.js";
 
 export interface ResolvedSessionProjects {
   transcriptProject: Project;
@@ -61,27 +52,20 @@ export interface SessionDetailRouting {
   storedIdentityFor: (sessionId: string) => SessionIdentity | undefined;
 }
 
-/** The `SessionsDeps` fields the session-detail reads use. */
-export interface SessionDetailRouteDeps extends SessionProviderResolutionDeps {
-  supervisor: Supervisor;
-  scanner: ProjectScanner;
-  harnessRelationships?: Pick<
-    NestedHarnessRelationshipService,
-    "observeTranscript"
+export type SessionDetailRouteDeps = SessionProviderResolutionDeps &
+  Pick<
+    SessionsDeps,
+    | "supervisor"
+    | "scanner"
+    | "harnessRelationships"
+    | "onIssueWindow"
+    | "externalTracker"
+    | "notificationService"
+    | "sessionMetadataService"
+    | "modelInfoService"
+    | "sessionQueuePersistenceService"
+    | "clearloopService"
+    | "toolResultMediaStore"
+    | "persistedAugmentDelayMs"
+    | "resolveAbsoluteFilePaths"
   >;
-  onIssueWindow?: (
-    source: { sessionId: string; projectId: string },
-    messages: readonly Message[],
-  ) => void;
-  externalTracker?: ExternalSessionTracker;
-  notificationService?: NotificationService;
-  sessionMetadataService?: SessionMetadataService;
-  modelInfoService?: ModelInfoService;
-  sessionQueuePersistenceService?: SessionQueuePersistenceService;
-  clearloopService?: ClearloopService;
-  toolResultMediaStore?: ToolResultMediaStore;
-  persistedAugmentDelayMs?: number;
-  resolveAbsoluteFilePaths?: (
-    paths: readonly string[],
-  ) => Promise<ReadonlySet<string>>;
-}

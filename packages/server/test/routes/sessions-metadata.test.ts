@@ -24,10 +24,8 @@ import {
   canonicalizeProjectPath,
   encodeProjectId,
 } from "../../src/projects/paths.js";
-import {
-  createSessionsRoutes,
-  type SessionsDeps,
-} from "../../src/routes/sessions.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
 import {
   type PersistedSessionQueuedMessage,
   SessionQueuePersistenceService,

@@ -3,10 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  createSessionsRoutes,
-  type SessionsDeps,
-} from "../../src/routes/sessions.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
 import { stubProjectLookups } from "../routes/route-fixtures.js";
 import { PiSessionReader } from "../../src/sessions/pi-reader.js";
 import * as transcript from "../../src/sessions/pi-transcript.js";

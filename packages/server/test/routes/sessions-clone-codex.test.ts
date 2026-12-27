@@ -4,10 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  type SessionsDeps,
-  createSessionsRoutes,
-} from "../../src/routes/sessions.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
 import { CodexSessionScanner } from "../../src/projects/codex-scanner.js";
 import { Supervisor } from "../../src/supervisor/Supervisor.js";
 import type { AgentProvider } from "../../src/sdk/providers/types.js";

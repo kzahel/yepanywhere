@@ -11,10 +11,8 @@ import type { Principal } from "../../src/auth/principal.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
 import { encodeProjectId } from "../../src/projects/paths.js";
-import {
-  createSessionsRoutes,
-  type SessionsDeps,
-} from "../../src/routes/sessions.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
 import { createTaskRewind } from "../../src/routes/task-rewind.js";
 import type { AgentProvider } from "../../src/sdk/providers/types.js";
 import type {

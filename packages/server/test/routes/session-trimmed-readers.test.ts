@@ -8,10 +8,8 @@ import * as pathTokens from "@yep-anywhere/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ToolResultMediaStore } from "../../src/media/ToolResultMediaStore.js";
 import { grokSessionMediaRoots } from "../../src/projects/paths.js";
-import {
-  createSessionsRoutes,
-  type SessionsDeps,
-} from "../../src/routes/sessions.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
 import { CopilotSessionReader } from "../../src/sessions/copilot-reader.js";
 import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
 import { OpenCodeSessionReader } from "../../src/sessions/opencode-reader.js";

@@ -5,10 +5,8 @@ import { PRINCIPAL_VARIABLE } from "../../src/auth/principal.js";
 import { augmentTextBlocks } from "../../src/augments/markdown-augments.js";
 import { computeWriteAugment } from "../../src/augments/write-augments.js";
 import { BoundedAdmission } from "../../src/lib/boundedAdmission.js";
-import {
-  createSessionsRoutes,
-  type SessionsDeps,
-} from "../../src/routes/sessions.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
 import type {
   ISessionReader,
   LoadedSession,

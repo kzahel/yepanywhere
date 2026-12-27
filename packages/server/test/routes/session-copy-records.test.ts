@@ -8,10 +8,8 @@ import {
   PRINCIPAL_VARIABLE,
   type Principal,
 } from "../../src/auth/principal.js";
-import {
-  createSessionsRoutes,
-  type SessionsDeps,
-} from "../../src/routes/sessions.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
 import type { ISessionReader } from "../../src/sessions/types.js";
 import { ForkSettingsPersistenceError } from "../../src/supervisor/session-copy-types.js";
 import type { Project } from "../../src/supervisor/types.js";

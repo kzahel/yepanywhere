@@ -7,10 +7,8 @@ import {
   SUPERUSER,
 } from "../../src/auth/principal.js";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
-import {
-  createSessionsRoutes,
-  type SessionsDeps,
-} from "../../src/routes/sessions.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
 import type { ISessionReader } from "../../src/sessions/types.js";
 
 it("keeps a superuser's host links out of the child session a limited user reads next", async () => {

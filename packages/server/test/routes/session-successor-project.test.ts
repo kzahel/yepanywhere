@@ -9,10 +9,8 @@ import {
   PRINCIPAL_VARIABLE,
 } from "../../src/auth/principal.js";
 import { encodeProjectId } from "../../src/projects/paths.js";
-import {
-  createSessionsRoutes,
-  type SessionsDeps,
-} from "../../src/routes/sessions.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
 import { canCreateSymlinks } from "../utils/symlink-support.js";
 
 const own = encodeProjectId("/work/own");

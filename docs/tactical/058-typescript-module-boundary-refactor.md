@@ -7053,3 +7053,24 @@ Slice 1.8e stays deferred.
 The walk, retained query, tier selection and lineage now take explicit request
 options and a timing callback. Hono still owns the path, principal, query
 parsing and JSON response. No route registration or browser behavior moved.
+
+## 2026-12-27 — Provider and transcript contract types, and `SessionsDeps`
+
+The import cycle report did not count `import("…").Name` types, so it missed a
+54-file server group. `sdk/providers/types.ts` and `sessions/types.ts` named
+types declared in services, transports and readers above them.
+
+- Those types now sit in modules below both sides: `conversation-row-types.ts`,
+  `issue-text-types.ts`, `conversation-file-state.ts`,
+  `agent-auth-router-launch.ts` and `http-forward-port.ts`.
+  `InstructionRestorationControl` joins the session interface that takes it,
+  and the provider usage schemas move to `provider-usage-contracts.ts`. The
+  largest server group is 4 files.
+- `SessionsDeps` moves from `routes/sessions.ts` to `routes/sessions-deps.ts`.
+  Registrars had copied its fields because importing it back would have made a
+  cycle. `NativeSessionRoutesDeps` and `SessionDetailRouteDeps` now select from
+  it, so renaming a field there fails to compile instead of leaving an optional
+  copy unset. The other registrars still declare their own fields.
+
+Verification: types, lint and format checks, and the affected server tests.
+Compiled output changed only in imports and the two moved schemas.
