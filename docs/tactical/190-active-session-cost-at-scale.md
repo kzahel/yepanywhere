@@ -587,7 +587,7 @@ write's marker appears in the tab's DOM.
 
 ## Where it stands
 
-Survey, 2026-11-13: a [10,000-session pass](../../gaps/active-session-tab-background-cost.md#server-survey-at-10000-sessions--2026-11-13)
+Survey, 2026-11-13: a [10,000-session pass](../research/190-active-session-tab-background-cost.md#server-survey-at-10000-sessions--2026-11-13)
 over the current build reproduces the 50,000-session costs, removes
 redundant list-pipeline writes (12 to 5 write transactions per write, no
 measured CPU change) and lists what it found and left: statement prepares

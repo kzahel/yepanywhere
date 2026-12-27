@@ -1263,7 +1263,7 @@ The [headless v0 replay](../research/190-mixed-provider-navigation-audit.md#head
 verifies warm SQL session pages, indexed misses and conversation source lookup.
 The initial projection build and [native history acquisition](../../gaps/conversation-window-acquisition-cost.md)
 remain open.
-A 2026-11-13 [survey at 10,000 sessions](../../gaps/active-session-tab-background-cost.md#server-survey-at-10000-sessions--2026-11-13)
+A 2026-11-13 [survey at 10,000 sessions](../research/190-active-session-tab-background-cost.md#server-survey-at-10000-sessions--2026-11-13)
 finds the same per-write cost as at 50,000 and shows that CPU per write
 varies by half with host load, so builds are compared interleaved or by
 counts. It removes seven of twelve write transactions per write from the
@@ -1273,10 +1273,10 @@ discovery database (about 6% in an experiment), the stall recorder's idle cost
 (resolved by lazy
 [event-loop stall profiles](../../topics/server-performance-observability.md#event-loop-stall-profiles)),
 and a project refetch on every Codex write. The session viewer now uses its
-existing project collection. The [streaming comparison](../../gaps/active-session-tab-background-cost.md#codex-project-detail-during-streaming--2026-11-26)
-observed zero duplicate detail GETs. [Session-scoped issue reads](../../gaps/active-session-tab-background-cost.md#session-header-issue-reads-during-inbox-navigation--2026-11-26)
+existing project collection. The [streaming comparison](../research/190-active-session-tab-background-cost.md#codex-project-detail-during-streaming--2026-11-26)
+observed zero duplicate detail GETs. [Session-scoped issue reads](../research/190-active-session-tab-background-cost.md#session-header-issue-reads-during-inbox-navigation--2026-11-26)
 also use indexed candidates at both measured populations.
-[Project card counts with saved creations](../../gaps/active-session-tab-background-cost.md#project-card-counts-with-saved-creations--2026-11-26)
+[Project card counts with saved creations](../research/190-active-session-tab-background-cost.md#project-card-counts-with-saved-creations--2026-11-26)
 now share the retained query; repeated reads no longer walk native history or
 enumerate creation records to count one project.
 The [shared transcript indexer](../tactical/192-transcript-indexer.md) has

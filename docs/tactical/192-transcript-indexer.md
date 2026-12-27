@@ -439,10 +439,8 @@ vocabulary so vocabulary does not lose providers it reads today.
   `reader.getSession` path until one exists.
 
 This retires whole-session rereads of a changed session. The cited
-per-publication walk
-([gap](../../gaps/speech-vocabulary-scan-per-catalog-publication.md)) is
-already narrowed to `readChanges` since the last mark; reconcile that gap
-entry when this step lands.
+per-publication walk already reads only `readChanges` since the last mark, and
+its gap is closed.
 
 The live tail
 ([gap](../../gaps/vocabulary-learning-has-no-live-tail.md)) is a separate

@@ -7,9 +7,9 @@ code written around optional storage, whole-file JSON stores, or in-memory
 whole-corpus scans that SQLite now makes avoidable. This entry is the
 inventory from that sweep, ranked by cost. It is a work list, not an approved
 migration; each item still needs its own measurement and qualification.
-[Cold-storage startup](sqlite-backed-cold-storage-startup.md) keeps owning
-the eager metadata load and discovery startup cost; items 11–13 here are its
-prerequisites and should be recorded there as they land.
+[Cold-storage startup](sqlite-backed-cold-storage-startup.md) owns the
+discovery startup cost and the day files in item 20. The eager metadata load it
+also tracked is gone.
 
 The sweep started from a product question: hiding agent-created worktree
 projects from project pickers needs a per-project rollup of
@@ -240,7 +240,7 @@ invalidation from the issue indexer, double publication) are recorded in
       an 8,380-session profile read ten indexed sources on warm revalidation.
       [Mixed-provider evidence](../docs/research/190-mixed-provider-navigation-audit.md#bounded-recent-visits)
     - Fixed 2026-11-26: project cards with creations now use indexed counts
-      in the shared retained query. [Generated rollout results](active-session-tab-background-cost.md#project-card-counts-with-saved-creations--2026-11-26)
+      in the shared retained query. [Generated rollout results](../docs/research/190-active-session-tab-background-cost.md#project-card-counts-with-saved-creations--2026-11-26)
       cover individual and retained-list requests.
     - The v0 conversation source does a full read to resolve one
       session (`app.ts:3573`).
@@ -254,7 +254,7 @@ invalidation from the issue indexer, double publication) are recorded in
     each walk costs about a third of what it did after plan 189
     step 7 (Inbox 85 to 24 ms, each feed 86–94 to 26–35 ms here), and since
     2026-11-10 one tab's three feeds and Inbox share one walk when they ask
-    within 20 ms ([active session tab cost](active-session-tab-background-cost.md));
+    within 20 ms ([active session tab cost](../docs/research/190-active-session-tab-background-cost.md));
     tabs still do not share. Original finding:
     **Inbox and the sidebar feeds each walk the whole catalog.** Each tab
     runs three retained sidebar feeds and Inbox. Each walk projects and
