@@ -49,6 +49,57 @@ from a client that opts into `requestAttestation`. YA omits that capability
 on both routes. The router cannot drop an app-server attestation YA never
 requested. The router also records these blocked requests as `outcome: "ok"`.
 
+## 2026-12-27 observation: routed recurrence, JWT claims, and upstream CLI
+
+- **Per-turn trigger, unaffected account:** On 2026-12-27, the same
+  hardware-key `cyberPolicy` error ended a routed `gpt-6.3-astra` turn
+  (`codexCyberAccessProgram` unset / `provider-default`) immediately after
+  the agent wrote a standalone Unix-socket / `FD_CLOEXEC` process-spawn race
+  reproducer. Other sessions on the exact same routed AAR account and model
+  continued succeeding immediately afterward, including a replacement session
+  on the same task that skipped writing a standalone reproducer.
+- **JWT claims before vs. after clean physical-key sign-in:**
+  - *Before* (interactive `auth_time` 9 days earlier, access token refreshed
+    by AAR 2 days earlier): `auth_provider: "passkey"`,
+    `amr: ["urn:openai:amr:google", "pop", "urn:openai:amr:passkey", "mfa"]`.
+  - *After* re-authenticating the remote AAR account via `codex login`
+    (browser OAuth callback forwarded over SSH to `127.0.0.1:1455`) in an
+    incognito browser window using email + physical FIDO2 security key + PIN
+    (no Google sign-in): `auth_provider: "passkey"`,
+    `amr: ["pop", "urn:openai:amr:passkey", "mfa"]`, with a fresh `auth_time`
+    and `session_id`.
+  - *Still unknown:* Neither the JWT nor upstream Codex exposes a
+    hardware-key TTL. Because `urn:openai:amr:passkey` does not distinguish
+    synced/software passkeys from registered physical FIDO2 keys, we do not
+    yet know whether the 2026-12-27 failure happened because the prior
+    `google`+`passkey` login never used a registered physical key, or because
+    OpenAI also enforces an unpublished freshness window on `auth_time`
+    despite refresh-token renewals. If a token from a clean physical-key
+    login (refreshed only via AAR, with no intervening non-key sign-in)
+    later hits this same error, that will confirm a server-side TTL.
+- **Upstream Codex CLI behavior (checked 2026-12-27):**
+  - Codex TUI does not guide hardware-key re-authentication on `CyberPolicy`;
+    `on_cyber_policy_error` replaces the error with Daybreak/model-switch
+    guidance (`Notice::Astra`, `Notice::SwitchModel`) and optional
+    `TurnModerationMetadataNotification` rewrite suggestions
+    (`safety_recourse.rs`).
+  - `codex-rs/login` (`build_authorize_url`) sends no step-up parameters
+    (`prompt=login`, `max_age`, `acr_values`), so re-authenticating in a
+    normal browser with an existing ChatGPT cookie can skip the hardware-key
+    prompt unless done in a private/incognito window.
+  - `daybreak_red_strong_session_required` stops retries and prints plain
+    re-sign-in guidance; `userVerification/*` (`openai/userVerification`) is
+    local biometric/P-256 verification for MCP/Apps, not FIDO2 hardware-key
+    OAuth re-auth.
+- **Routed AAR recovery gap:** On routed sessions, `CodexHardwareKeyNotice`
+  links only to `/settings/providers` without identifying the router or
+  account. On a headless remote AAR host, AAR's dashboard `accounts/login`
+  runs `codex login` (localhost callback on the router host), while
+  `aar terminal-login` rewrites "Show a sign-in link" to `--device-auth`.
+  Completing browser sign-in with a physical key required SSH forwarding
+  `127.0.0.1:1455` and choosing the "Open a browser" option in
+  `aar terminal-login` to obtain the `oauth/authorize` URL.
+
 ## Reproduction evidence
 
 - On November 23, a matched live pair reviewed the same Plan 195 step 6
@@ -83,6 +134,11 @@ requested. The router also records these blocked requests as `outcome: "ok"`.
    so successful HTTP transport is distinguishable from turn completion.
    Compare sign-in evidence through supported provider flows if the
    hardware-key message recurs.
+4. For routed AAR sessions, identify the router and account on
+   `CodexHardwareKeyNotice`, add remote device-code login (or guided
+   incognito hardware-key re-auth) in AAR, expose `auth_time` on account
+   status so YA can confirm a fresh interactive sign-in occurred, and
+   offer a restart-and-retry action once re-authenticated.
 
 Found 2026-11-23 while investigating reviewer sessions that ended with a
 hardware-key cyber error.
