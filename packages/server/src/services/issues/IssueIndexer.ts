@@ -4,7 +4,7 @@ import type { SessionCatalogRow } from "../../sessions/catalog-types.js";
 import type {
   IssueReadOptions,
   IssueTextBatch,
-} from "../../sessions/issue-text-reader.js";
+} from "../../sessions/issue-text-types.js";
 import type { VisibleMessageText } from "../../sessions/message-text.js";
 import type { Message } from "../../supervisor/types.js";
 import { visibleMessageTextWithSourceId } from "../../sessions/normalization.js";

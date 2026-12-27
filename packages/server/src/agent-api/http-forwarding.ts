@@ -19,17 +19,7 @@ import {
   V0_BODY_LIMIT,
   v0BodyTooLarge,
 } from "../routes/v0/index.js";
-
-/**
- * Sends one authenticated launch request to the attached controller, which
- * answers through its own current v0 routes. The launch is stamped by the
- * adapter, never read from the request.
- */
-export type AgentApiHttpForward = (
-  request: ApiHttpRequest,
-  launch: ApiLaunchContext,
-  signal: AbortSignal,
-) => Promise<ApiHttpReply>;
+import type { AgentApiHttpForward } from "./http-forward-port.js";
 
 type ReadInput = NonNullable<Parameters<ApiReadPort>[2]>;
 

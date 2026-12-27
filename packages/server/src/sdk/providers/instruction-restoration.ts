@@ -6,17 +6,16 @@ import {
   type InstructionRestorationSettings,
 } from "@yep-anywhere/shared";
 import type { SDKMessage, ContentBlock } from "../types.js";
-import type { AgentSession, StartSessionOptions } from "./types.js";
+import type {
+  AgentSession,
+  InstructionRestorationControl,
+  StartSessionOptions,
+} from "./types.js";
 import {
   InstructionPackets,
   essentialInstructions,
   type InstructionFile,
 } from "./instruction-packets.js";
-
-export interface InstructionRestorationControl {
-  settings: InstructionRestorationSettings | null;
-  paused?: boolean;
-}
 
 /** Provider-owned read ledger: epochs contain delivered text, not command claims. */
 export class InstructionRestoration {

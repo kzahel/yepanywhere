@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import type { IssueReadOptions, IssueTextBatch } from "./issue-text-reader.js";
+import type { IssueReadOptions, IssueTextBatch } from "./issue-text-types.js";
 import type { VisibleMessageText } from "./message-text.js";
 import { piEntry, piVisibleText } from "./pi-transcript.js";
 import { readAppendSourceBatch } from "./transcript-append-source.js";

@@ -1282,7 +1282,7 @@ export class ProviderSessionOwner {
         if (!session.configureInstructionRestoration)
           throw new Error("Instruction restoration is unavailable");
         return session.configureInstructionRestoration(
-          args[0] as import("./instruction-restoration.js").InstructionRestorationControl,
+          args[0] as import("./types.js").InstructionRestorationControl,
         );
       case "forceReadInstructions":
         if (!session.forceReadInstructions)

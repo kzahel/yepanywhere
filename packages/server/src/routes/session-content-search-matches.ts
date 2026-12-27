@@ -3,7 +3,7 @@ import {
   normalizeSearchPreviewText,
   type SessionContentSearchBatch,
 } from "@yep-anywhere/shared";
-import type { IssueTextBatch } from "../sessions/issue-text-reader.js";
+import type { IssueTextBatch } from "../sessions/issue-text-types.js";
 
 /** The parts of a content search request that decide what matches. */
 export interface ContentSearchFilter {

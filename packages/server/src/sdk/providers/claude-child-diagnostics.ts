@@ -1,4 +1,4 @@
-import type { RouterLaunch } from "../../services/AgentAuthRouter.js";
+import type { RouterLaunch } from "../../services/agent-auth-router-launch.js";
 import { claudeGatewayLaunchKey } from "../../services/gatewayServiceAuth.js";
 import { secretForms } from "../../utils/secretRedaction.js";
 

@@ -19,7 +19,7 @@ import type {
 } from "./conversation.js";
 import type { InboxReader } from "./inbox-contracts.js";
 import type { LaunchDefaults } from "./launch-resolution.js";
-import type { ApiProviderUsage } from "./provider-usage.js";
+import type { ApiProviderUsage } from "./provider-usage-contracts.js";
 import type { ScheduleApi } from "./schedule-handlers.js";
 import type {
   ApiSelection,

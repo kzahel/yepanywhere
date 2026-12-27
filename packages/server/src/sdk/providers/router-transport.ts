@@ -1,4 +1,4 @@
-import type { RouterLaunch } from "../../services/AgentAuthRouter.js";
+import type { RouterLaunch } from "../../services/agent-auth-router-launch.js";
 
 const GATEWAY_TOKEN_HEADER = "x-aar-gateway-token";
 

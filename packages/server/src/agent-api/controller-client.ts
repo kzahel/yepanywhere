@@ -9,7 +9,7 @@ import {
   agentCatalogRequest,
   parseAgentCatalogReply,
 } from "./controller-protocol.js";
-import type { AgentApiHttpForward } from "./http-forwarding.js";
+import type { AgentApiHttpForward } from "./http-forward-port.js";
 
 export interface AgentApiAttachment {
   id: string;

@@ -1,17 +1,12 @@
-import {
-  type ConversationRowQuery,
-  readConversationRows,
-} from "./conversation-rows.js";
+import { readConversationRows } from "./conversation-rows.js";
+import type { ConversationRowQuery } from "./conversation-row-types.js";
 import { readCodexIncrementalSnapshot } from "./codex-incremental-snapshot.js";
 import type {
   ProviderChildSource,
   ProviderChildObservation,
 } from "./ProviderChildRelationshipService.js";
-import {
-  readIssueTextBatch,
-  type IssueReadOptions,
-  type IssueReadSegment,
-} from "./issue-text-reader.js";
+import { readIssueTextBatch } from "./issue-text-reader.js";
+import type { IssueReadOptions, IssueReadSegment } from "./issue-text-types.js";
 /**
  * CodexSessionReader - Reads Codex sessions from disk.
  *

@@ -8,7 +8,10 @@ import {
   sessionInspectionSchema,
   type ApiSelection,
 } from "./selection-contracts.js";
-import { type ApiProviderUsage, usageQueryFields } from "./provider-usage.js";
+import {
+  type ApiProviderUsage,
+  usageQueryFields,
+} from "./provider-usage-contracts.js";
 import { relatedQuery } from "./relationship-graph-contracts.js";
 import type { ApiReadInput } from "./read-port.js";
 import { receiptFollowQuery } from "./receipt-follow.js";

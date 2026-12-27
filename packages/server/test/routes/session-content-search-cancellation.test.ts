@@ -16,7 +16,7 @@ import type { SessionCatalogRow } from "../../src/sessions/catalog-types.js";
 import type {
   IssueReadOptions,
   IssueTextBatch,
-} from "../../src/sessions/issue-text-reader.js";
+} from "../../src/sessions/issue-text-types.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import {
   closeTestDiscoveryDatabases,

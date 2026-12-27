@@ -127,7 +127,7 @@ export class MergedSessionReader implements ISessionReader {
 
   async readIssueTextBatch(
     sessionId: string,
-    options: import("./issue-text-reader.js").IssueReadOptions,
+    options: import("./issue-text-types.js").IssueReadOptions,
   ) {
     for (const reader of this.readers) {
       const path = await reader.getSessionFilePath?.(sessionId);
@@ -139,7 +139,7 @@ export class MergedSessionReader implements ISessionReader {
 
   async readConversationRows(
     sessionId: string,
-    options: import("./conversation-rows.js").ConversationRowQuery,
+    options: import("./conversation-row-types.js").ConversationRowQuery,
   ) {
     for (const reader of this.readers) {
       const path = await reader.getSessionFilePath?.(sessionId);

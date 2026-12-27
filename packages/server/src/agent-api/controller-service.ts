@@ -8,10 +8,8 @@ import {
   agentCatalogRequest,
   cancelAgentCatalogRequest,
 } from "./controller-protocol.js";
-import {
-  createAgentApiHttpExecutor,
-  type AgentApiHttpForward,
-} from "./http-forwarding.js";
+import { createAgentApiHttpExecutor } from "./http-forwarding.js";
+import type { AgentApiHttpForward } from "./http-forward-port.js";
 
 interface AgentApiGrant {
   serverId: string;

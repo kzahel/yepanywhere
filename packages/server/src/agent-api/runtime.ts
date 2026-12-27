@@ -20,8 +20,8 @@ import {
   agentApiReadScope,
   agentV0Response,
   readAgentV0Request,
-  type AgentApiHttpForward,
 } from "./http-forwarding.js";
+import type { AgentApiHttpForward } from "./http-forward-port.js";
 
 export type AgentApiController = {
   serverId: string;

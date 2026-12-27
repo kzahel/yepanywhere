@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ConversationFileState } from "../conversation/conversation-files.js";
+import type { ConversationFileState } from "../conversation/conversation-file-state.js";
 import { backingStoreSchema } from "./backing-store.js";
 
 /**

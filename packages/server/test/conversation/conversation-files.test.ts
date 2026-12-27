@@ -15,16 +15,16 @@ import { join } from "node:path";
 import { wrapProjectBossNote } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  type ConversationFileState,
   ConversationFiles,
   hasConversationFile,
 } from "../../src/conversation/conversation-files.js";
+import type { ConversationFileState } from "../../src/conversation/conversation-file-state.js";
 import { SCOPE_WAIT_MS } from "../../src/core-api/session-scope.js";
-import {
-  type ConversationRowBatch,
-  type ConversationRowQuery,
-  readConversationRows,
-} from "../../src/sessions/conversation-rows.js";
+import { readConversationRows } from "../../src/sessions/conversation-rows.js";
+import type {
+  ConversationRowBatch,
+  ConversationRowQuery,
+} from "../../src/sessions/conversation-row-types.js";
 
 let dir: string;
 let path: string;

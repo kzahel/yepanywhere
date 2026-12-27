@@ -34,6 +34,7 @@ import {
   routerLabel,
   switchModelCandidates,
 } from "./agent-auth-router-pins.js";
+import type { RouterLaunch } from "./agent-auth-router-launch.js";
 import type { RouterTransport } from "./agent-auth-router-transport.js";
 export {
   RouterUnavailable,
@@ -79,23 +80,6 @@ export const ANTIGRAVITY_ROUTER_SWITCH_STORES =
   "Antigravity direct and router sessions use separate native stores. Only switching between router accounts is supported.";
 const SESSION_SIZES: readonly string[] = ["small", "standard", "large"];
 
-export interface RouterLaunch {
-  models?: ModelInfo[];
-  /** Codex's model catalog on the router, when the binding describes one. */
-  modelCatalogUrl?: string;
-  supportsWebsockets?: boolean;
-  /**
-   * Present the gateway token in AAR's dedicated header so Claude Code keeps
-   * this computer's claude.ai login, and with it claude.ai connectors.
-   */
-  claudeAiConnectors?: boolean;
-  /** Dedicated profile directory for AAR-routed Antigravity sessions. */
-  profileDir?: string;
-  bindingId: string;
-  accountId: string;
-  baseUrl: string;
-  token: string;
-}
 export interface RouterAccount {
   displayName?: string;
   directAccountAccess?: boolean;

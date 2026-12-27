@@ -1,3 +1,7 @@
+import type {
+  ConversationFileState,
+  UserExcerpt,
+} from "./conversation-file-state.js";
 import { createHash } from "node:crypto";
 import {
   type FileHandle,
@@ -31,7 +35,7 @@ import type {
   ConversationRow,
   ConversationRowBatch,
   ConversationRowQuery,
-} from "../sessions/conversation-rows.js";
+} from "../sessions/conversation-row-types.js";
 import { providerCatalogFamily } from "../sessions/provider-catalog-family.js";
 import { publishStagedFile } from "../utils/writeFileAtomically.js";
 
@@ -78,24 +82,7 @@ function authoredText(saved: string): string | undefined {
     : undefined;
 }
 
-interface UserExcerpt {
-  createdAt: string | null;
-  text: string;
-  truncated: boolean;
-}
 const EXCERPT_CHARS = 2_000;
-
-export interface ConversationFileState {
-  path: string;
-  bytes: number;
-  /** When it was last brought up to date; null before the first time. */
-  updatedAt: string | null;
-  firstUserMessage: UserExcerpt | null;
-  latestUserMessage: UserExcerpt | null;
-  /** All finished records are in the file, and none is being written. */
-  complete: boolean;
-  skippedRecords: boolean;
-}
 
 type Tools = { from: number; to: number; counts: Map<string, number> };
 type Senders = ReadonlyMap<string, string> | undefined;

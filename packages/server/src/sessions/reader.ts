@@ -1,7 +1,5 @@
-import {
-  type ConversationRowQuery,
-  readConversationRows,
-} from "./conversation-rows.js";
+import { readConversationRows } from "./conversation-rows.js";
+import type { ConversationRowQuery } from "./conversation-row-types.js";
 import { ClaudeGatewayProvider } from "../sdk/providers/claude-gateway.js";
 import { ClaudeOllamaProvider } from "../sdk/providers/claude-ollama.js";
 import { DurableClaudeSourceIndex } from "./claude-durable-index.js";
@@ -16,10 +14,8 @@ import {
   type ClaudeFullReadReason,
   warnClaudeFullReadFallback,
 } from "./full-read-fallback.js";
-import {
-  readIssueTextBatch,
-  type IssueReadOptions,
-} from "./issue-text-reader.js";
+import { readIssueTextBatch } from "./issue-text-reader.js";
+import type { IssueReadOptions } from "./issue-text-types.js";
 import { randomUUID } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import { lstat, open, readdir, realpath, stat } from "node:fs/promises";

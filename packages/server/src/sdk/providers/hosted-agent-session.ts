@@ -877,7 +877,7 @@ export class HostedAgentSession {
       ...(capabilities.instructionRestoration
         ? {
             configureInstructionRestoration: (
-              control: import("./instruction-restoration.js").InstructionRestorationControl,
+              control: import("./types.js").InstructionRestorationControl,
             ) => this.rpc<void>("configureInstructionRestoration", [control]),
             forceReadInstructions: (paths: readonly string[]) =>
               this.rpc<"native-history" | "user-turn">(

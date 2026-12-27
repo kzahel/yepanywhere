@@ -278,12 +278,12 @@ export interface ISessionReader {
   /** The whole conversation read forward, for the readable file. */
   readConversationRows?(
     sessionId: string,
-    options: import("./conversation-rows.js").ConversationRowQuery,
-  ): Promise<import("./conversation-rows.js").ConversationRowBatch>;
+    options: import("./conversation-row-types.js").ConversationRowQuery,
+  ): Promise<import("./conversation-row-types.js").ConversationRowBatch>;
   readIssueTextBatch?(
     sessionId: string,
-    options: import("./issue-text-reader.js").IssueReadOptions,
-  ): Promise<import("./issue-text-reader.js").IssueTextBatch>;
+    options: import("./issue-text-types.js").IssueReadOptions,
+  ): Promise<import("./issue-text-types.js").IssueTextBatch>;
   /**
    * Release any reader-owned resources such as parser child processes.
    */

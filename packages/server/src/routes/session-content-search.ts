@@ -6,7 +6,7 @@ import type { GlobalSessionsDeps } from "./global-sessions-deps.js";
 import { BoundedAdmission } from "../lib/boundedAdmission.js";
 import { SourceVersionedSingleFlight } from "../lib/sourceVersionedSingleFlight.js";
 import { getLogger } from "../logging/logger.js";
-import type { IssueTextBatch } from "../sessions/issue-text-reader.js";
+import type { IssueTextBatch } from "../sessions/issue-text-types.js";
 import { getSessionSources } from "../sessions/provider-resolution.js";
 import { readPublicSessionRows } from "../sessions/public-session-catalog.js";
 import { ContentSearchCursors } from "./session-content-search-cursor.js";

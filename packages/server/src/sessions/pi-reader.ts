@@ -21,10 +21,8 @@
  * derived from the parsed transcript.
  */
 
-import {
-  type ConversationRowQuery,
-  readConversationRows,
-} from "./conversation-rows.js";
+import { readConversationRows } from "./conversation-rows.js";
+import type { ConversationRowQuery } from "./conversation-row-types.js";
 import { resolveNativeSessionRef } from "./SessionIdentityStore.js";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -72,7 +70,7 @@ import type {
   LoadedSession,
 } from "./types.js";
 import { readPiIssueTextBatch } from "./pi-issue-text.js";
-import type { IssueReadOptions, IssueTextBatch } from "./issue-text-reader.js";
+import type { IssueReadOptions, IssueTextBatch } from "./issue-text-types.js";
 import {
   isPiTranscriptNode,
   parsePiLine,
