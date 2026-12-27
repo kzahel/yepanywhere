@@ -11,11 +11,14 @@ import { groupSidebarDuplicateSessions } from "../components/sidebarDuplicateSes
  */
 export function useSidebarDisplayedSessions({
   nestedSections,
+  bossIds,
   currentSessionId,
   projectQueuedSessionIds,
   sidebarDuplicateHidingEnabled,
 }: {
   nestedSections: NestedSidebarSessionSections<SidebarNestableSession>;
+  /** Bosses hold other sessions' rows, so no duplicate title folds one away. */
+  bossIds: ReadonlySet<string>;
   currentSessionId: string | undefined;
   projectQueuedSessionIds: ReadonlySet<string>;
   sidebarDuplicateHidingEnabled: boolean;
@@ -28,7 +31,7 @@ export function useSidebarDisplayedSessions({
       ? nestedSections.parentIdByChildId.get(currentSessionId)
       : undefined) ?? currentSessionId;
   const parentsWithProtectedChildren = useMemo(() => {
-    const ids = new Set<string>();
+    const ids = new Set(bossIds);
     for (const [
       parentId,
       children,
@@ -47,7 +50,11 @@ export function useSidebarDisplayedSessions({
       }
     }
     return ids;
-  }, [nestedSections.createdChildrenByParentId, projectQueuedSessionIds]);
+  }, [
+    bossIds,
+    nestedSections.createdChildrenByParentId,
+    projectQueuedSessionIds,
+  ]);
   const groupDuplicateSessions = useCallback(
     (sessions: readonly SidebarNestableSession[]) =>
       groupSidebarDuplicateSessions(

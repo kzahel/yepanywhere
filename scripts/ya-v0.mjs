@@ -390,7 +390,8 @@ async function* allItems(conn, pathname, flags, query = {}) {
 const ATTACHMENT_CHUNK_BYTES = 128 * 1024;
 
 /** Stages local files in the target project and names them in the request. */
-async function attachFiles(conn, serverId, projectId, files) {
+async function attachFiles(conn, serverId, projectId, flags) {
+  const files = flags.attach;
   if (!files?.length) return {};
   const attachmentIds = [];
   for (const file of files) {
@@ -404,7 +405,13 @@ async function attachFiles(conn, serverId, projectId, files) {
         EXIT_USAGE,
       );
     }
-    const key = randomUUID();
+    // A retry under the caller's key must name the same attachment again.
+    const callerKey = flags["idempotency-key"];
+    const key = callerKey
+      ? createHash("sha256")
+          .update(`${callerKey}:${attachmentIds.length}`)
+          .digest("hex")
+      : randomUUID();
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     let offset = 0;
     let staged;
@@ -887,6 +894,7 @@ export function parseArgs(argv) {
     "account",
     "state",
     "cursor",
+    "related-cursor",
   ]);
   const boolFlags = new Set([
     "json",
@@ -1065,6 +1073,7 @@ Commands:
       Show one session: state, settings, routing, labels.
   relationships <sessionId> [--related]
       What created it and what it started; --related adds recorded links.
+      Options: --limit <n>, --cursor <c>, --related-cursor <c>
   inbox
       This server's Inbox, in priority tiers.
   scope <sessionId>
@@ -1182,6 +1191,8 @@ export async function runCli(argv, env = process.env) {
     process.stderr.write("# acli: 1\n");
   }
   const emit = makeEmitter(format);
+  // Text output has no line of its own for these, so it shows the document.
+  const emitDocument = (doc) => emit(doc, JSON.stringify(doc, null, 2));
   const conn = resolveConnection(flags, env);
   const serverId = flags.server || "self";
   const base = serverBase(serverId);
@@ -1219,13 +1230,13 @@ export async function runCli(argv, env = process.env) {
       });
       // Markdown reads, and counts, worse as one JSON string.
       if (typeof doc?.raw === "string") process.stdout.write(`${doc.raw}\n`);
-      else emit(doc, null);
+      else emitDocument(doc);
       return EXIT_SUCCESS;
     }
 
     case "capabilities":
     case "inbox": {
-      emit(await apiJson(conn, { pathname: `${base}/${cmd}` }), null);
+      emitDocument(await apiJson(conn, { pathname: `${base}/${cmd}` }));
       return EXIT_SUCCESS;
     }
 
@@ -1239,17 +1250,26 @@ export async function runCli(argv, env = process.env) {
     case "relationships": {
       const sessionId = requiredId(positionals, cmd, "<sessionId>");
       const detail = `${base}/sessions/${encode(sessionId)}`;
-      emit(
+      emitDocument(
         await apiJson(
           conn,
           cmd === "session"
             ? { pathname: detail }
             : {
                 pathname: `${detail}/relationships`,
-                query: flags.related ? { includeRelated: true } : {},
+                query: {
+                  limit: flags.limit,
+                  cursor: flags.cursor,
+                  ...(flags.related
+                    ? {
+                        includeRelated: true,
+                        relatedLimit: flags.limit,
+                        relatedCursor: flags["related-cursor"],
+                      }
+                    : {}),
+                },
               },
         ),
-        null,
       );
       return EXIT_SUCCESS;
     }
@@ -1306,7 +1326,9 @@ export async function runCli(argv, env = process.env) {
               ...(flags.router ? { routerId: flags.router } : {}),
             },
       );
-      emit(receipt, `receipt=${receipt.id}`);
+      const settled = await awaitReceipt(conn, serverId, receipt, { emit });
+      assertReceiptAccepted(settled);
+      emit(settled, `receipt=${settled.id} state=${settled.state}`);
       return EXIT_SUCCESS;
     }
 
@@ -1332,22 +1354,21 @@ export async function runCli(argv, env = process.env) {
       );
       if (verb === "create" ? id : !id) throw usage;
       const one = `${root}/${encode(id ?? "")}`;
-      if (verb === "show") emit(await apiJson(conn, { pathname: one }), null);
+      if (verb === "show") emitDocument(await apiJson(conn, { pathname: one }));
       else if (verb === "runs")
         for await (const run of allItems(conn, `${one}/runs`, flags))
-          emit(run, null);
+          emitDocument(run);
       else if (verb === "create" || verb === "update")
-        emit(
+        emitDocument(
           await postJson(
             conn,
             verb === "create" ? root : `${one}/update`,
             flags,
             await readStdinJson(),
           ),
-          null,
         );
       else if (["pause", "resume", "delete", "run"].includes(verb))
-        emit(await postJson(conn, `${one}/${verb}`, flags, {}), null);
+        emitDocument(await postJson(conn, `${one}/${verb}`, flags, {}));
       else throw usage;
       return EXIT_SUCCESS;
     }
@@ -1523,7 +1544,7 @@ export async function runCli(argv, env = process.env) {
           : {}),
         ...(flags["api-client"] ? { apiClient: flags["api-client"] } : {}),
         ...(flags.title !== undefined ? { title: flags.title } : {}),
-        ...(await attachFiles(conn, serverId, projectId, flags.attach)),
+        ...(await attachFiles(conn, serverId, projectId, flags)),
       };
       if (flags["boot-none"]) {
         body.bootInstructions = { text: "" };
@@ -1587,6 +1608,13 @@ export async function runCli(argv, env = process.env) {
         );
       }
 
+      if (flags.compact && flags.attach)
+        throw new CliError(
+          "invalid_argument",
+          "--attach goes with a prompt, not --compact",
+          EXIT_USAGE,
+        );
+
       // Snapshot current revision/last agent message before sending so we wait for a new reply.
       let baselineRevision = null;
       let baselineAgentId = null;
@@ -1619,7 +1647,7 @@ export async function runCli(argv, env = process.env) {
                       pathname: `${base}/sessions/${encode(sessionId)}`,
                     })
                   ).projectId,
-                  flags.attach,
+                  flags,
                 )
               : {}),
           };

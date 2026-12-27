@@ -924,6 +924,7 @@ function createUsageServer() {
 
 test("the read, label, router and schedule commands reach their operations", async () => {
   const calls = [];
+  let routed = "accepted";
   const server = createMockServer(({ req, res, url, body }) => {
     calls.push([
       req.method,
@@ -937,7 +938,14 @@ test("the read, label, router and schedule commands reach their operations", asy
       return;
     }
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify({ id: "x", items: [{ id: "x" }] }));
+    res.end(
+      JSON.stringify({
+        id: "x",
+        state: routed,
+        error: { code: "router_ambiguous", message: "Name a router" },
+        items: [{ id: "x" }],
+      }),
+    );
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const run = (args, input) =>
@@ -956,8 +964,19 @@ test("the read, label, router and schedule commands reach their operations", asy
         ["GET", "/sessions/s"],
       ],
       [
-        ["relationships", "s", "--related"],
-        ["GET", "/sessions/s/relationships?includeRelated=true"],
+        [
+          "relationships",
+          "s",
+          "--related",
+          "--limit",
+          "5",
+          "--related-cursor",
+          "c",
+        ],
+        [
+          "GET",
+          "/sessions/s/relationships?limit=5&includeRelated=true&relatedLimit=5&relatedCursor=c",
+        ],
       ],
       [
         ["label", "s", "a", "b"],
@@ -1016,6 +1035,12 @@ test("the read, label, router and schedule commands reach their operations", asy
       assert.equal(result.status, EXIT_SUCCESS, args.join(" ") + result.stderr);
       assert.deepEqual(calls, [expected], args.join(" "));
     }
+    const shown = await run(["session", "s", "--text"]);
+    assert.equal(JSON.parse(shown.stdout).id, "x");
+    routed = "failed";
+    const refused = await run(["router-account", "s", "--direct"]);
+    assert.notEqual(refused.status, EXIT_SUCCESS);
+
     const help = await run(["api-help", "createSchedule"]);
     assert.equal(help.stdout, "# Create a schedule\n");
 
@@ -1027,6 +1052,7 @@ test("the read, label, router and schedule commands reach their operations", asy
       ["schedule", "pause"],
       ["schedule", "create", "j"],
       ["schedule", "explode", "j"],
+      ["send", "s", "--compact", "--attach", "f"],
     ])
       assert.equal((await run(args, "{}")).status, 2, args.join(" "));
     assert.deepEqual(calls, []);

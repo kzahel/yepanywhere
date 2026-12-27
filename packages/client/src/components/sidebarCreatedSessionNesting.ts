@@ -33,6 +33,7 @@ export const BOSS_SECTION_KEY = "boss:";
 /** Then a boss's id: the group shown inside that boss's row. */
 export const BOSS_MEMBERS_PREFIX = "under-boss:";
 
+const EMPTY_IDS: ReadonlySet<string> = new Set();
 const EMPTY_CHILDREN_MAP: ReadonlyMap<string, readonly never[]> = new Map();
 const EMPTY_PARENT_MAP: ReadonlyMap<string, string> = new Map();
 
@@ -386,6 +387,8 @@ function groupCreatedChildren<T extends SidebarNestableSession>(
 export function nestCreatedSidebarSessions<T extends SidebarNestableSession>(
   sections: SidebarSessionSections<T>,
   enabled: boolean,
+  /** Every boss, whichever section lists it. */
+  bossIds: ReadonlySet<string> = EMPTY_IDS,
 ): NestedSidebarSessionSections<T> {
   if (!enabled) {
     return {
@@ -396,16 +399,7 @@ export function nestCreatedSidebarSessions<T extends SidebarNestableSession>(
   }
 
   const { sessionsById, fixedIds } = indexSidebarSessions(sections);
-  const bossIds = new Set(
-    sections.groupSessionLists[BOSS_SECTION_KEY]?.map(({ id }) => id),
-  );
-  // With nesting on, a boss files in an ordinary section: its members name it.
-  for (const key of Object.keys(sections.groupSessionLists))
-    if (key.startsWith(BOSS_MEMBERS_PREFIX)) {
-      const id = key.slice(BOSS_MEMBERS_PREFIX.length);
-      bossIds.add(id);
-      fixedIds.add(id);
-    }
+  for (const id of bossIds) fixedIds.add(id);
   const visibleCreator: VisibleCreator = (id) => {
     const creator = sessionsById.get(id)?.createdBySessionId;
     return creator && !bossIds.has(creator) && sessionsById.has(creator)

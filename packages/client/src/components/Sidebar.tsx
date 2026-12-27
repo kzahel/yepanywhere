@@ -176,7 +176,11 @@ export function Sidebar({
     categorizedSessionRecords,
   } = useSidebarSessionRecords();
 
+  // Global inbox count. Title badge updates are owned by the app shell.
+  const { needsAttention: inboxCount } = useInboxCounts();
+  const multiHost = useMultiHostSidebar(basePath, inboxCount);
   const { bossOf, bossRecords } = useSidebarBossRecords();
+  const bossIds = useMemo(() => new Set(bossOf.values()), [bossOf]);
 
   // A limited user sees only their own sessions; grouping them under their
   // own name would just rename Last 24 Hours.
@@ -187,7 +191,8 @@ export function Sidebar({
     sidebarCategoriesSupported && !isLimitedUser,
     bossOf,
     bossRecords,
-    sidebarNestCreatedSessionsEnabled,
+    // The all-hosts Recent list has no folders, so there a boss keeps its section.
+    sidebarNestCreatedSessionsEnabled && !multiHost.mergedRecent,
   );
 
   // A boss, and what is under it, is listed however far back its row is.
@@ -228,9 +233,6 @@ export function Sidebar({
     routerDashboardSidebarEnabled,
   });
 
-  // Global inbox count. Title badge updates are owned by the app shell.
-  const { needsAttention: inboxCount } = useInboxCounts();
-  const multiHost = useMultiHostSidebar(basePath, inboxCount);
   const {
     projects,
     complete: projectsComplete,
@@ -340,8 +342,14 @@ export function Sidebar({
           groupSessionLists: rawSections.groupSessionLists,
         },
         sidebarNestCreatedSessionsEnabled,
+        bossIds,
       ),
-    [multiHost.mergedRecent, rawSections, sidebarNestCreatedSessionsEnabled],
+    [
+      bossIds,
+      multiHost.mergedRecent,
+      rawSections,
+      sidebarNestCreatedSessionsEnabled,
+    ],
   );
   const currentProviderChild = useMemo(
     () => readProviderChildRouteFromPathname(location.pathname),
@@ -400,6 +408,7 @@ export function Sidebar({
     setShowHiddenOlder,
   } = useSidebarDisplayedSessions({
     nestedSections,
+    bossIds,
     currentSessionId,
     projectQueuedSessionIds,
     sidebarDuplicateHidingEnabled,

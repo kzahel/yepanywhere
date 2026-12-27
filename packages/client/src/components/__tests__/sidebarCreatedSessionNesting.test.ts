@@ -43,6 +43,21 @@ describe("nestCreatedSidebarSessions", () => {
     expect(result.parentIdByChildId.size).toBe(0);
   });
 
+  it("neither nests a boss in an ordinary section nor gives it children", () => {
+    const recent = [
+      makeSession("starter"),
+      makeSession("boss", { createdBySessionId: "starter" }),
+      makeSession("taken-off", { createdBySessionId: "boss" }),
+    ];
+    const result = nestCreatedSidebarSessions(
+      { starred: [], recent, older: [], groupSessionLists: {} },
+      true,
+      new Set(["boss"]),
+    );
+    expect(result.recent).toEqual(recent);
+    expect(result.parentIdByChildId.size).toBe(0);
+  });
+
   it("leaves what a boss holds to its roster", () => {
     const boss = makeSession("boss", { createdBySessionId: "starter" });
     const worker = makeSession("worker", { createdBySessionId: "boss" });
@@ -61,6 +76,7 @@ describe("nestCreatedSidebarSessions", () => {
         },
       },
       true,
+      new Set(["boss"]),
     );
     expect(result.groupSessionLists[BOSS_SECTION_KEY]).toEqual([boss]);
     expect(result.groupSessionLists[`${BOSS_MEMBERS_PREFIX}boss`]).toEqual([

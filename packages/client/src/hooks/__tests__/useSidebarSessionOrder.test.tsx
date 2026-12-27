@@ -301,7 +301,8 @@ it("files bosses in place, with their sessions still inside, when asked", () => 
   const { result } = renderHook(() =>
     useSidebarSessionOrder(
       [boss, worker, starred],
-      [starred],
+      // Its page of starred sessions has not loaded.
+      [],
       [],
       false,
       bossOf,

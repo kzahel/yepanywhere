@@ -128,9 +128,13 @@ export function useSidebarSessionOrder(
     return {
       bosses: bossesInPlace ? [] : order([...bosses.values()]),
       bossMembers: groups(members),
-      starred: order(
-        starred.filter((record) => bossesInPlace || !isBoss(record)),
-      ),
+      starred: order([
+        ...starred.filter((record) => !isBoss(record)),
+        // A boss shows however far back its starred page is.
+        ...(bossesInPlace
+          ? [...bosses.values()].filter((record) => record.isStarred)
+          : []),
+      ]),
       categories: groups(categories),
       recent: order(ordinary.filter((record) => time(record) >= cutoff)),
       apiClients: groups(apiClients),
