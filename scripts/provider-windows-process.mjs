@@ -1,0 +1,863 @@
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { win32 } from "node:path";
+
+const PROCESS_SOURCE = `
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public static class YaWindowsProcess {
+  const uint ProcessQueryLimitedInformation = 0x1000;
+  const uint Synchronize = 0x100000;
+  const uint ProcessSetQuota = 0x100;
+  const uint ProcessTerminate = 1;
+  const int ErrorAccessDenied = 5;
+  const int ErrorInvalidParameter = 87;
+  const uint WaitObject0 = 0;
+  const uint WaitTimeout = 258;
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct FileTime { public uint Low, High; }
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern IntPtr OpenProcess(uint access, bool inherit, uint targetPid);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool GetProcessTimes(IntPtr handle, out FileTime created,
+    out FileTime exited, out FileTime kernel, out FileTime user);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  internal static extern bool CloseHandle(IntPtr handle);
+
+  static IntPtr Open(uint access, uint targetPid) {
+    IntPtr handle = OpenProcess(access, false, targetPid);
+    if (handle != IntPtr.Zero) return handle;
+    int error = Marshal.GetLastWin32Error();
+    if (error == ErrorInvalidParameter) return IntPtr.Zero;
+    if (error == ErrorAccessDenied)
+      throw new Win32Exception(error, "Inaccessible process " + targetPid + " start identity");
+    throw new Win32Exception(error, "OpenProcess failed for process " + targetPid + " (Win32 " + error + ")");
+  }
+
+  internal static string ReadHandle(IntPtr handle) {
+    uint result = WaitForSingleObject(handle, 0);
+    if (result == WaitObject0) return null;
+    if (result != WaitTimeout) throw new Win32Exception(Marshal.GetLastWin32Error(), "Process wait failed");
+    FileTime created, exited, kernel, user;
+    if (!GetProcessTimes(handle, out created, out exited, out kernel, out user))
+      throw new Win32Exception(Marshal.GetLastWin32Error(), "GetProcessTimes failed");
+    ulong ticks = ((ulong)created.High << 32) | created.Low;
+    return "win32:" + ticks.ToString(CultureInfo.InvariantCulture);
+  }
+
+  public static string Read(uint targetPid) {
+    IntPtr query = Open(ProcessQueryLimitedInformation, targetPid);
+    if (query == IntPtr.Zero) return null;
+    try {
+      // The query handle pins the PID while we acquire the SYNCHRONIZE right
+      // required by WaitForSingleObject. Wait and GetProcessTimes use one handle.
+      IntPtr handle = Open(ProcessQueryLimitedInformation | Synchronize, targetPid);
+      if (handle == IntPtr.Zero) return null;
+      try { return ReadHandle(handle); }
+      finally { CloseHandle(handle); }
+    } finally { CloseHandle(query); }
+  }
+
+  internal static IntPtr OpenForAssignment(uint targetPid) {
+    return Open(ProcessSetQuota | ProcessTerminate | ProcessQueryLimitedInformation | Synchronize, targetPid);
+  }
+}
+`;
+
+const JOB_SOURCE = `
+public sealed class YaWindowsJobs : IDisposable {
+  const int BasicProcessIdList = 3;
+  const int AssociateCompletionPortInformation = 7;
+  const int ExtendedLimitInformation = 9;
+  const uint ActiveProcessZero = 4;
+  const uint KillOnJobClose = 0x2000;
+  const uint JobQuery = 4;
+  const uint JobTerminate = 8;
+  const int ErrorFileNotFound = 2;
+  const int ErrorMoreData = 234;
+  const int ErrorAlreadyExists = 183;
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct Association { public IntPtr Key, Port; }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct BasicLimits {
+    public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+    public uint LimitFlags;
+    public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
+    public uint ActiveProcessLimit;
+    public UIntPtr Affinity;
+    public uint PriorityClass, SchedulingClass;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct ExtendedLimits {
+    public BasicLimits Basic;
+    public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount;
+    public ulong ReadTransferCount, WriteTransferCount, OtherTransferCount;
+    public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+  }
+
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+  static extern IntPtr CreateJobObjectW(IntPtr securityAttributes, string name);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+  static extern IntPtr OpenJobObjectW(uint access, bool inherit, string name);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool TerminateJobObject(IntPtr job, uint exitCode);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool QueryInformationJobObject(IntPtr job, int informationClass,
+    IntPtr buffer, uint length, IntPtr returnLength);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool SetInformationJobObject(IntPtr job, int informationClass,
+    ref Association association, uint length);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool SetInformationJobObject(IntPtr job, int informationClass,
+    ref ExtendedLimits limits, uint length);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern IntPtr CreateIoCompletionPort(IntPtr file, IntPtr port, IntPtr key, uint concurrency);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool GetQueuedCompletionStatus(IntPtr port, out uint message,
+    out IntPtr key, out IntPtr overlapped, uint milliseconds);
+
+  sealed class Job {
+    public IntPtr Handle, Key;
+    public bool Armed;
+  }
+
+  readonly Dictionary<string, Job> jobs = new Dictionary<string, Job>();
+  readonly Dictionary<IntPtr, string> names = new Dictionary<IntPtr, string>();
+  readonly object outputLock = new object();
+  readonly System.Web.Script.Serialization.JavaScriptSerializer json =
+    new System.Web.Script.Serialization.JavaScriptSerializer();
+  readonly IntPtr port;
+  int nextKey;
+  bool disposed;
+
+  YaWindowsJobs() {
+    port = CreateIoCompletionPort(new IntPtr(-1), IntPtr.Zero, IntPtr.Zero, 1);
+    if (port == IntPtr.Zero) throw LastError("CreateIoCompletionPort");
+    new Thread(ReadCompletions) { IsBackground = true }.Start();
+  }
+
+  static Win32Exception NativeError(string operation, int code) {
+    return new Win32Exception(code, operation + " failed (Win32 " + code + ")");
+  }
+
+  static Win32Exception LastError(string operation) {
+    return NativeError(operation, Marshal.GetLastWin32Error());
+  }
+
+  void Write(object message) {
+    lock (outputLock) Console.WriteLine(json.Serialize(message));
+  }
+
+  void ReadCompletions() {
+    uint message;
+    IntPtr key, overlapped;
+    while (GetQueuedCompletionStatus(port, out message, out key, out overlapped, uint.MaxValue)) {
+      if (message != ActiveProcessZero) continue;
+      lock (outputLock) {
+        string name;
+        if (names.TryGetValue(key, out name)) Write(new { type = "jobEmpty", jobName = name });
+      }
+    }
+    // The port is closed only during disposal. Losing notifications otherwise
+    // invalidates every job's cached liveness and must take the helper down.
+    lock (outputLock) {
+      if (!disposed) {
+        Console.Error.WriteLine("GetQueuedCompletionStatus failed");
+        Environment.Exit(1);
+      }
+    }
+  }
+
+  static uint[] QueryPids(IntPtr handle) {
+    int capacity = 16;
+    while (true) {
+      int length = checked(8 + capacity * IntPtr.Size);
+      IntPtr buffer = Marshal.AllocHGlobal(length);
+      try {
+        if (QueryInformationJobObject(handle, BasicProcessIdList, buffer, (uint)length, IntPtr.Zero)) {
+          int count = Marshal.ReadInt32(buffer, 4);
+          uint[] pids = new uint[count];
+          for (int index = 0; index < count; index++)
+            pids[index] = checked((uint)Marshal.ReadIntPtr(buffer, 8 + index * IntPtr.Size).ToInt64());
+          return pids;
+        }
+        int error = Marshal.GetLastWin32Error();
+        if (error != ErrorMoreData) throw NativeError("QueryInformationJobObject", error);
+        capacity = checked(capacity * 2);
+      } finally { Marshal.FreeHGlobal(buffer); }
+    }
+  }
+
+  static void Terminate(IntPtr handle, int verifyMs) {
+    if (!TerminateJobObject(handle, 1)) throw LastError("TerminateJobObject");
+    Stopwatch timer = Stopwatch.StartNew();
+    while (QueryPids(handle).Length != 0) {
+      long remaining = verifyMs - timer.ElapsedMilliseconds;
+      if (remaining <= 0) throw new TimeoutException("Windows Job still has active processes after termination");
+      Thread.Sleep((int)Math.Min(remaining, 10));
+    }
+  }
+
+  static IntPtr OpenNamedJob(string name) {
+    IntPtr handle = OpenJobObjectW(JobTerminate | JobQuery, false, name);
+    if (handle != IntPtr.Zero) return handle;
+    int error = Marshal.GetLastWin32Error();
+    if (error == ErrorFileNotFound) return IntPtr.Zero;
+    throw NativeError("OpenJobObjectW (" + name + ")", error);
+  }
+
+  public static bool IsNamedAlive(string name) {
+    IntPtr handle = OpenNamedJob(name);
+    if (handle == IntPtr.Zero) return false;
+    try { return QueryPids(handle).Length != 0; }
+    finally { YaWindowsProcess.CloseHandle(handle); }
+  }
+
+  public static void TerminateNamed(string name, int verifyMs) {
+    IntPtr handle = OpenNamedJob(name);
+    if (handle == IntPtr.Zero) return;
+    try { Terminate(handle, verifyMs); }
+    finally { YaWindowsProcess.CloseHandle(handle); }
+  }
+
+  object Assign(string name, uint targetPid) {
+    // NULL security attributes create a non-inheritable Job handle.
+    IntPtr handle = CreateJobObjectW(IntPtr.Zero, name);
+    int error = Marshal.GetLastWin32Error();
+    if (handle == IntPtr.Zero) throw NativeError("CreateJobObjectW", error);
+    bool assigned = false;
+    try {
+      if (error == ErrorAlreadyExists) throw new InvalidOperationException("Windows Job already exists: " + name);
+      IntPtr process = YaWindowsProcess.OpenForAssignment(targetPid);
+      if (process == IntPtr.Zero) throw new InvalidOperationException("Process " + targetPid + " exited before Job assignment");
+      string startTime;
+      try {
+        startTime = YaWindowsProcess.ReadHandle(process);
+        if (startTime == null) throw new InvalidOperationException("Process " + targetPid + " exited before Job assignment");
+        if (!AssignProcessToJobObject(handle, process)) throw LastError("AssignProcessToJobObject");
+      } finally { YaWindowsProcess.CloseHandle(process); }
+
+      IntPtr key = new IntPtr(checked(++nextKey));
+      Association association = new Association { Key = key, Port = port };
+      if (!SetInformationJobObject(handle, AssociateCompletionPortInformation, ref association,
+          (uint)Marshal.SizeOf(typeof(Association)))) throw LastError("Associate Job completion port");
+
+      // A process can exit between assignment and completion-port association.
+      bool alive = QueryPids(handle).Length != 0;
+      jobs.Add(name, new Job { Handle = handle, Key = key });
+      names.Add(key, name);
+      assigned = true;
+      return new { jobName = name, startTime = startTime, alive = alive };
+    } finally { if (!assigned) YaWindowsProcess.CloseHandle(handle); }
+  }
+
+  void Arm(Job job) {
+    ExtendedLimits limits = new ExtendedLimits();
+    limits.Basic.LimitFlags = KillOnJobClose;
+    if (!SetInformationJobObject(job.Handle, ExtendedLimitInformation, ref limits,
+        (uint)Marshal.SizeOf(typeof(ExtendedLimits)))) throw LastError("Set Job kill on close");
+    job.Armed = true;
+  }
+
+  void Remove(string name, Job job) {
+    lock (outputLock) names.Remove(job.Key);
+    jobs.Remove(name);
+    YaWindowsProcess.CloseHandle(job.Handle);
+  }
+
+  void Discard(string name) {
+    Job job;
+    if (!jobs.TryGetValue(name, out job)) return;
+    if (job.Armed) throw new InvalidOperationException("Cannot discard armed Windows Job: " + name);
+    Remove(name, job);
+  }
+
+  void TerminateOwned(string name, int verifyMs) {
+    Job job;
+    if (!jobs.TryGetValue(name, out job)) return;
+    Terminate(job.Handle, verifyMs);
+    Remove(name, job);
+  }
+
+  public void Dispose() {
+    lock (outputLock) {
+      disposed = true;
+      names.Clear();
+      foreach (Job job in jobs.Values) YaWindowsProcess.CloseHandle(job.Handle);
+      jobs.Clear();
+      YaWindowsProcess.CloseHandle(port);
+    }
+  }
+
+  void Reply(long id, object result) { Write(new { id = id, result = result }); }
+
+  void RunLoop() {
+    var reader = new System.Web.Script.Serialization.JavaScriptSerializer();
+    Write(new { type = "ready" });
+    string line;
+    while ((line = Console.ReadLine()) != null) {
+      // Each direction has a single reader. Only serialization on stdout
+      // shares the lock with the completion thread.
+      var request = reader.Deserialize<Dictionary<string, object>>(line);
+      long id = Convert.ToInt64(request["id"]);
+      string op = (string)request["op"];
+      if (op == "shutdown") return;
+      try {
+        if (op == "identity") { Reply(id, YaWindowsProcess.Read(Convert.ToUInt32(request["pid"]))); continue; }
+        string name = (string)request["jobName"];
+        switch (op) {
+          case "assign":
+            // Publish the initial state before an empty event for this key.
+            lock (outputLock) Reply(id, Assign(name, Convert.ToUInt32(request["pid"])));
+            break;
+          case "arm": Arm(jobs[name]); Reply(id, null); break;
+          case "discard": Discard(name); Reply(id, null); break;
+          case "terminate": TerminateOwned(name, (int)request["verifyMs"]); Reply(id, null); break;
+          case "query": Reply(id, QueryPids(jobs[name].Handle)); break;
+          default: throw new InvalidOperationException("Unknown Windows Job helper operation: " + op);
+        }
+      } catch (Exception error) { Write(new { id = id, error = error.Message }); }
+    }
+  }
+
+  public static void Run() {
+    using (YaWindowsJobs manager = new YaWindowsJobs()) manager.RunLoop();
+  }
+
+  public static void Probe(string name) {
+    using (YaWindowsJobs manager = new YaWindowsJobs())
+    using (Process child = Process.Start(new ProcessStartInfo {
+      FileName = Process.GetCurrentProcess().MainModule.FileName,
+      Arguments = "-NoProfile -NonInteractive -Command Start-Sleep -Seconds 20",
+      UseShellExecute = false,
+      CreateNoWindow = true
+    })) {
+      try {
+        lock (manager.outputLock) manager.Assign(name, (uint)child.Id);
+        manager.Arm(manager.jobs[name]);
+        manager.TerminateOwned(name, 1500);
+        if (!child.WaitForExit(1500)) throw new TimeoutException("Windows Job probe member did not exit");
+      } finally {
+        if (!child.HasExited) {
+          try { child.Kill(); }
+          catch (InvalidOperationException) { if (!child.HasExited) throw; }
+          if (!child.WaitForExit(1500)) throw new TimeoutException("Windows Job probe member cleanup timed out");
+        }
+      }
+    }
+  }
+}
+`;
+
+const BOOTSTRAP = `
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try {
+  if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
+    throw 'Windows provider process APIs require PowerShell FullLanguage mode'
+  }
+  $source = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::ReadLine()))
+  & ([scriptblock]::Create($source))
+} catch {
+  [Console]::Error.WriteLine($_.Exception.GetBaseException().Message)
+  exit 1
+}
+`;
+
+const POWERSHELL_ARGS = [
+  "-NoProfile",
+  "-NonInteractive",
+  "-Command",
+  BOOTSTRAP,
+];
+const IDENTITY_TIMEOUT_MS = 5_000;
+const JOB_START_TIMEOUT_MS = 20_000;
+const REQUEST_TIMEOUT_MS = 5_000;
+const VERIFY_MS = 1_500;
+const CLOSE_TIMEOUT_MS = 2_000;
+const OUTPUT_LIMIT = 4 * 1024;
+const STDERR_TAIL_LIMIT = 8 * 1024;
+const RPC_LINE_LIMIT = 1024 * 1024;
+const JOB_NAME = /^Local\\ya-ph-[a-z0-9]{1,8}-[a-z0-9]{1,8}-[a-z0-9]{1,16}$/;
+
+export function windowsPowerShellPath() {
+  return win32.join(
+    process.env.SystemRoot || "C:\\Windows",
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  );
+}
+
+function helperInput(command, jobs = false) {
+  const source = `${PROCESS_SOURCE}${jobs ? JOB_SOURCE : ""}`;
+  const references = jobs
+    ? " -ReferencedAssemblies 'System.dll','System.Web.Extensions.dll'"
+    : "";
+  const script = `Add-Type${references} -TypeDefinition @'\n${source}\n'@\n${command}\n`;
+  return `${Buffer.from(script, "utf8").toString("base64")}\n`;
+}
+
+function validatePid(pid) {
+  if (!Number.isInteger(pid) || pid <= 0 || pid > 0xffffffff)
+    throw new Error("Invalid process id");
+}
+
+function identityInput(pid) {
+  validatePid(pid);
+  return helperInput(`
+$targetPid = [uint32]${pid}
+$identity = [YaWindowsProcess]::Read($targetPid)
+if ($null -eq $identity) { [Console]::WriteLine('null') }
+else { [Console]::WriteLine('"' + $identity + '"') }
+`);
+}
+
+function parseIdentity(identity, pid) {
+  if (identity === null) return null;
+  if (
+    typeof identity !== "string" ||
+    !/^win32:(?:0|[1-9][0-9]{0,19})$/.test(identity) ||
+    BigInt(identity.slice(6)) > 0xffffffffffffffffn
+  ) {
+    throw new Error(`Ambiguous process ${pid} start identity`);
+  }
+  return identity;
+}
+
+function parseColdIdentity(stdout, pid) {
+  let identity;
+  try {
+    identity = JSON.parse(stdout);
+  } catch (error) {
+    throw new Error(`Ambiguous process ${pid} start identity`, {
+      cause: error,
+    });
+  }
+  return parseIdentity(identity, pid);
+}
+
+function helperOptions(timeout) {
+  return {
+    encoding: "utf8",
+    maxBuffer: OUTPUT_LIMIT,
+    timeout,
+    windowsHide: true,
+  };
+}
+
+export function readWindowsProcessStartTime(pid) {
+  let stdout;
+  try {
+    stdout = execFileSync(windowsPowerShellPath(), POWERSHELL_ARGS, {
+      ...helperOptions(IDENTITY_TIMEOUT_MS),
+      stdio: ["pipe", "pipe", "pipe"],
+      input: identityInput(pid),
+    });
+  } catch (error) {
+    throw reportedHelperError(error, error.stderr, IDENTITY_TIMEOUT_MS);
+  }
+  return parseColdIdentity(stdout, pid);
+}
+
+function reportedHelperError(error, stderr, timeout) {
+  if (error.name === "AbortError") return error;
+  if (error.code === "ETIMEDOUT" || (error.killed && error.code === null)) {
+    return new Error(
+      `Windows provider process probe timed out after ${timeout} ms`,
+      { cause: error },
+    );
+  }
+  const detail = stderr?.trim();
+  return detail ? new Error(detail, { cause: error }) : error;
+}
+
+function runHelper(input, timeout, signal) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      windowsPowerShellPath(),
+      POWERSHELL_ARGS,
+      { ...helperOptions(timeout), signal },
+      (error, stdout, stderr) => {
+        if (error) reject(reportedHelperError(error, stderr, timeout));
+        else resolve(stdout);
+      },
+    );
+    // execFile's callback owns child failure, including early exit and abort.
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+}
+
+export async function readWindowsProcessStartTimeAsync(pid, signal) {
+  return parseColdIdentity(
+    await runHelper(identityInput(pid), IDENTITY_TIMEOUT_MS, signal),
+    pid,
+  );
+}
+
+export function formatWindowsJobName(dirHash8, descriptorId8, runtimeId16) {
+  const parts = [dirHash8, descriptorId8, runtimeId16].map((part, index) =>
+    part
+      .replace(/[^a-z0-9]/gi, "")
+      .toLowerCase()
+      .slice(0, index === 2 ? 16 : 8),
+  );
+  const name = `Local\\ya-ph-${parts.join("-")}`;
+  validateJobName(name);
+  return name;
+}
+
+function validateJobName(jobName) {
+  if (typeof jobName !== "string" || !JOB_NAME.test(jobName))
+    throw new Error("Invalid Windows provider Job name");
+}
+
+function validateVerifyMs(verifyMs) {
+  if (
+    !Number.isInteger(verifyMs) ||
+    verifyMs < 0 ||
+    verifyMs > 0x7fffffff - JOB_START_TIMEOUT_MS
+  )
+    throw new Error("Invalid Windows Job verification timeout");
+}
+
+export function probeWindowsJobCapability() {
+  if (process.platform !== "win32" || process.versions.bun)
+    return { supported: false, reason: "unsupported-platform" };
+  const name = formatWindowsJobName("probe", String(process.pid), randomUUID());
+  try {
+    const stdout = execFileSync(windowsPowerShellPath(), POWERSHELL_ARGS, {
+      ...helperOptions(JOB_START_TIMEOUT_MS),
+      stdio: ["pipe", "pipe", "pipe"],
+      input: helperInput(
+        `[YaWindowsJobs]::Probe('${name}')\n[Console]::WriteLine('verified')`,
+        true,
+      ),
+    });
+    if (stdout.trim().split(/\r?\n/).at(-1) !== "verified")
+      throw new Error("Missing Windows Job capability verification");
+    return { supported: true };
+  } catch (error) {
+    const reason = error.stderr?.trim() || error.message;
+    return {
+      supported: false,
+      reason: `Windows Job capability probe failed: ${reason}`,
+    };
+  }
+}
+
+export async function isNamedWindowsJobAlive(jobName) {
+  validateJobName(jobName);
+  const stdout = await runHelper(
+    helperInput(
+      `[Console]::WriteLine([YaWindowsJobs]::IsNamedAlive('${jobName}'))`,
+      true,
+    ),
+    JOB_START_TIMEOUT_MS,
+  );
+  switch (stdout.trim()) {
+    case "True":
+      return true;
+    case "False":
+      return false;
+    default:
+      throw new Error(`Ambiguous Windows Job liveness for ${jobName}`);
+  }
+}
+
+export async function terminateNamedWindowsJob(jobName, verifyMs = VERIFY_MS) {
+  validateJobName(jobName);
+  validateVerifyMs(verifyMs);
+  const stdout = await runHelper(
+    helperInput(
+      `[YaWindowsJobs]::TerminateNamed('${jobName}', ${verifyMs})\n[Console]::WriteLine('terminated')`,
+      true,
+    ),
+    JOB_START_TIMEOUT_MS + verifyMs,
+  );
+  if (stdout.trim() !== "terminated")
+    throw new Error(`Unverified Windows Job cleanup for ${jobName}`);
+}
+
+async function waitForExit(exited, timeoutMs) {
+  const { promise, resolve } = Promise.withResolvers();
+  const timer = setTimeout(() => resolve(false), timeoutMs);
+  try {
+    return await Promise.race([exited, promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export class WindowsJobManager {
+  #child;
+  #exited;
+  #closing;
+  #failure;
+  #ready = false;
+  #pending = new Map();
+  #aliveJobs = new Set();
+  #exitListeners = new Set();
+  #nextId = 0;
+  #stdout = "";
+  #stderr = Buffer.alloc(0);
+
+  async start({ timeoutMs = JOB_START_TIMEOUT_MS } = {}) {
+    if (this.#child || this.#closing)
+      throw new Error("Windows Job helper has already started or closed");
+    if (
+      !Number.isInteger(timeoutMs) ||
+      timeoutMs <= 0 ||
+      timeoutMs > 0x7fffffff
+    )
+      throw new Error("Invalid Windows Job helper startup timeout");
+    const child = spawn(windowsPowerShellPath(), POWERSHELL_ARGS, {
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    this.#child = child;
+    this.#exited = new Promise((resolve) => {
+      child.once("exit", () => resolve(true));
+      child.once("close", () => resolve(true));
+    });
+    child.on("error", (error) => this.#fail(error));
+    child.once("exit", (code, signal) => {
+      const stderr = this.#stderr.toString().trim();
+      this.#fail(
+        new Error(
+          `Windows Job helper exited (${signal ?? code})${stderr ? `: ${stderr}` : ""}`,
+        ),
+      );
+    });
+    child.stdin.on("error", (error) => this.#fail(error));
+    child.stdout.on("error", (error) => this.#fail(error));
+    child.stdout
+      .setEncoding("utf8")
+      .on("data", (chunk) => this.#receive(chunk));
+    child.stderr.on("data", (chunk) => {
+      const tail = chunk.subarray(-STDERR_TAIL_LIMIT);
+      this.#stderr = Buffer.concat([
+        this.#stderr.subarray(
+          Math.max(0, this.#stderr.length + tail.length - STDERR_TAIL_LIMIT),
+        ),
+        tail,
+      ]);
+    });
+
+    const ready = this.#waitForReply(0, "startup", timeoutMs, () => {
+      this.#ready = true;
+    });
+    try {
+      child.stdin.write(helperInput("[YaWindowsJobs]::Run()", true));
+      await ready;
+    } catch (error) {
+      try {
+        await this.close();
+      } catch (closeError) {
+        throw new AggregateError(
+          [error, closeError],
+          "Windows Job helper startup and cleanup failed",
+        );
+      }
+      throw error;
+    }
+  }
+
+  async createAndAssignUnarmed(jobName, pid) {
+    validatePid(pid);
+    return this.#request("assign", jobName, { pid }, (result) => {
+      if (result?.jobName !== jobName || typeof result.alive !== "boolean")
+        throw new Error("Invalid Windows Job assignment reply");
+      const startTime = parseIdentity(result.startTime, pid);
+      if (startTime === null)
+        throw new Error("Missing Windows Job assignment identity");
+      if (result.alive) this.#aliveJobs.add(jobName);
+      return { jobName, startTime };
+    });
+  }
+
+  async armKillOnClose(jobName) {
+    await this.#request("arm", jobName);
+  }
+
+  async discardUnarmed(jobName) {
+    await this.#request("discard", jobName, {}, (result) =>
+      this.#remove(jobName, result),
+    );
+  }
+
+  isJobAlive(jobName) {
+    return this.#aliveJobs.has(jobName);
+  }
+
+  async terminateJob(jobName, verifyMs = VERIFY_MS) {
+    validateVerifyMs(verifyMs);
+    await this.#request(
+      "terminate",
+      jobName,
+      { verifyMs },
+      (result) => this.#remove(jobName, result),
+      REQUEST_TIMEOUT_MS + verifyMs,
+    );
+  }
+
+  async queryJobPids(jobName) {
+    return this.#request("query", jobName, {}, (result) => {
+      if (!Array.isArray(result))
+        throw new Error("Invalid Windows Job PID list");
+      for (const pid of result) validatePid(pid);
+      return result;
+    });
+  }
+
+  async readProcessStartTime(pid) {
+    validatePid(pid);
+    return this.#request("identity", undefined, { pid }, (result) =>
+      parseIdentity(result, pid),
+    );
+  }
+
+  onUnexpectedExit(listener) {
+    this.#exitListeners.add(listener);
+    return () => this.#exitListeners.delete(listener);
+  }
+
+  close() {
+    this.#closing ??= this.#closeHelper();
+    return this.#closing;
+  }
+
+  async #closeHelper() {
+    this.#ready = false;
+    this.#aliveJobs.clear();
+    this.#exitListeners.clear();
+    this.#rejectPending(new Error("Windows Job helper closed"));
+    if (!this.#child) return;
+    try {
+      this.#child.stdin.end();
+      if (await waitForExit(this.#exited, CLOSE_TIMEOUT_MS)) return;
+      this.#child.kill();
+      if (!(await waitForExit(this.#exited, CLOSE_TIMEOUT_MS)))
+        throw new Error("Windows Job helper did not exit after termination");
+    } finally {
+      // A helper child such as csc.exe can retain pipes briefly after a kill.
+      this.#child.stdin.destroy();
+      this.#child.stdout.destroy();
+      this.#child.stderr.destroy();
+    }
+  }
+
+  #remove(jobName, result) {
+    this.#expectAck(result);
+    this.#aliveJobs.delete(jobName);
+  }
+
+  #expectAck(result) {
+    if (result !== null) throw new Error("Invalid Windows Job acknowledgment");
+  }
+
+  #request(
+    op,
+    jobName,
+    fields = {},
+    accept = this.#expectAck,
+    timeoutMs = REQUEST_TIMEOUT_MS,
+  ) {
+    if (jobName !== undefined) validateJobName(jobName);
+    if (!this.#ready)
+      throw this.#failure ?? new Error("Windows Job helper is not running");
+    const id = ++this.#nextId;
+    const response = this.#waitForReply(id, op, timeoutMs, accept);
+    this.#child.stdin.write(
+      `${JSON.stringify({ id, op, jobName, ...fields })}\n`,
+    );
+    return response;
+  }
+
+  #waitForReply(id, op, timeoutMs, accept) {
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const timer = setTimeout(() => {
+      this.#fail(new Error(`Windows Job helper ${op} timed out`));
+    }, timeoutMs);
+    this.#pending.set(id, { accept, resolve, reject, timer });
+    return promise;
+  }
+
+  #receive(chunk) {
+    if (this.#failure || this.#closing) return;
+    const lines = (this.#stdout + chunk).split("\n");
+    this.#stdout = lines.pop();
+    try {
+      if (this.#stdout.length > RPC_LINE_LIMIT)
+        throw new Error("Oversized Windows Job helper output");
+      for (const line of lines) {
+        if (line.length > RPC_LINE_LIMIT)
+          throw new Error("Oversized Windows Job helper output");
+        this.#handleMessage(JSON.parse(line));
+      }
+    } catch (error) {
+      this.#fail(
+        new Error(`Invalid Windows Job helper output: ${error.message}`, {
+          cause: error,
+        }),
+      );
+    }
+  }
+
+  #handleMessage(message) {
+    if (message?.type === "jobEmpty" && this.#ready) {
+      validateJobName(message.jobName);
+      this.#aliveJobs.delete(message.jobName);
+      return;
+    }
+    const id = message?.type === "ready" ? 0 : message?.id;
+    const pending = this.#pending.get(id);
+    if (!pending || (id === 0 && message.type !== "ready"))
+      throw new Error("Unexpected Windows Job helper response");
+    if (typeof message.error === "string" && id !== 0) {
+      pending.reject(new Error(message.error));
+    } else {
+      pending.resolve(pending.accept(message.result));
+    }
+    clearTimeout(pending.timer);
+    this.#pending.delete(id);
+  }
+
+  #rejectPending(error) {
+    for (const pending of this.#pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.#pending.clear();
+  }
+
+  #fail(error) {
+    if (this.#failure || this.#closing) return;
+    this.#failure = error;
+    this.#ready = false;
+    this.#aliveJobs.clear();
+    this.#rejectPending(error);
+    // Timeouts leave mutation outcomes uncertain. Close the helper's armed
+    // handles and report the loss so its owner can fence further launches.
+    if (this.#child.exitCode === null && this.#child.signalCode === null)
+      this.#child.kill();
+    for (const listener of this.#exitListeners) listener(error);
+  }
+}

@@ -1,4 +1,5 @@
 import { spawn, execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
   chmod,
@@ -16,11 +17,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   captureProcessIdentity,
   isOwnedProcessGroupAlive,
+  isSameProviderProcess,
   processGroupAlive,
+  processGroupIdentityState,
   processIdentityState,
   providerHostCapability,
   providerHostEnabled,
   readProcessStartTime,
+  windowsProviderHostCapability,
 } from "../../../../scripts/provider-process-identity.mjs";
 import {
   acquireProviderHostLock,
@@ -31,13 +35,25 @@ import {
   resolveProviderHostPaths,
   writeProviderHostDescriptor,
 } from "../../../../scripts/provider-runtime-discovery.mjs";
+import {
+  WindowsJobManager,
+  formatWindowsJobName,
+  isNamedWindowsJobAlive,
+  terminateNamedWindowsJob,
+  windowsPowerShellPath,
+} from "../../../../scripts/provider-windows-process.mjs";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal();
-  return { ...actual, execFileSync: vi.fn(actual.execFileSync) };
+  return {
+    ...actual,
+    execFileSync: vi.fn(actual.execFileSync),
+    spawn: vi.fn(actual.spawn),
+  };
 });
 afterEach(() => {
   vi.mocked(execFileSync).mockClear();
+  vi.mocked(spawn).mockClear();
   vi.unstubAllEnvs();
 });
 
@@ -370,5 +386,344 @@ describe.skipIf(process.platform !== "darwin")(
         reason: expect.stringContaining("probe timeout"),
       });
     });
+  },
+);
+
+describe.skipIf(process.platform !== "win32")(
+  "Windows process identity and named Job Objects",
+  () => {
+    const jobName = () => formatWindowsJobName("stage1", "test", randomUUID());
+
+    function spawnWorker(source = "process.stdin.resume()", ipc = false) {
+      const child = spawn(process.execPath, ["-e", source], {
+        stdio: ipc
+          ? ["ignore", "ignore", "ignore", "ipc"]
+          : ["pipe", "ignore", "ignore"],
+        detached: false,
+        windowsHide: true,
+      });
+      const closed = once(child, "close");
+      closed.catch(() => {});
+      return {
+        child,
+        closed,
+        async close() {
+          if (child.exitCode === null && child.signalCode === null)
+            child.kill();
+          await closed;
+        },
+      };
+    }
+
+    function spawnLeader() {
+      // libuv's own Job kills its direct non-detached children on parent
+      // exit, with silent breakaway for their descendants. Use .NET to start
+      // the final hidden process so only the provider Job controls its lifetime.
+      const launch = `
+        $ErrorActionPreference = 'Stop'
+        $info = New-Object System.Diagnostics.ProcessStartInfo
+        $info.FileName = $env:YA_JOB_FIXTURE_NODE
+        $info.Arguments = '-e "setTimeout(() => {}, 60000)"'
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $worker = [Diagnostics.Process]::Start($info)
+        [Console]::WriteLine($worker.Id)
+        $worker.Dispose()
+      `;
+      return spawnWorker(
+        `
+        const { spawn } = require('node:child_process');
+        process.on('message', (message) => {
+          if (message === 'exit') process.exit(0);
+          const child = spawn(${JSON.stringify(windowsPowerShellPath())}, [
+            '-NoProfile', '-NonInteractive', '-Command', ${JSON.stringify(launch)},
+          ], {
+            detached: false, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+            env: { ...process.env, YA_JOB_FIXTURE_NODE: process.execPath },
+          });
+          let stdout = '';
+          child.stdout.setEncoding('utf8').on('data', (chunk) => {
+            stdout += chunk;
+            if (!stdout.includes('\\n')) return;
+            if (!/^\\d+$/.test(stdout.trim())) process.exit(1);
+            process.send(Number(stdout.trim()));
+            child.stdout.destroy();
+          });
+          child.once('error', () => process.exit(1));
+        });
+      `,
+        true,
+      );
+    }
+
+    async function launchGrandchild(leader) {
+      const message = once(leader, "message", {
+        signal: AbortSignal.timeout(8_000),
+      });
+      leader.send("spawn");
+      const [pid] = await message;
+      expect(pid).toBeGreaterThan(0);
+      return pid;
+    }
+
+    // Plan 213 recorded 5.2s for a cold Add-Type on this Windows host. These
+    // tests may run a 20s startup plus several independent cold probes.
+    const nativeTestTimeout = 40_000;
+
+    it(
+      "probes native Job capability while keeping Windows hosting unavailable",
+      () => {
+        expect(
+          formatWindowsJobName(
+            "AB/cd-1234z",
+            "AB!12CD34",
+            "EF01-ba23-0123-aBcD-6789",
+          ),
+        ).toBe("Local\\ya-ph-abcd1234-ab12cd34-ef01ba230123abcd");
+        expect(windowsProviderHostCapability()).toEqual({ supported: true });
+        expect(providerHostCapability()).toEqual({
+          supported: false,
+          reason: "unsupported-platform",
+        });
+      },
+      nativeTestTimeout,
+    );
+
+    it(
+      "reads identical live identities across cold sync, cold async and warm probes",
+      async () => {
+        const manager = new WindowsJobManager();
+        const worker = spawnWorker(
+          "process.stdin.once('data', () => process.exit(259))",
+        );
+        try {
+          await manager.start();
+          const identity = captureProcessIdentity(worker.child.pid);
+          expect(identity.startTime).toMatch(/^win32:\d+$/);
+          await expect(isSameProviderProcess(identity)).resolves.toBe(true);
+          await expect(
+            manager.readProcessStartTime(worker.child.pid),
+          ).resolves.toBe(identity.startTime);
+          expect(processIdentityState(identity)).toBe("same");
+          expect(
+            processIdentityState({ ...identity, startTime: "win32:1" }),
+          ).toBe("different");
+          worker.child.stdin.end("exit");
+          await expect(worker.closed).resolves.toEqual([259, null]);
+          expect(processIdentityState(identity)).toBe("absent");
+          await expect(
+            manager.readProcessStartTime(worker.child.pid),
+          ).resolves.toBeNull();
+          const cancellation = new AbortController();
+          const aborted = isSameProviderProcess(identity, cancellation.signal);
+          cancellation.abort();
+          await expect(aborted).rejects.toMatchObject({ name: "AbortError" });
+        } finally {
+          await Promise.all([manager.close(), worker.close()]);
+        }
+      },
+      nativeTestTimeout,
+    );
+
+    it(
+      "fails closed on inaccessible processes, malformed output and timeout",
+      async () => {
+        // Windows protects the System process even from an elevated caller.
+        expect(() => readProcessStartTime(4)).toThrow(
+          "Inaccessible process 4 start identity",
+        );
+        await expect(
+          isSameProviderProcess({ pid: 4, startTime: "win32:1" }),
+        ).rejects.toThrow("Inaccessible process 4 start identity");
+        for (const output of ["not JSON", '"win32:18446744073709551616"']) {
+          vi.mocked(execFileSync).mockReturnValueOnce(output);
+          expect(() =>
+            processIdentityState({ pid: process.pid, startTime: "win32:1" }),
+          ).toThrow("Ambiguous process");
+        }
+        vi.mocked(execFileSync).mockImplementationOnce(() => {
+          throw Object.assign(new Error("probe timed out"), {
+            code: "ETIMEDOUT",
+          });
+        });
+        expect(() =>
+          processIdentityState({ pid: process.pid, startTime: "win32:1" }),
+        ).toThrow("probe timed out");
+        expect(execFileSync).toHaveBeenLastCalledWith(
+          windowsPowerShellPath(),
+          expect.arrayContaining(["-NoProfile", "-NonInteractive"]),
+          expect.objectContaining({
+            timeout: 5_000,
+            maxBuffer: 4 * 1024,
+            windowsHide: true,
+          }),
+        );
+      },
+      nativeTestTimeout,
+    );
+
+    it("rejects POSIX group checks on Windows", () => {
+      const target = {
+        processGroupId: process.pid,
+        leaderStartTime: "win32:1",
+      };
+      expect(() => processGroupAlive(target.processGroupId)).toThrow(
+        "POSIX process groups",
+      );
+      expect(() => processGroupIdentityState(target)).toThrow(
+        "POSIX process groups",
+      );
+      expect(() => isOwnedProcessGroupAlive(target)).toThrow(
+        "POSIX process groups",
+      );
+    });
+
+    it(
+      "discards an unarmed Job without terminating its member",
+      async () => {
+        const manager = new WindowsJobManager();
+        const worker = spawnWorker();
+        const name = jobName();
+        try {
+          await manager.start();
+          const assignment = await manager.createAndAssignUnarmed(
+            name,
+            worker.child.pid,
+          );
+          expect(assignment).toEqual({
+            jobName: name,
+            startTime: readProcessStartTime(worker.child.pid),
+          });
+          expect(manager.isJobAlive(name)).toBe(true);
+          await expect(
+            manager.createAndAssignUnarmed(name, worker.child.pid),
+          ).rejects.toThrow("already exists");
+          await manager.discardUnarmed(name);
+          expect(manager.isJobAlive(name)).toBe(false);
+          await expect(
+            manager.readProcessStartTime(worker.child.pid),
+          ).resolves.toBe(assignment.startTime);
+        } finally {
+          await Promise.all([manager.close(), worker.close()]);
+        }
+      },
+      nativeTestTimeout,
+    );
+
+    it(
+      "tracks and reaps a grandchild after the armed Job's leader exits",
+      async () => {
+        const manager = new WindowsJobManager();
+        const leader = spawnLeader();
+        const name = jobName();
+        try {
+          await manager.start();
+          await manager.createAndAssignUnarmed(name, leader.child.pid);
+          await manager.armKillOnClose(name);
+          await expect(manager.discardUnarmed(name)).rejects.toThrow(
+            "Cannot discard armed Windows Job",
+          );
+          const pid = await launchGrandchild(leader.child);
+          const startTime = await manager.readProcessStartTime(pid);
+          expect(startTime).toMatch(/^win32:\d+$/);
+          leader.child.send("exit");
+          await expect(leader.closed).resolves.toEqual([0, null]);
+          expect(manager.isJobAlive(name)).toBe(true);
+          await expect(manager.queryJobPids(name)).resolves.toContain(pid);
+          await manager.terminateJob(name);
+          expect(manager.isJobAlive(name)).toBe(false);
+          await expect.poll(() => manager.readProcessStartTime(pid)).toBeNull();
+          expect(processIdentityState({ pid, startTime })).toBe("absent");
+        } finally {
+          await Promise.all([manager.close(), leader.close()]);
+        }
+      },
+      nativeTestTimeout,
+    );
+
+    it(
+      "clears cached liveness on an unsolicited IOCP empty notification",
+      async () => {
+        const manager = new WindowsJobManager();
+        const worker = spawnWorker();
+        const name = jobName();
+        try {
+          await manager.start();
+          await manager.createAndAssignUnarmed(name, worker.child.pid);
+          await manager.armKillOnClose(name);
+          expect(manager.isJobAlive(name)).toBe(true);
+          worker.child.stdin.end();
+          await expect(worker.closed).resolves.toEqual([0, null]);
+          await expect.poll(() => manager.isJobAlive(name)).toBe(false);
+          await expect(manager.queryJobPids(name)).resolves.toEqual([]);
+        } finally {
+          await Promise.all([manager.close(), worker.close()]);
+        }
+      },
+      nativeTestTimeout,
+    );
+
+    it(
+      "reaps an armed worker tree and reports unexpected loss when the helper is killed",
+      async () => {
+        const manager = new WindowsJobManager();
+        const leader = spawnLeader();
+        const name = jobName();
+        const unexpectedExit = vi.fn();
+        manager.onUnexpectedExit(unexpectedExit);
+        try {
+          await manager.start();
+          const helper = vi.mocked(spawn).mock.results.at(-1).value;
+          await manager.createAndAssignUnarmed(name, leader.child.pid);
+          await manager.armKillOnClose(name);
+          const pid = await launchGrandchild(leader.child);
+          const startTime = await manager.readProcessStartTime(pid);
+          expect(startTime).toMatch(/^win32:\d+$/);
+          await expect(manager.queryJobPids(name)).resolves.toEqual(
+            expect.arrayContaining([leader.child.pid, pid]),
+          );
+          expect(helper.kill()).toBe(true);
+          await expect(manager.readProcessStartTime(pid)).rejects.toThrow();
+          await leader.closed;
+          expect(unexpectedExit).toHaveBeenCalledExactlyOnceWith(
+            expect.any(Error),
+          );
+          expect(manager.isJobAlive(name)).toBe(false);
+          expect(processIdentityState({ pid, startTime })).toBe("absent");
+        } finally {
+          await Promise.all([manager.close(), leader.close()]);
+        }
+      },
+      nativeTestTimeout,
+    );
+
+    it(
+      "opens and reaps a live named Job from a separate helper and tolerates absence",
+      async () => {
+        const manager = new WindowsJobManager();
+        const worker = spawnWorker();
+        const name = jobName();
+        const missing = jobName();
+        try {
+          await manager.start();
+          await manager.createAndAssignUnarmed(name, worker.child.pid);
+          await manager.armKillOnClose(name);
+          await expect(isNamedWindowsJobAlive(name)).resolves.toBe(true);
+          await terminateNamedWindowsJob(name);
+          await worker.closed;
+          await expect.poll(() => manager.isJobAlive(name)).toBe(false);
+          await expect(isNamedWindowsJobAlive(name)).resolves.toBe(false);
+          await expect(isNamedWindowsJobAlive(missing)).resolves.toBe(false);
+          await expect(
+            terminateNamedWindowsJob(missing),
+          ).resolves.toBeUndefined();
+        } finally {
+          await Promise.all([manager.close(), worker.close()]);
+        }
+      },
+      nativeTestTimeout,
+    );
   },
 );

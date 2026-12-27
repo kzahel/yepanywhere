@@ -2,6 +2,12 @@ import { execFile, execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
+import {
+  readWindowsProcessStartTime,
+  readWindowsProcessStartTimeAsync,
+} from "./provider-windows-process.mjs";
+
+export { probeWindowsJobCapability as windowsProviderHostCapability } from "./provider-windows-process.mjs";
 
 // macOS ships this interpreter and Foundation on both arm64 and x64. The
 // Objective-C bridge calls libproc directly: no compiler, Python, native addon,
@@ -89,6 +95,8 @@ function parseDarwinProcessStartTime(stdout, pid) {
 export function readProcessStartTime(pid) {
   if (!Number.isInteger(pid) || pid <= 0) throw new Error("Invalid process id");
   if (process.platform === "linux") return readLinuxProcessStartTime(pid);
+  if (process.platform === "win32" && !process.versions.bun)
+    return readWindowsProcessStartTime(pid);
   if (process.platform !== "darwin" || process.versions.bun) {
     throw new Error("Provider process identity is unsupported on this runtime");
   }
@@ -115,6 +123,8 @@ async function readProcessStartTimeAsync(pid, signal) {
       throw error;
     }
   }
+  if (process.platform === "win32" && !process.versions.bun)
+    return readWindowsProcessStartTimeAsync(pid, signal);
   if (process.platform !== "darwin" || process.versions.bun) {
     throw new Error("Provider process identity is unsupported on this runtime");
   }
@@ -152,6 +162,8 @@ export function processIdentityState(target) {
 }
 
 export function processGroupAlive(processGroupId) {
+  if (process.platform === "win32")
+    throw new Error("POSIX process groups are unsupported on Windows");
   if (!Number.isInteger(processGroupId) || processGroupId <= 1)
     throw new Error("Invalid process group id");
   try {
