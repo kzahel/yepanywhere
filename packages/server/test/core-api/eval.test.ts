@@ -838,19 +838,27 @@ it("finds one release model in a real-sized catalog with the shipped command", a
   );
   const fixture = await createFixture("selection_scale");
   try {
-    const choices = JSON.parse(
-      await yaV0(fixture.environment, ["models", "--provider", "codex"]),
-    );
+    const stdout = await yaV0(fixture.environment, [
+      "models",
+      "--provider",
+      "codex",
+    ]);
+    const choices = JSON.parse(stdout);
     const catalog = fixture.trace.find((entry) =>
       entry.path.includes("/selection?"),
     );
-    // A live Claude selection measured 136 KB; this must stay in that class.
+    // A live Claude selection measured 136 KB; this must stay in that class
+    // on the wire while ya-v0 compacts the deduplicated catalog for agents.
     expect(catalog!.bytes).toBeGreaterThan(80_000);
     expect(catalog!.bytes).toBeLessThan(120_000);
+    expect(Buffer.byteLength(stdout)).toBeLessThan(10_000);
     expect(choices.accounts).toHaveLength(12);
     expect(
-      choices.accounts.flatMap((account: { models: { id: string }[] }) =>
-        account.models.filter(({ id }) => id === "release-model"),
+      choices.models.filter(({ id }: { id: string }) => id === "release-model"),
+    ).toHaveLength(1);
+    expect(
+      choices.accounts.flatMap((account: { modelIds: string[] }) =>
+        account.modelIds.filter((id) => id === "release-model"),
       ),
     ).toHaveLength(1);
     await yaV0(fixture.environment, [
