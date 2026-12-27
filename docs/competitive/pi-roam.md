@@ -196,17 +196,27 @@ focused upgrades from Pi Roam's `vcs` plugin:
   unresolved threads and annotate code for the human rather than receiving only
   a one-way pasted prompt.
 
-### 5. Disposable derived `search.sqlite` for human search and agent pre-compaction recall (`plugins/search` + `plugins/context`)
+### 5. Disposable derived `search.sqlite` for human search and agent pre-compaction recall (`plugins/search` + `plugins/context`) — speculative / low priority
 
 Pi Roam keeps one derived, rebuildable `server/search.sqlite` (explicitly
 excluded from backups) serving both human `Cmd+K` cross-session search and the
 agent's `context.search` / `context.read` tools over pre-compaction messages.
 
 For YA (connecting to [duckdb-transcript-queries](../../gaps/sketches/duckdb-transcript-queries.md)
-and [http-api-v0](../../topics/http-api-v0.md)): exposing a bounded,
-provider-neutral `search` + `read-around-entry` endpoint over provider
-transcripts through v0 would let Claude, Codex, Antigravity, and Pi agents
-recover exact pre-compaction quotes without grepping raw rollout files.
+and [http-api-v0](../../topics/http-api-v0.md)), a bounded pre-compaction
+`search` + `read` command (returning cursor + line matches before the last
+compaction) is **speculative** rather than a clear win:
+
+- Pi Roam owns both compaction and system-prompt assembly, so its `context`
+  plugin injects a `history` prompt section cueing the model to search right
+  after compaction. YA supervises external harnesses whose compaction is
+  provider-owned and has no general boot-insertion surface beyond the small
+  `[Yep Anywhere API]` bootstrap block (pointing to `/v0/help`).
+- Without the compaction boundary itself cueing the model (or user-configured
+  boot instructions), agents rarely reach for an out-of-band recall command—and
+  human/ad-hoc recall is already covered by `sessions` (`search` /
+  `read --around-seq`). Keep this low priority unless human cross-session
+  search already justifies the derived index.
 
 ### 6. Scoped agent-to-agent inbox (`open` vs `replies`) and time-bounded elevations (`plugins/agent-to-agent`, `src/things/elevations.ts`)
 
