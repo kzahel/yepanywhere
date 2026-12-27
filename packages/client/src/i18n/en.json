@@ -5673,6 +5673,8 @@
   "localAccessAgentApiPreview": "Preview agent instructions",
   "localAccessAgentApiUnix": "macOS and Linux",
   "localAccessAgentApiWindows": "Windows",
+  "localAccessAgentApiCommandGuideTitle": "Introduce the ya-v0 command",
+  "localAccessAgentApiCommandGuideDescription": "The discovery instructions point agents to the ya-v0 command and its --help, which take fewer tokens than HTTP requests. Turn off to describe the HTTP API instead. Applies to new launches.",
   "localAccessAgentApiManagementTitle": "Agent session commands",
   "localAccessAgentApiManagementDescription": "Allow native session commands through HTTP v0. New eligible launches with API discovery enabled receive a separate management grant; existing read-only launches stay read-only. Switching off revokes current agent API access. No remote host access is granted.",
   "launchModelNamesTitle": "Short model names",

@@ -820,6 +820,7 @@ export function getServerCapabilities(options?: VersionRouteOptions): string[] {
   }
   if (options?.agentApiAvailable) {
     capabilities.push(SERVER_CAPABILITIES.agentApiBootstrap.name);
+    capabilities.push(SERVER_CAPABILITIES.agentApiCommandGuide.name);
     capabilities.push(SERVER_CAPABILITIES.agentApiManagement.name);
   }
   capabilities.push(

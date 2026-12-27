@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -921,3 +921,160 @@ function createUsageServer() {
   });
   return { server, requests };
 }
+
+test("the read, label, router and schedule commands reach their operations", async () => {
+  const calls = [];
+  const server = createMockServer(({ req, res, url, body }) => {
+    calls.push([
+      req.method,
+      url.pathname.replace("/v0/servers/self", "") + url.search,
+      ...(body ? [body] : []),
+    ]);
+    if (req.method === "POST") assert.ok(req.headers["idempotency-key"]);
+    if (url.pathname.endsWith("/help")) {
+      res.setHeader("Content-Type", "text/markdown");
+      res.end("# Create a schedule");
+      return;
+    }
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ id: "x", items: [{ id: "x" }] }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const run = (args, input) =>
+    runCliProc(
+      ["--url", `http://127.0.0.1:${server.address().port}`, ...args],
+      { input },
+    );
+  try {
+    const schedule = { name: "n" };
+    const cases = [
+      [["capabilities"], ["GET", "/capabilities"]],
+      [["inbox"], ["GET", "/inbox"]],
+      [["providers"], ["GET", "/providers?limit=50"]],
+      [
+        ["session", "s"],
+        ["GET", "/sessions/s"],
+      ],
+      [
+        ["relationships", "s", "--related"],
+        ["GET", "/sessions/s/relationships?includeRelated=true"],
+      ],
+      [
+        ["label", "s", "a", "b"],
+        ["POST", "/sessions/s/metadata", { labels: ["a", "b"] }],
+      ],
+      [
+        ["label", "s", "--clear"],
+        ["POST", "/sessions/s/metadata", { labels: null }],
+      ],
+      [
+        ["inbox-visibility", "s", "active-only"],
+        ["POST", "/sessions/s/metadata", { inboxVisibility: "active-only" }],
+      ],
+      [
+        ["router-account", "s", "--direct"],
+        ["POST", "/sessions/s/router-account", { direct: true }],
+      ],
+      [
+        ["router-account", "s", "--pool", "p", "--account", "a"],
+        [
+          "POST",
+          "/sessions/s/router-account",
+          { routerPoolId: "p", routerAccountId: "a" },
+        ],
+      ],
+      [
+        ["schedules", "--state", "active"],
+        ["GET", "/schedules?state=active&limit=50"],
+      ],
+      [
+        ["schedule", "show", "j"],
+        ["GET", "/schedules/j"],
+      ],
+      [
+        ["schedule", "runs", "j"],
+        ["GET", "/schedules/j/runs?limit=50"],
+      ],
+      [
+        ["schedule", "pause", "j"],
+        ["POST", "/schedules/j/pause", {}],
+      ],
+      [
+        ["schedule", "create"],
+        ["POST", "/schedules", schedule],
+        JSON.stringify(schedule),
+      ],
+      [
+        ["schedule", "update", "j"],
+        ["POST", "/schedules/j/update", schedule],
+        JSON.stringify(schedule),
+      ],
+    ];
+    for (const [args, expected, input] of cases) {
+      calls.length = 0;
+      const result = await run(args, input);
+      assert.equal(result.status, EXIT_SUCCESS, args.join(" ") + result.stderr);
+      assert.deepEqual(calls, [expected], args.join(" "));
+    }
+    const help = await run(["api-help", "createSchedule"]);
+    assert.equal(help.stdout, "# Create a schedule\n");
+
+    calls.length = 0;
+    for (const args of [
+      ["label", "s"],
+      ["router-account", "s", "--pool", "p"],
+      ["router-account", "s", "--direct", "--pool", "p"],
+      ["schedule", "pause"],
+      ["schedule", "create", "j"],
+      ["schedule", "explode", "j"],
+    ])
+      assert.equal((await run(args, "{}")).status, 2, args.join(" "));
+    assert.deepEqual(calls, []);
+  } finally {
+    server.close();
+  }
+});
+
+test("--attach stages each file in chunks and names it in the prompt", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "ya-v0-attach-"));
+  const file = path.join(dir, "notes.bin");
+  const bytes = Buffer.alloc(128 * 1024 + 5, 7);
+  writeFileSync(file, bytes);
+  const chunks = [];
+  let prompt;
+  const server = createMockServer(({ res, url, body }) => {
+    res.setHeader("Content-Type", "application/json");
+    if (url.pathname.endsWith("/attachments")) {
+      assert.equal(
+        Number(url.searchParams.get("offset")),
+        Buffer.concat(chunks).length,
+      );
+      chunks.push(Buffer.from(body.data, "base64"));
+      const done = Buffer.concat(chunks).length === body.size;
+      res.end(JSON.stringify({ attachmentId: done ? "att-1" : null }));
+    } else if (url.pathname.endsWith("/inputs")) {
+      prompt = body;
+      res.end(
+        JSON.stringify({
+          id: "r",
+          state: "accepted",
+          sessionId: "s",
+        }),
+      );
+    } else res.end(JSON.stringify({ id: "s", projectId: "p" }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const result = await runCliProc([
+      "--url",
+      `http://127.0.0.1:${server.address().port}`,
+      ...["send", "s", "--prompt", "read this", "--attach", file, "--detach"],
+    ]);
+    assert.equal(result.status, EXIT_SUCCESS, result.stdout + result.stderr);
+    assert.deepEqual(Buffer.concat(chunks), bytes);
+    assert.deepEqual(prompt.attachmentIds, ["att-1"]);
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

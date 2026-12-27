@@ -90,6 +90,7 @@ export interface SupervisorOptions extends InstructionLaunchDeps {
         management?: boolean;
         peerAccess?: boolean;
         peerGrantId?: string;
+        commandGuide?: boolean;
         read: import("../core-api/read-port.js").ApiReadPort;
       }
     | undefined;

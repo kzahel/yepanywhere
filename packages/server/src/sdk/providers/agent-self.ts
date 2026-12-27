@@ -1,7 +1,9 @@
+import { yaV0Environment } from "../../agent-api/command-instructions.js";
 import { agentApiEligible } from "../../agent-api/eligibility.js";
 import {
   agentHarness,
   agentApiBootstrapInstructions,
+  agentApiCommandInstructions,
   type SessionClientView,
 } from "@yep-anywhere/shared";
 import { createAgentApiLaunch } from "../../agent-api/launch.js";
@@ -187,6 +189,10 @@ export async function startAgentSelfSession(
       agentEnvironment: undefined,
       agentApiEnvironment: undefined,
     });
+  const commandGuide = options.agentApi?.commandGuide === true;
+  const apiInstructions = (
+    commandGuide ? agentApiCommandInstructions : agentApiBootstrapInstructions
+  )(process.platform === "win32");
   const state = new AgentSelfState(provider, options);
   const lease = selfEnabled
     ? await createAgentSelfLease({
@@ -226,20 +232,18 @@ export async function startAgentSelfSession(
       ...options,
       agentEnvironment: environment,
       // This distinct family never enters the legacy self-token Bash file.
-      agentApiEnvironment: apiLease?.environment,
-      agentApiInstructions: apiLease
-        ? agentApiBootstrapInstructions(process.platform === "win32")
-        : undefined,
+      agentApiEnvironment: apiLease && {
+        ...apiLease.environment,
+        ...(commandGuide ? yaV0Environment() : {}),
+      },
+      agentApiInstructions: apiLease ? apiInstructions : undefined,
       // These carry agentApiInstructions in their own instruction channel.
       globalInstructions:
         apiLease &&
         provider !== "codex" &&
         provider !== "antigravity" &&
         provider !== "pi"
-          ? [
-              options.globalInstructions,
-              agentApiBootstrapInstructions(process.platform === "win32"),
-            ]
+          ? [options.globalInstructions, apiInstructions]
               .filter(Boolean)
               .join("\n\n")
           : options.globalInstructions,

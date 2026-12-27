@@ -447,6 +447,7 @@ const SETTINGS_FIELD_READERS: readonly SettingsFieldReader[] = [
   lenientBoolean("approvalAuditLogEnabled"),
   lenientBoolean("agentServerAccessEnabled"),
   lenientBoolean("agentApiEnabled"),
+  lenientBoolean("agentApiCommandGuideEnabled"),
   lenientBoolean("agentApiManagementEnabled"),
   lenientBoolean("agentApiSchedulingEnabled"),
   lenientBoolean("publicSharesEnabled"),

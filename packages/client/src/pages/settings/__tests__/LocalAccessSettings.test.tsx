@@ -14,6 +14,7 @@ import {
   APPROVAL_AUDIT_LOG_CAPABILITY,
   SERVER_CAPABILITIES,
   agentApiBootstrapInstructions,
+  agentApiCommandInstructions,
 } from "@yep-anywhere/shared";
 import type { ReactElement } from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -339,6 +340,41 @@ describe("LocalAccessSettings", () => {
       );
       expect(preview.textContent).toContain(
         agentApiBootstrapInstructions(true),
+      );
+    });
+
+    it("introduces ya-v0 by default beneath enabled discovery", async () => {
+      useDirectAccess(false);
+      const name = "localAccessAgentApiCommandGuideTitle";
+      const guide = () => screen.queryByRole("switch", { name });
+      const preview = () =>
+        screen.getByText("localAccessAgentApiPreview").closest("details")!
+          .textContent;
+      versionState.capabilities = [SERVER_CAPABILITIES.agentApiBootstrap.name];
+      hookState.settings = { ...hookState.settings!, agentApiEnabled: true };
+      const older = render(<LocalAccessSettings />);
+      expect(guide()).toBeNull();
+      expect(preview()).toContain(agentApiBootstrapInstructions(false));
+      older.unmount();
+
+      versionState.capabilities.push(
+        SERVER_CAPABILITIES.agentApiCommandGuide.name,
+      );
+      hookState.settings = { ...hookState.settings!, agentApiEnabled: false };
+      const off = render(<LocalAccessSettings />);
+      expect(guide()).toBeNull();
+      off.unmount();
+
+      hookState.settings = { ...hookState.settings!, agentApiEnabled: true };
+      render(<LocalAccessSettings />);
+      expect(guide()).toHaveProperty("checked", true);
+      expect(preview()).toContain(agentApiCommandInstructions(false));
+      await act(async () => {
+        fireEvent.click(guide()!);
+      });
+      expect(mockUpdateSetting).toHaveBeenCalledWith(
+        "agentApiCommandGuideEnabled",
+        false,
       );
     });
 

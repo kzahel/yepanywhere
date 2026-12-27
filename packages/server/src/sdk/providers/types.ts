@@ -327,6 +327,8 @@ export interface StartSessionOptions {
     management?: boolean;
     peerAccess?: boolean;
     peerGrantId?: string;
+    /** Introduce `ya-v0`; a provider host from before this ignores it. */
+    commandGuide?: boolean;
   };
   /** Controller-owned catalog dispatcher, removed at the worker boundary. */
   onAgentApiRead?: import("../../core-api/read-port.js").ApiReadPort;

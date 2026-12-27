@@ -2,7 +2,10 @@ import { spawn } from "node:child_process";
 import { get } from "node:http";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
-import { agentApiBootstrapInstructions } from "@yep-anywhere/shared";
+import {
+  agentApiBootstrapInstructions,
+  agentApiCommandInstructions,
+} from "@yep-anywhere/shared";
 import { startAgentSelfSession } from "../../src/sdk/providers/agent-self.js";
 import { createAgentctlSessionEnvBridge } from "../../src/sdk/providers/agentctl-session-env.js";
 import { filterEnvForChildProcess } from "../../src/sdk/providers/env-filter.js";
@@ -75,113 +78,125 @@ function shell(command: string, env: NodeJS.ProcessEnv) {
 
 // The workflow makes two shell launches. The test bound outlasts both launch
 // limits, so a slow shell reports its own exit instead of a bare timeout.
-it("runs the exact injected curl request and keeps legacy self authority separate", async () => {
-  const native = createControllableIterator();
-  let delivered!: StartSessionOptions;
-  const core = new CoreApi("curl-profile", {
-    projects: async () => ({ items: [] }),
-    sessions: async () => ({ items: [] }),
-    providers: async () => [],
-  });
-  const session = await startAgentSelfSession(
-    "claude",
-    {
-      cwd: ".",
-      agentSelf: true,
-      agentApi: { serverId: "curl-profile" },
-      onAgentApiRead: core.read.bind(core),
-    },
-    async (options) => {
-      delivered = options;
-      return {
-        queue: new MessageQueue(),
-        iterator: {
-          ...native.iterator,
-          [Symbol.asyncIterator]() {
-            return this;
-          },
-        },
-        abort() {
-          native.finish();
-        },
-      };
-    },
-  );
-  const env = delivered.agentApiEnvironment!;
-  const bridge = createAgentctlSessionEnvBridge(
-    undefined,
-    delivered.getSessionChildEnv,
-  );
-  try {
-    const command = agentApiBootstrapInstructions(
-      process.platform === "win32",
-    ).split("\n")[2]!;
-    expect(delivered.globalInstructions).toContain(command);
-    const pending = JSON.parse(
-      await shell(command, {
-        ...process.env,
-        ...delivered.agentEnvironment,
-        ...env,
-      }),
-    );
-    expect(pending.session.id).toBeNull();
-    native.push({
-      type: "system",
-      subtype: "init",
-      session_id: "canonical-curl",
+it.each([
+  { guide: "curl request", commandGuide: false },
+  { guide: "ya-v0 command", commandGuide: true },
+])(
+  "runs the exact injected $guide and keeps legacy self authority separate",
+  async ({ commandGuide }) => {
+    const native = createControllableIterator();
+    let delivered!: StartSessionOptions;
+    const core = new CoreApi("curl-profile", {
+      projects: async () => ({ items: [] }),
+      sessions: async () => ({ items: [] }),
+      providers: async () => [],
     });
-    await session.iterator.next();
-    const bound = JSON.parse(
-      await shell(command, {
-        ...process.env,
-        ...delivered.agentEnvironment,
-        ...env,
-      }),
-    );
-    expect(bound.session.id).toBe("canonical-curl");
-    expect((await api(env, "/v0/help")).body).toContain("Operation index");
-    expect((await api(env, "/v0/servers/curl-profile/projects")).status).toBe(
-      200,
-    );
-    const legacy = delivered.agentEnvironment!;
-    const legacyResponse = await fetch(`${legacy.AGENT_YA_API_URL}/v1/self`, {
-      headers: { Authorization: `Bearer ${legacy.AGENT_YA_API_TOKEN}` },
-    });
-    expect(legacyResponse.status).toBe(200);
-    const widerAttempt = await api(
+    const session = await startAgentSelfSession(
+      "claude",
       {
-        ...env,
-        AGENT_YA_V0_AUTHORIZATION: `Bearer ${legacy.AGENT_YA_API_TOKEN}`,
+        cwd: ".",
+        agentSelf: true,
+        agentApi: { serverId: "curl-profile", commandGuide },
+        onAgentApiRead: core.read.bind(core),
       },
-      "/v0/servers/curl-profile/projects",
+      async (options) => {
+        delivered = options;
+        return {
+          queue: new MessageQueue(),
+          iterator: {
+            ...native.iterator,
+            [Symbol.asyncIterator]() {
+              return this;
+            },
+          },
+          abort() {
+            native.finish();
+          },
+        };
+      },
     );
-    expect(widerAttempt.status).toBe(401);
-    const script = await readFile(
-      bridge.extendEnv(process.env).BASH_ENV!,
-      "utf8",
+    const env = delivered.agentApiEnvironment!;
+    const bridge = createAgentctlSessionEnvBridge(
+      undefined,
+      delivered.getSessionChildEnv,
     );
-    expect(script).not.toContain(env.AGENT_YA_V0_AUTHORIZATION!.split(" ")[1]);
-    expect(delivered.globalInstructions).not.toContain(
-      env.AGENT_YA_V0_AUTHORIZATION,
-    );
-    expect(filterEnvForChildProcess(env)).not.toHaveProperty(
-      "AGENT_YA_V0_AUTHORIZATION",
-    );
-    await session.revokeAgentApiAccess?.();
-    expect(
-      (
-        await fetch(`${legacy.AGENT_YA_API_URL}/v1/self`, {
-          headers: { Authorization: `Bearer ${legacy.AGENT_YA_API_TOKEN}` },
-        })
-      ).status,
-    ).toBe(200);
-  } finally {
-    bridge.cleanup();
-    native.finish();
-    await session.abort();
-    await session.iterator.return?.();
-  }
-}, 65_000);
+    try {
+      const command = (
+        commandGuide
+          ? agentApiCommandInstructions
+          : agentApiBootstrapInstructions
+      )(process.platform === "win32").split("\n")[2]!;
+      expect("AGENT_YA_V0_CLI" in env).toBe(commandGuide);
+      expect(delivered.globalInstructions).toContain(command);
+      const pending = JSON.parse(
+        await shell(command, {
+          ...process.env,
+          ...delivered.agentEnvironment,
+          ...env,
+        }),
+      );
+      expect(pending.session.id).toBeNull();
+      native.push({
+        type: "system",
+        subtype: "init",
+        session_id: "canonical-curl",
+      });
+      await session.iterator.next();
+      const bound = JSON.parse(
+        await shell(command, {
+          ...process.env,
+          ...delivered.agentEnvironment,
+          ...env,
+        }),
+      );
+      expect(bound.session.id).toBe("canonical-curl");
+      expect((await api(env, "/v0/help")).body).toContain("Operation index");
+      expect((await api(env, "/v0/servers/curl-profile/projects")).status).toBe(
+        200,
+      );
+      const legacy = delivered.agentEnvironment!;
+      const legacyResponse = await fetch(`${legacy.AGENT_YA_API_URL}/v1/self`, {
+        headers: { Authorization: `Bearer ${legacy.AGENT_YA_API_TOKEN}` },
+      });
+      expect(legacyResponse.status).toBe(200);
+      const widerAttempt = await api(
+        {
+          ...env,
+          AGENT_YA_V0_AUTHORIZATION: `Bearer ${legacy.AGENT_YA_API_TOKEN}`,
+        },
+        "/v0/servers/curl-profile/projects",
+      );
+      expect(widerAttempt.status).toBe(401);
+      const script = await readFile(
+        bridge.extendEnv(process.env).BASH_ENV!,
+        "utf8",
+      );
+      expect(script).not.toContain(
+        env.AGENT_YA_V0_AUTHORIZATION!.split(" ")[1],
+      );
+      expect(delivered.globalInstructions).not.toContain(
+        env.AGENT_YA_V0_AUTHORIZATION,
+      );
+      expect(filterEnvForChildProcess(env)).not.toHaveProperty(
+        "AGENT_YA_V0_AUTHORIZATION",
+      );
+      await session.revokeAgentApiAccess?.();
+      expect(
+        (
+          await fetch(`${legacy.AGENT_YA_API_URL}/v1/self`, {
+            headers: { Authorization: `Bearer ${legacy.AGENT_YA_API_TOKEN}` },
+          })
+        ).status,
+      ).toBe(200);
+    } finally {
+      bridge.cleanup();
+      native.finish();
+      await session.abort();
+      await session.iterator.return?.();
+    }
+  },
+  65_000,
+);
 
 it("keeps a real owner API alive across controller detach/reattach and honors detached revocation", async () => {
   const native = createControllableIterator();

@@ -377,6 +377,7 @@ export type { AgentContextHints } from "./agent-context.js";
 export {
   AGENT_API_BOOTSTRAP_ENV,
   agentApiBootstrapInstructions,
+  agentApiCommandInstructions,
 } from "./agent-api-bootstrap.js";
 export {
   buildEffectiveAgentContext,

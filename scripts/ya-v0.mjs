@@ -9,8 +9,8 @@
  * observation, and control.
  */
 
-import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, realpathSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import path from "node:path";
@@ -337,6 +337,102 @@ async function readStdinText() {
     chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
   }
   return Buffer.concat(chunks).toString("utf8");
+}
+
+async function readStdinJson() {
+  try {
+    return JSON.parse(await readStdinText());
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw new CliError(
+      "invalid_argument",
+      `Standard input is not JSON: ${error.message}`,
+      EXIT_USAGE,
+    );
+  }
+}
+
+function requiredId(positionals, cmd, usage) {
+  if (positionals[1]) return positionals[1];
+  throw new CliError(
+    "missing_session_id",
+    `Usage: ya-v0 ${cmd} ${usage}`,
+    EXIT_USAGE,
+  );
+}
+
+function postJson(conn, pathname, flags, body) {
+  return apiJson(conn, {
+    method: "POST",
+    pathname,
+    headers: { "Idempotency-Key": flags["idempotency-key"] || randomUUID() },
+    body,
+  });
+}
+
+/** Every item of a paged list, or one page when --limit or --cursor asks. */
+async function* allItems(conn, pathname, flags, query = {}) {
+  const limit = flags.limit
+    ? parseNumber(flags.limit, "--limit", { min: 1, max: 100 })
+    : undefined;
+  let cursor = flags.cursor;
+  const single = limit !== undefined || cursor !== undefined;
+  do {
+    const page = await apiJson(conn, {
+      pathname,
+      query: { ...query, limit: limit ?? 50, cursor },
+    });
+    yield* page.items ?? [];
+    cursor = page.nextCursor;
+  } while (cursor && !single);
+}
+
+const ATTACHMENT_CHUNK_BYTES = 128 * 1024;
+
+/** Stages local files in the target project and names them in the request. */
+async function attachFiles(conn, serverId, projectId, files) {
+  if (!files?.length) return {};
+  const attachmentIds = [];
+  for (const file of files) {
+    let bytes;
+    try {
+      bytes = readFileSync(file);
+    } catch (error) {
+      throw new CliError(
+        "invalid_argument",
+        `Cannot read --attach ${file}: ${error.message}`,
+        EXIT_USAGE,
+      );
+    }
+    const key = randomUUID();
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    let offset = 0;
+    let staged;
+    do {
+      const chunk = bytes.subarray(offset, offset + ATTACHMENT_CHUNK_BYTES);
+      staged = await apiJson(conn, {
+        method: "POST",
+        pathname: `${serverBase(serverId)}/projects/${encode(projectId)}/attachments`,
+        query: { offset },
+        headers: { "Idempotency-Key": key },
+        body: {
+          name: path.basename(file),
+          mimeType: "application/octet-stream",
+          size: bytes.length,
+          sha256,
+          data: chunk.toString("base64"),
+        },
+      });
+      offset += chunk.length;
+    } while (!staged.attachmentId && offset < bytes.length);
+    if (!staged.attachmentId)
+      throw new CliError(
+        "attachment_incomplete",
+        `The server did not accept all of ${file}`,
+      );
+    attachmentIds.push(staged.attachmentId);
+  }
+  return { attachmentIds };
 }
 
 function candidatePaths(p) {
@@ -785,6 +881,12 @@ export function parseArgs(argv) {
     "instructions",
     "above",
     "on-exceed",
+    "attach",
+    "router",
+    "pool",
+    "account",
+    "state",
+    "cursor",
   ]);
   const boolFlags = new Set([
     "json",
@@ -803,6 +905,8 @@ export function parseArgs(argv) {
     "approve",
     "deny",
     "no-block-exit",
+    "direct",
+    "related",
   ]);
 
   for (let i = 0; i < argv.length; i++) {
@@ -872,7 +976,8 @@ export function parseArgs(argv) {
         }
         val = argv[++i];
       }
-      flags[key] = val;
+      if (key === "attach") flags.attach = [...(flags.attach ?? []), val];
+      else flags[key] = val;
       continue;
     }
 
@@ -885,6 +990,16 @@ export function parseArgs(argv) {
 const HELP_TEXT = `Usage: ya-v0 <command> [options]
 
 Thin acli driver for Yep Anywhere HTTP API v0 (local Unix socket, loopback, or peer servers).
+Inside a YA session the connection comes from the environment.
+
+Typical use:
+  ya-v0 status                       Which session is this, and what may it do?
+  ya-v0 projects --match "$PWD"      This directory's projectId.
+  echo "Fix X" | ya-v0 new --cwd "$PWD" --model opus --detach
+                                     Start a session; prints its id at once.
+  ya-v0 follow <sessionId>           Wait until it finishes or needs an answer.
+  echo "Also Y" | ya-v0 send <sessionId>
+                                     Follow up and wait for the reply.
 
 Global options:
   --server <id>         Target serverId (default: self)
@@ -903,6 +1018,12 @@ Commands:
       List addressable servers (self + peers).
   projects [--match <path>]
       List projects, or resolve a path/cwd to its matching projectId.
+  capabilities
+      What the target server implements.
+  providers
+      List provider harnesses and the controls each supports.
+  api-help [<operation>]
+      The HTTP API's own help, for exact fields (e.g. createSchedule).
   models --provider <codex|claude|antigravity> [--routing <direct|aar>]
       List valid model IDs and supported thinking levels from /selection.
   usage [--provider <id>]
@@ -923,6 +1044,7 @@ Commands:
         --stop-on-idle | --idle-timeout <seconds> (0 stops when safely idle).
         Default: server idle limit capped at prompt cache expiry + 60s.
         Stopping releases the process. Session history remains resumable.
+        --attach <file> (repeatable; sends a local file with the prompt),
         --boot-none | --boot-text <str> | --boot-file <abs-path>,
         --idempotency-key <key>, --detach, --wait-timeout <s> (default: 1800),
         --no-block-exit.
@@ -932,12 +1054,19 @@ Commands:
       --new-task [--above 150k|60%|always] [--on-exceed compact|clear]
         Add a /new-task line before the prompt (default compact at 150k).
         Keep any sender prefix at the start of the prompt.
-      Options: --compact, --instructions <text>, --idempotency-key <key>,
+      Options: --attach <file> (repeatable), --compact, --instructions <text>,
+        --idempotency-key <key>,
         --detach, --wait-timeout <s> (default: 1800), --no-block-exit.
   follow <sessionId> [--after <cursor>] [--timeout <s>] [--no-block-exit]
       Follow conversation updates until idle, blocked (exit 14), or timeout (exit 13).
   read <sessionId> [--limit N] [--tail-compactions N]
       Read current compact conversation snapshot.
+  session <sessionId>
+      Show one session: state, settings, routing, labels.
+  relationships <sessionId> [--related]
+      What created it and what it started; --related adds recorded links.
+  inbox
+      This server's Inbox, in priority tiers.
   scope <sessionId>
       Bring a session's readable conversation file up to date and print its
       path, with the user's first and latest messages and the transcript path.
@@ -950,6 +1079,19 @@ Commands:
       For a project's boss session: take a session out from under it.
   title <sessionId> <title> | title <sessionId> --clear
       Rename a session, or bring back its own title.
+  label <sessionId> <label>... | --clear
+      Replace a session's labels, or remove them all.
+  inbox-visibility <sessionId> default|active-only|attention-only | --clear
+      Choose when a session appears in the Inbox.
+  router-account <sessionId> --pool <id> --account <id> [--router <id>] | --direct
+      Move a session to another router account, or to the direct login.
+  schedules [--project <id>] [--state active|paused|completed]
+      List schedules. Create or change one only when the user asked for
+      scheduled work, never for your own polling or retries.
+  schedule create | update <scheduleId>
+      From JSON on stdin; see ya-v0 api-help createSchedule for the fields.
+  schedule show|runs|pause|resume|delete|run <scheduleId>
+      Inspect, pause, resume, delete, or run once now.
   receipt <receiptId> [--follow] [--timeout <s>]
       Read or follow an operation receipt.
   requests <sessionId>
@@ -1067,6 +1209,146 @@ export async function runCli(argv, env = process.env) {
         result,
         `server=${result.serverId} revision=${result.revision} management=${result.managementEnabled} endpoint=${result.endpoint}`,
       );
+      return EXIT_SUCCESS;
+    }
+
+    case "api-help": {
+      const doc = await apiJson(conn, {
+        pathname: `${base}/help`,
+        query: { operation: positionals[1] },
+      });
+      // Markdown reads, and counts, worse as one JSON string.
+      if (typeof doc?.raw === "string") process.stdout.write(`${doc.raw}\n`);
+      else emit(doc, null);
+      return EXIT_SUCCESS;
+    }
+
+    case "capabilities":
+    case "inbox": {
+      emit(await apiJson(conn, { pathname: `${base}/${cmd}` }), null);
+      return EXIT_SUCCESS;
+    }
+
+    case "providers": {
+      for await (const item of allItems(conn, `${base}/providers`, flags))
+        emit(item, item.id);
+      return EXIT_SUCCESS;
+    }
+
+    case "session":
+    case "relationships": {
+      const sessionId = requiredId(positionals, cmd, "<sessionId>");
+      const detail = `${base}/sessions/${encode(sessionId)}`;
+      emit(
+        await apiJson(
+          conn,
+          cmd === "session"
+            ? { pathname: detail }
+            : {
+                pathname: `${detail}/relationships`,
+                query: flags.related ? { includeRelated: true } : {},
+              },
+        ),
+        null,
+      );
+      return EXIT_SUCCESS;
+    }
+
+    case "label":
+    case "inbox-visibility": {
+      const sessionId = requiredId(positionals, cmd, "<sessionId> <value>");
+      const values = positionals.slice(2);
+      if (
+        Boolean(flags.clear) === values.length > 0 ||
+        (cmd === "inbox-visibility" && values.length > 1)
+      )
+        throw new CliError(
+          "invalid_argument",
+          cmd === "label"
+            ? "Usage: ya-v0 label <sessionId> <label>... | --clear"
+            : "Usage: ya-v0 inbox-visibility <sessionId> default|active-only|attention-only | --clear",
+          EXIT_USAGE,
+        );
+      const value = flags.clear ? null : cmd === "label" ? values : values[0];
+      emit(
+        await postJson(
+          conn,
+          `${base}/sessions/${encode(sessionId)}/metadata`,
+          flags,
+          cmd === "label" ? { labels: value } : { inboxVisibility: value },
+        ),
+        `updated ${sessionId}`,
+      );
+      return EXIT_SUCCESS;
+    }
+
+    case "router-account": {
+      const sessionId = requiredId(positionals, cmd, "<sessionId>");
+      const named = Boolean(flags.pool && flags.account);
+      if (
+        named === Boolean(flags.direct) ||
+        (flags.direct && (flags.pool || flags.account || flags.router))
+      )
+        throw new CliError(
+          "invalid_argument",
+          "Usage: ya-v0 router-account <sessionId> --pool <id> --account <id> [--router <id>] | --direct",
+          EXIT_USAGE,
+        );
+      const receipt = await postJson(
+        conn,
+        `${base}/sessions/${encode(sessionId)}/router-account`,
+        flags,
+        flags.direct
+          ? { direct: true }
+          : {
+              routerPoolId: flags.pool,
+              routerAccountId: flags.account,
+              ...(flags.router ? { routerId: flags.router } : {}),
+            },
+      );
+      emit(receipt, `receipt=${receipt.id}`);
+      return EXIT_SUCCESS;
+    }
+
+    case "schedules": {
+      const query = { projectId: flags.project, state: flags.state };
+      for await (const item of allItems(
+        conn,
+        `${base}/schedules`,
+        flags,
+        query,
+      ))
+        emit(item, `${item.id}\t${item.state ?? ""}\t${item.name ?? ""}`);
+      return EXIT_SUCCESS;
+    }
+
+    case "schedule": {
+      const [, verb, id] = positionals;
+      const root = `${base}/schedules`;
+      const usage = new CliError(
+        "invalid_argument",
+        "Usage: ya-v0 schedule create | show|runs|update|pause|resume|delete|run <scheduleId>",
+        EXIT_USAGE,
+      );
+      if (verb === "create" ? id : !id) throw usage;
+      const one = `${root}/${encode(id ?? "")}`;
+      if (verb === "show") emit(await apiJson(conn, { pathname: one }), null);
+      else if (verb === "runs")
+        for await (const run of allItems(conn, `${one}/runs`, flags))
+          emit(run, null);
+      else if (verb === "create" || verb === "update")
+        emit(
+          await postJson(
+            conn,
+            verb === "create" ? root : `${one}/update`,
+            flags,
+            await readStdinJson(),
+          ),
+          null,
+        );
+      else if (["pause", "resume", "delete", "run"].includes(verb))
+        emit(await postJson(conn, `${one}/${verb}`, flags, {}), null);
+      else throw usage;
       return EXIT_SUCCESS;
     }
 
@@ -1241,6 +1523,7 @@ export async function runCli(argv, env = process.env) {
           : {}),
         ...(flags["api-client"] ? { apiClient: flags["api-client"] } : {}),
         ...(flags.title !== undefined ? { title: flags.title } : {}),
+        ...(await attachFiles(conn, serverId, projectId, flags.attach)),
       };
       if (flags["boot-none"]) {
         body.bootInstructions = { text: "" };
@@ -1327,6 +1610,18 @@ export async function runCli(argv, env = process.env) {
         : {
             type: "prompt",
             text: await sendPrompt(flags, taskHeader),
+            ...(flags.attach
+              ? await attachFiles(
+                  conn,
+                  serverId,
+                  (
+                    await apiJson(conn, {
+                      pathname: `${base}/sessions/${encode(sessionId)}`,
+                    })
+                  ).projectId,
+                  flags.attach,
+                )
+              : {}),
           };
       const idempotencyKey = flags["idempotency-key"] || randomUUID();
       const post = (operation, content) =>
@@ -1345,7 +1640,12 @@ export async function runCli(argv, env = process.env) {
           body.type === "prompt" &&
           !flags["idempotency-key"]
         )
-          return post("resume", { prompt: body.text });
+          return post("resume", {
+            prompt: body.text,
+            ...(body.attachmentIds
+              ? { attachmentIds: body.attachmentIds }
+              : {}),
+          });
         throw error;
       });
       const waitTimeout =

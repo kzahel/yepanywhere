@@ -76,6 +76,8 @@ export interface ServerSettings {
   agentServerAccessEnabled: boolean;
   /** Explicit discovery and read-only v0 access for eligible local launches. */
   agentApiEnabled: boolean;
+  /** Beneath agentApiEnabled: introduce `ya-v0` rather than HTTP requests. */
+  agentApiCommandGuideEnabled: boolean;
   /** Explicit native session command authority for future eligible API launches. */
   agentApiManagementEnabled: boolean;
   /**

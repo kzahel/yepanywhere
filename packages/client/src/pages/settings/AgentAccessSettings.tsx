@@ -1,7 +1,10 @@
 import { Switch } from "../../components/ui/Switch";
 import type { useServerSettings } from "../../hooks/useServerSettings";
 import { useI18n } from "../../i18n";
-import { agentApiBootstrapInstructions } from "@yep-anywhere/shared";
+import {
+  agentApiBootstrapInstructions,
+  agentApiCommandInstructions,
+} from "@yep-anywhere/shared";
 import { LaunchModelNamesSetting } from "./LaunchModelNamesSetting";
 import styles from "./LocalAccessSettings.module.css";
 import { SettingsItem } from "./SettingsItem";
@@ -40,16 +43,23 @@ export function ApprovalAuditSetting({
 /** Shared by direct and remote (SRP) clients: either transport may write. */
 export function AgentApiSettings({
   showApi,
+  showCommandGuide,
   showManagement,
   showModelNames,
   serverSettings,
   updateServerSetting,
 }: Props & {
   showApi: boolean;
+  showCommandGuide: boolean;
   showManagement: boolean;
   showModelNames: boolean;
 }) {
   const { t } = useI18n();
+  const commandGuide =
+    showCommandGuide && (serverSettings?.agentApiCommandGuideEnabled ?? true);
+  const instructions = commandGuide
+    ? agentApiCommandInstructions
+    : agentApiBootstrapInstructions;
   return (
     <>
       {showApi && (
@@ -62,9 +72,9 @@ export function AgentApiSettings({
             <details className={styles.agentApiPreview}>
               <summary>{t("localAccessAgentApiPreview")}</summary>
               <p>{t("localAccessAgentApiUnix")}</p>
-              <pre>{agentApiBootstrapInstructions(false)}</pre>
+              <pre>{instructions(false)}</pre>
               <p>{t("localAccessAgentApiWindows")}</p>
-              <pre>{agentApiBootstrapInstructions(true)}</pre>
+              <pre>{instructions(true)}</pre>
             </details>
           }
         >
@@ -75,6 +85,23 @@ export function AgentApiSettings({
               updateServerSetting("agentApiEnabled", checked)
             }
             aria-label={t("localAccessAgentApiTitle")}
+          />
+        </SettingsItem>
+      )}
+
+      {showCommandGuide && serverSettings?.agentApiEnabled && (
+        <SettingsItem
+          shared
+          label={t("localAccessAgentApiCommandGuideTitle")}
+          description={t("localAccessAgentApiCommandGuideDescription")}
+          doc="topics/http-api-v0.md#local-agent-bootstrap"
+        >
+          <Switch
+            checked={commandGuide}
+            onCheckedChange={(checked) =>
+              updateServerSetting("agentApiCommandGuideEnabled", checked)
+            }
+            aria-label={t("localAccessAgentApiCommandGuideTitle")}
           />
         </SettingsItem>
       )}

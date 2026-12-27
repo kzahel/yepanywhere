@@ -60,6 +60,7 @@ export class AgentAccessLeases {
             management: access.management,
             peerAccess: access.peerAccess,
             peerGrantId: access.peerGrantId,
+            commandGuide: access.commandGuide,
           },
           onAgentApiRead: access.read,
         }

@@ -1348,6 +1348,16 @@ writes or legacy `/api/*`. Turning it off revokes current access; turning it on
 again applies to new launches. Old servers omit the control through the separate
 `agent-api-bootstrap` capability (introduced in the 0.11.1 line).
 
+**Introduce the ya-v0 command** (`agentApiCommandGuideEnabled`, default true,
+effective only beneath discovery) chooses which introduction new launches get.
+On, it names the `ya-v0` CLI, through `AGENT_YA_V0_NODE` and `AGENT_YA_V0_CLI`
+in the launch environment, and sends agents to `--help`; one `curl` line for
+`/v0/help` remains for a sandbox that cannot run the command. Off, it describes
+the HTTP API. Grants are the same either way. The text holds no path, because
+history display recognizes only exact YA-authored fragments. The setting is
+gated by the `agent-api-command-guide` capability; a provider host from before
+it ignores the choice and keeps the HTTP text until it is replaced.
+
 The bootstrap enters native Claude or Antigravity system context, or Codex
 developer context. The submitted user request remains exact. The bootstrap tells the agent
 to discover current grants from `/v0/me`. Codex history can expose the exact

@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   agentApiBootstrapInstructions,
+  agentApiCommandInstructions,
+  findAgentApiBootstrapInstructions,
   stripAgentApiBootstrapPrefix,
 } from "../src/agent-api-bootstrap.js";
 
@@ -24,6 +26,13 @@ describe("exact historical API bootstrap presentation", () => {
         `${agentApiBootstrapInstructions(false)}\n\n${task}`,
       ),
     ).toBe(task);
+    for (const windows of [false, true]) {
+      const command = agentApiCommandInstructions(windows);
+      expect(stripAgentApiBootstrapPrefix(`${command}\n\n${task}`)).toBe(task);
+      expect(findAgentApiBootstrapInstructions(`Rules\n\n${command}`)).toBe(
+        command,
+      );
+    }
   });
   it("keeps partial, quoted and user-authored lookalikes intact", () => {
     for (const text of [

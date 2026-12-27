@@ -72,6 +72,11 @@ export const OPTIONAL_SERVER_CAPABILITY_BIT_ALLOCATIONS = {
     index: CAPABILITY_ID_ALLOCATIONS.agentApiManagement.id,
     introducedIn: "0.11.1",
   },
+  agentApiCommandGuide: {
+    name: "agent-api-command-guide",
+    index: CAPABILITY_ID_ALLOCATIONS.agentApiCommandGuide.id,
+    introducedIn: "0.15.2",
+  },
   agentApiBootstrap: {
     name: "agent-api-bootstrap",
     index: CAPABILITY_ID_ALLOCATIONS.agentApiBootstrap.id,

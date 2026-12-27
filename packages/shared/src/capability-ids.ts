@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  agentApiCommandGuide: {
+    id: 182,
+    direction: "server",
+    name: "agent-api-command-guide",
+    introducedIn: "0.15.2",
+  },
   deletedWorktreeHandoff: {
     id: 181,
     direction: "server",

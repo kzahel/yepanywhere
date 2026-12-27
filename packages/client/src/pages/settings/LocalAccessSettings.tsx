@@ -899,6 +899,10 @@ export function LocalAccessSettings() {
 
             <AgentApiSettings
               showApi={supportsAgentApi}
+              showCommandGuide={serverHasCapability(
+                versionInfo,
+                SERVER_CAPABILITIES.agentApiCommandGuide,
+              )}
               showManagement={supportsAgentApiManagement}
               showModelNames={serverHasCapability(
                 versionInfo,

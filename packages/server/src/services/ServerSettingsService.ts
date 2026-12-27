@@ -91,6 +91,7 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
   approvalAuditLogEnabled: false,
   agentServerAccessEnabled: false,
   agentApiEnabled: false,
+  agentApiCommandGuideEnabled: true,
   agentApiManagementEnabled: false,
   agentApiSchedulingEnabled: true,
   publicSharesEnabled: false,

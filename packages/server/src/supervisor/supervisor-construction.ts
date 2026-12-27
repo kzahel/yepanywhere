@@ -198,6 +198,10 @@ export function createAppSupervisor(
               options.serverSettingsService?.getSetting(
                 "agentApiManagementEnabled",
               ) === true,
+            commandGuide:
+              options.serverSettingsService?.getSetting(
+                "agentApiCommandGuideEnabled",
+              ) === true,
           }
         : undefined,
     getSessionChildEnv: (sessionId) => {

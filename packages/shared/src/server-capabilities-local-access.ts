@@ -92,6 +92,31 @@ export const LOCAL_ACCESS_SERVER_CAPABILITIES = {
         "Older API adapters and provider hosts cannot issue or enforce management grants.",
     },
   },
+  agentApiCommandGuide: {
+    id: CAPABILITY_ID_ALLOCATIONS.agentApiCommandGuide.id,
+    name: "agent-api-command-guide",
+    kind: "permanent",
+    area: "localAccess",
+    introducedIn: "0.15.2",
+    advertisement: {
+      kind: "optional-bit",
+      index: CAPABILITY_ID_ALLOCATIONS.agentApiCommandGuide.id,
+    },
+    description:
+      "Agent API discovery can introduce the ya-v0 command instead of raw HTTP requests; default on beneath the default-off discovery setting.",
+    clientFallback:
+      "Hide the ya-v0 choice, send no agentApiCommandGuideEnabled and preview the HTTP instructions, which are what older servers inject.",
+    serverContract: {
+      routes: ["GET /api/settings", "PUT /api/settings"],
+      requestFields: ["agentApiCommandGuideEnabled"],
+      responseFields: ["settings.agentApiCommandGuideEnabled"],
+    },
+    lifecycle: {
+      kind: "permanent",
+      reason:
+        "Older servers neither store the setting nor give launches the command.",
+    },
+  },
   agentApiBootstrap: {
     id: CAPABILITY_ID_ALLOCATIONS.agentApiBootstrap.id,
     name: "agent-api-bootstrap",

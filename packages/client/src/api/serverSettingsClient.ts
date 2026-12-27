@@ -56,6 +56,8 @@ export interface ServerSettings {
   /** Whether unsandboxed superuser sessions get an in-memory API token */
   agentServerAccessEnabled?: boolean;
   agentApiEnabled?: boolean;
+  /** Absent before the agent-api-command-guide capability. */
+  agentApiCommandGuideEnabled?: boolean;
   agentApiManagementEnabled?: boolean;
   /** Whether users may create public read-only share links */
   publicSharesEnabled?: boolean;

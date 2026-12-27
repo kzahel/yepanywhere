@@ -23,6 +23,7 @@
     "0.15.1": "2026-12-04"
   },
   "sourceIntroductions": {
+    "agent-api-command-guide": "2026-12-27",
     "deleted-worktree-handoff": "2026-12-27",
     "fleet-inbox": "2026-12-26",
     "task-boundary": "2026-12-26",

@@ -7,6 +7,7 @@ import {
   DEFAULT_PROJECT_BOSS_NEWS_MINUTES,
   type ProjectBossSettings,
 } from "@yep-anywhere/shared";
+import { AGENT_API_COMMAND_ENV } from "@yep-anywhere/shared/agent-api-bootstrap";
 import { quoteShellWord } from "../utils/posixShell.js";
 
 /** What one launched session can do through the v0 API, or why it cannot. */
@@ -23,6 +24,18 @@ const YA_V0_SCRIPT = ["./ya-v0.mjs", "../../../../scripts/ya-v0.mjs"].map(
   (path) => fileURLToPath(new URL(path, import.meta.url)),
 );
 
+function yaV0Script(): string {
+  return YA_V0_SCRIPT.find((path) => existsSync(path)) ?? YA_V0_SCRIPT[0]!;
+}
+
+/** What the launch instructions' fixed `ya-v0` command expands to. */
+export function yaV0Environment(): Record<string, string> {
+  return {
+    [AGENT_API_COMMAND_ENV.runtime]: process.execPath,
+    [AGENT_API_COMMAND_ENV.script]: yaV0Script(),
+  };
+}
+
 /**
  * The whole command, since a shell profile can drop what YA adds to PATH. It
  * runs on YA's own runtime and takes the connection from the environment.
@@ -30,7 +43,7 @@ const YA_V0_SCRIPT = ["./ya-v0.mjs", "../../../../scripts/ya-v0.mjs"].map(
 export function yaV0Command(
   platform: NodeJS.Platform = process.platform,
   runtime = process.execPath,
-  script = YA_V0_SCRIPT.find((path) => existsSync(path)) ?? YA_V0_SCRIPT[0]!,
+  script = yaV0Script(),
 ): string {
   // Forward slashes and double quotes are read alike by cmd, PowerShell and
   // the Git Bash that Claude Code uses.
