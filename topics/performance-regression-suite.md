@@ -225,9 +225,6 @@ node scripts/perf-suite/run.mjs --checkout . \
 
 `nightly-smoke` is the same run over 140 and 700 sessions for local changes.
 `--build reuse` skips the production build when it is known to be current.
-Run it as an ordinary user: as root, SQLite's own opens
-[invalidate a provider cache](../gaps/root-server-rereads-antigravity-summaries.md)
-and one check fails.
 
 - **Fixture.** A seeded, versioned plan writes native stores for Claude, Codex,
   Antigravity, Pi, Copilot, OpenCode and Grok into a private home. The result
