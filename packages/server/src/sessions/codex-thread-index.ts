@@ -128,7 +128,7 @@ export function createCodexRolloutPathMapper(
 
 // Pinned rust-v0.167.0 state/migrations: 0025 adds updated_at_ms, which
 // triggers backfill from the indexed whole-second updated_at. Naming the index
-// turns a schema change into a failed read (a full rescan), never a quiet miss.
+// turns a schema change into a failed read and triggers filesystem fallback.
 const CHANGED_THREADS = `SELECT id, rollout_path AS rolloutPath,
   COALESCE(updated_at_ms, updated_at * 1000) AS updatedAtMs
   FROM threads INDEXED BY idx_threads_updated_at WHERE updated_at >= ?`;
@@ -173,7 +173,7 @@ async function fileStamp(path: string): Promise<string | null> {
  * every five seconds), so rows updated since the last read name the rollouts
  * worth re-checking. An unchanged database and WAL cost two `stat`s; a change
  * costs one short read-only connection. A missing, replaced or unreadable
- * database returns null so the watcher falls back to a full rescan.
+ * database returns null so the watcher reconciles rollout date buckets.
  */
 export function createCodexThreadChangeHints(
   sessionsDir: string,
@@ -228,6 +228,8 @@ export function createCodexThreadChangeHints(
   };
 
   return {
+    readBackoffMs: () =>
+      performance.now() < retryAt ? READ_FAILURE_BACKOFF_MS : 0,
     async changedPaths() {
       if (!databasePath) return null;
       const startedAt = performance.now();
@@ -274,8 +276,8 @@ export function createCodexThreadChangeHints(
           report("unavailable: rows name rollouts outside the sessions root");
           return null;
         }
-        // The first read only establishes where to resume; the interval
-        // before it is covered by one full rescan.
+        // The first read establishes where to resume. Filesystem scans
+        // reconcile the paths that this read leaves unverified.
         if (baseline) return null;
         report("active");
         return changed;

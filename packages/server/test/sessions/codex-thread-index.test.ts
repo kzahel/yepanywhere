@@ -157,6 +157,7 @@ describe.skipIf(!driver)("Codex thread change hints", () => {
         throw new Error("Provider SQLite worker stalled");
       });
       expect(await hints.changedPaths()).toBeNull();
+      expect(hints.readBackoffMs?.()).toBe(30_000);
       expect(run).toHaveBeenCalledTimes(2);
 
       clock.mockReturnValue(20_000);
@@ -165,6 +166,7 @@ describe.skipIf(!driver)("Codex thread change hints", () => {
       expect(run).toHaveBeenCalledTimes(2);
 
       clock.mockReturnValue(45_000);
+      expect(hints.readBackoffMs?.()).toBe(0);
       expect(await hints.changedPaths()).toBeNull();
       expect(await hints.changedPaths()).toEqual([]);
       expect(run).toHaveBeenCalledTimes(3);
@@ -213,7 +215,7 @@ interface PeriodicCheckAccess {
   rescanAndEmit(reason: "fallback" | "periodic"): Promise<void>;
 }
 
-describe("FileWatcher periodic hints", () => {
+describe("FileWatcher generic periodic hints", () => {
   const roots: string[] = [];
   afterEach(async () => {
     await Promise.all(
@@ -234,7 +236,7 @@ describe("FileWatcher periodic hints", () => {
     });
     const watcher = new FileWatcher({
       watchDir,
-      provider: "codex",
+      provider: "claude",
       eventBus,
       debounceMs: 1,
       // The test drives ticks itself.

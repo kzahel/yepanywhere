@@ -93,8 +93,8 @@ index:
   through the reader and stats discovered paths.
 - `FileWatcher` marks Codex scopes dirty when rollout files change; because a
   raw file event does not identify the owning project scope cheaply, loaded
-  Codex scopes are marked dirty broadly. Full-tree rescans now record duration,
-  files scanned, emitted create/modify/delete counts, and overlap skips.
+  Codex scopes are marked dirty broadly. Rescans record duration, files scanned,
+  emitted create/modify/delete counts, and overlap skips.
 
 These layers are useful for normal navigation and request bursts. The discovery
 index now avoids rereading `session_meta` for observed known rollouts, including
@@ -201,33 +201,29 @@ Where the Codex watcher runs a periodic check (macOS and Windows by default,
 `CODEX_WATCH_PERIODIC_RESCAN_MS`), Codex's own thread index stands in for the
 full-tree walk:
 
-- Each tick stats `state_5.sqlite` beside the sessions root and its `-wal`.
-  When neither changed, the tick does nothing else: no directory walk, no
-  rollout `stat`, no SQLite connection.
+- Each hint check stats `state_5.sqlite` beside the sessions root and its
+  `-wal`. When neither changed, the hint check ends after those two stats.
 - When either changed, one short read-only connection selects rows whose
   `updated_at` falls after the previous read, less a 60-second overlap for
   out-of-order commits, and the watcher re-checks only those rows' rollouts
   through its ordinary fingerprinted event path. Rows naming files outside
   the sessions tree are ignored; a plain path whose file was compressed
   resolves to its `.zst`.
-- The tick falls back to the full-tree rescan, exactly as before, when the
-  index cannot vouch for the interval: the first tick of a watch, a missing
-  or replaced database (file identity changed), an unreadable one, or a
-  schema without the pinned `idx_threads_updated_at` index. The cheap path
-  resumes once a read succeeds.
-- Hinted ticks run at the configured interval; backoff applies only to full
-  walks.
-- A hinted watch still walks the whole tree at least every 10 minutes. The
-  index reports writes, not removals: compression, archiving and deletion do
-  not move a row's `updated_at` forward, so a native delete or rename event
-  the platform drops is repaired by that floor rather than within seconds.
+- When the index cannot vouch for the interval, the watcher checks recent
+  date buckets on its filesystem schedule. This covers the first index read,
+  a missing or replaced database, an unreadable one, and a schema without
+  the pinned `idx_threads_updated_at` index.
+- SQLite hint checks keep the configured cadence independently of filesystem
+  backoff. The progressive backup below also runs with healthy hints to
+  detect missed native renames or deletions, which can leave a thread row's
+  `updated_at` unchanged.
 - Codex records canonical paths. A sessions root reached through an alias is
   also matched by its real path and mapped back under the watched root. A
   row whose file lies physically outside the root through a symlink below it
   is skipped, as enumeration would skip it. A
   changed row naming a rollout outside both roots (other than
   `archived_sessions/`) means the index describes another tree, and that tick
-  falls back to a full rescan.
+  falls back to recent-bucket reconciliation.
 - Hint state changes (active, or unavailable with a reason) are logged once
   per transition as `codex_thread_index_hints`.
 
@@ -241,7 +237,7 @@ root, never an ambient `CODEX_SQLITE_HOME`. Writers that skip the index —
 `codex exec` when its database cannot open, Codex builds older than
 2026-02-23, or a Codex configured to keep its database elsewhere while an
 old `state_5.sqlite` remains beside `sessions/` — are seen through native
-events, with the 10-minute floor as backstop.
+events, with progressive filesystem reconciliation as the backstop.
 
 Inactive rollouts stay in the enumeration because the session lists show all
 Codex history (no hidden sessions by default; see Non-Goals). The cost
@@ -360,38 +356,55 @@ compressed session detail loads may read the full transcript on supported
 runtimes, but scanner metadata discovery must not depend on whole-file zstd
 decompression.
 
-## Watcher And Scheduling Gaps
+## Periodic Filesystem Reconciliation
 
-There is not yet a date-bucket-aware Codex scanner scheduler.
+Codex uses local calendar dates for `sessions/YYYY/MM/DD`. A recent scan
+checks today and the two preceding days and files directly under `sessions`.
+When hints are unavailable, recent scans start at the configured interval.
+With usable hints, recent scans start at one per minute to catch dropped
+native events. Startup and recovery baselines, explicit full rescans, and
+rescans requested by a native observation gap still cover the whole tree.
 
-The server creates a `FileWatcher` for the Codex sessions directory. On
-Windows and macOS, the Codex watcher enables a periodic check by default
-because recursive `fs.watch` can miss deep file writes; the thread index makes
-an idle check nearly free, and the full-tree rescan remains its fallback.
-`CODEX_WATCH_PERIODIC_RESCAN_MS` is the minimum interval: periodic checks use
-self-scheduled timeouts and never overlap; full rescans back off when slow or
-overlapping and recover toward the configured minimum after cheap scans.
+The watcher advances one backup slice at a time, initially every 30 seconds
+or at the configured interval if longer. Each slice selects at most four
+targets. It discovers older date directories through shallow reads and walks
+the selected day buckets recursively. Directories outside the date layout
+also progress through shallow reads. After reaching the end, the next sweep
+starts at the root so newly imported buckets are discovered. Repair latency
+for a missed event in cold history depends on the size of the tree and the
+current pace.
 
-Known gaps:
+During a SQLite read cooldown, the interval between recent walks is at least
+30 seconds and the interval between backup slices is at least one minute.
+A scan costing at least 20% of its base interval or 250 ms, whichever is
+lower, backs off its scope, as does overlap. Cheap passes reduce the adaptive
+delay. The watcher uses its existing non-overlapping periodic timer. A scope
+that overlaps an in-flight scan waits for a later tick.
 
-- `CodexSessionReader.findRolloutPathById` still walks the tree when a lineage
-  ancestor's rollout id is not yet cached;
-- no scan budget or time slicing;
-- no date-bucket high-water mark for routine active-list discovery;
-- no per-scope dirty precision for Codex project lists;
-- no high-water-mark scheduler using discovery shards to scan recent date
-  buckets more often than cold buckets.
+A scoped walk compares fingerprints and proves file absence only in the
+selected scope. It retains known files outside that scope and in directories
+whose contents could not be read. A missing selected bucket can prove
+absence for its files, including when an entire month disappeared. Creates,
+modifies and deletes publish through the existing watcher event path and
+keep the same observation epoch.
 
-This is acceptable only under YA's current single-user/small-team assumption.
-It is not a design for millions of rollout files.
+The `file_watcher_rescan` event reports `scanMode` (`full`, `codex-recent`
+or `codex-backup`) alongside `directoriesVisited` and `filesScanned`.
+Scoped scans also report `dateBucketsVisited`, `knownDateBuckets` (buckets with
+tracked fingerprints), and the scope's delay and backoff reason. The periodic timer fields
+continue to describe the timer used to check hints.
+
+Known gaps include the reader's walk for an uncached rollout lineage ancestor,
+the absence of a date-bucket high-water mark in active-list discovery, and
+broad dirty marking across Codex project lists.
 
 ## Performance Failure Modes
 
 The main costs are filesystem and metadata costs, not full transcript parsing:
 
 - recursive `readdir` over the sessions tree;
-- `stat` calls during validation and full watcher rescans (with a usable
-  thread index, only when the index cannot vouch for an interval);
+- `stat` calls during validation and watcher rescans. Periodic Codex
+  reconciliation limits this to the selected scope;
 - first-line reads for new, suspect, or unindexed rollouts;
 - replacement validation gaps for same-path files whose first line changes
   without changing source identity or shrinking below the cached observation;
@@ -420,10 +433,6 @@ transitions and very large trees, the scanner should gain:
    changing the dirty-marking strategy.
 3. Keep streaming zstd first-line reads covered by tests so scanner discovery
    does not regress to full compressed transcript decompression.
-4. Date-bucket/high-water metrics once routine scans stop walking the whole
-   tree.
-5. Date-bucket or high-water missed-event recovery that avoids full-tree
-   probing for routine cold history.
 
 ## Non-Goals
 
