@@ -100,8 +100,11 @@ Windows v1, `project-services`, `retainProcessGroup`, and `--rolling` rollover
 are excluded and rejected explicitly.
 
 Windows helpers can reuse a compiled interop assembly under
-`%LOCALAPPDATA%\yep-anywhere-provider-interop`. The cache requires private
-NTFS permissions and no reparse points. Windows DPAPI binds each image to
+`%LOCALAPPDATA%\yep-anywhere-provider-interop`. Only the current user, SYSTEM
+or Administrators may own the local app data root, cache directory or image.
+Even when elevated, the cache directory must have a protected, inheritable
+user-only DACL and its images must allow only that user. Reparse points
+are refused. Windows DPAPI binds each image to
 the current user, source, CLR version and architecture. If the cache is
 unavailable or fails verification, helpers compile in memory. Deleting the
 cache between launches is safe.

@@ -508,7 +508,8 @@ function Assert-CacheAccess($path, $directory, $parent = $false) {
   if ($directory) { $acl = [IO.Directory]::GetAccessControl($path) }
   else { $acl = [IO.File]::GetAccessControl($path) }
   $raw = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
-  if ($raw.Owner.Value -ne $user -or !$raw.DiscretionaryAcl.Count) { throw 'Invalid cache owner or DACL' }
+  # Elevated Add-Type can create a DLL owned by Administrators even with a user-only DACL.
+  if ($raw.Owner.Value -notin $trustedOwners -or !$raw.DiscretionaryAcl.Count) { throw 'Invalid cache owner or DACL' }
   if ($directory -and !$parent -and (!$acl.AreAccessRulesProtected -or
       $raw.DiscretionaryAcl.Count -ne 1 -or
       $raw.DiscretionaryAcl[0].AceFlags -ne 'ObjectInherit, ContainerInherit')) {
@@ -517,7 +518,7 @@ function Assert-CacheAccess($path, $directory, $parent = $false) {
   foreach ($ace in $raw.DiscretionaryAcl) {
     if ($ace.AceType -ne 'AccessAllowed') { throw 'Unexpected cache ACE' }
     if ($ace.SecurityIdentifier.Value -eq $user) { continue }
-    if ($parent -and ($ace.SecurityIdentifier.Value -in 'S-1-5-18','S-1-5-32-544' -or
+    if ($parent -and ($ace.SecurityIdentifier.Value -in $trustedOwners -or
         !($ace.AccessMask -band (-bnot [int][Security.AccessControl.FileSystemRights]'ReadAndExecute, Synchronize')))) { continue }
     throw 'Shared cache path'
   }
@@ -556,6 +557,7 @@ function Import-CachedInterop {
   $root = $env:LOCALAPPDATA
   if ($root -notmatch '^[a-z]:[\\\\/]' -or [IO.DriveInfo]::new($root).DriveFormat -ne 'NTFS') { throw 'Not local NTFS' }
   $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  $trustedOwners = $user,'${LOCAL_SYSTEM_SID}','${ADMINISTRATORS_SID}'
   Assert-CacheAccess $root $true $true
   for ($ancestor = [IO.Directory]::GetParent($root); $ancestor; $ancestor = $ancestor.Parent) {
     if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked cache path' }

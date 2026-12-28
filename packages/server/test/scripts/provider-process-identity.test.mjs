@@ -972,12 +972,24 @@ describe.skipIf(process.platform !== "win32")(
             input: `${Buffer.from(source).toString("base64")}\n`,
           }).trim();
         }
-        const cached = () =>
-          run("function Add-Type { throw 'cache miss' }\n" + script);
+        // A non-elevated account cannot assign arbitrary owners on disk.
+        // Substitute only the owner of each real descriptor read by the probe.
+        const withOwner = (sid, condition = "$true") =>
+          script.replace(
+            /\$raw = .*RawSecurityDescriptor.*/,
+            `$&\n  if (${condition}) { $raw.Owner = [Security.Principal.SecurityIdentifier]::new('${sid}') }`,
+          );
+        const cached = (source = script) =>
+          run("function Add-Type { throw 'cache miss' }\n" + source);
         expect(cached()).toMatch(/verified$/);
+        expect(cached(withOwner("S-1-5-32-544"))).toMatch(/verified$/);
+        expect(cached(withOwner("S-1-5-18"))).toMatch(/verified$/);
+        expect(() => cached(withOwner(everyone, "!$directory"))).toThrow(
+          "cache miss",
+        );
         expect(
           run(
-            script.replace(
+            withOwner("S-1-5-32-544").replace(
               "class YaWindowsJobs",
               "class /* v2 */ YaWindowsJobs",
             ),

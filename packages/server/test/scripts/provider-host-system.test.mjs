@@ -1,6 +1,13 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -16,6 +23,7 @@ import {
   ensurePrivateWindowsDirectory,
   isNamedWindowsJobAlive,
 } from "../../../../scripts/provider-windows-process.mjs";
+import { claudeCwdProjectDirectory } from "../../src/projects/claude-project-directory.ts";
 import {
   endpointClosed,
   shutdownTestWrapper,
@@ -61,9 +69,13 @@ describe.skipIf(!["linux", "darwin", "win32"].includes(process.platform))(
     // Allow 2x that observed limit for the complete multi-restart scenario;
     // individual readiness, ownership and shutdown barriers stay bounded below.
     it("retains the original callback, provider and worker across real Hono/wrapper replacement", async () => {
-      const directory = await mkdtemp(
+      const temp = await mkdtemp(
         join(process.platform === "darwin" ? "/tmp" : tmpdir(), "ya-system-"),
       );
+      // Windows TEMP can contain 8.3 aliases. Use the physical spelling for
+      // both the watcher root and the preload, whose realpathSync keeps aliases
+      // that Claude's async namespace lookup expands before encoding the cwd.
+      const directory = isWindows ? await realpath(temp) : temp;
       const projectPath = join(directory, "project");
       await mkdir(projectPath);
       const dataDir = join(directory, "data");
@@ -235,6 +247,14 @@ describe.skipIf(!["linux", "darwin", "win32"].includes(process.platform))(
         await waitFor(async () =>
           (await barriers()).find((e) => e.type === "turn-started"),
         );
+        // Cold recovery can only read the transcript in the bound namespace.
+        const transcript = join(
+          env.CLAUDE_CONFIG_DIR,
+          "projects",
+          claudeCwdProjectDirectory(await realpath(projectPath)),
+          `${session.sessionId}.jsonl`,
+        );
+        expect(existsSync(transcript), transcript).toBe(true);
         const descriptor = await readDescriptor();
         const connection = {
           controlSocketPath: descriptor.controlSocketPath,
