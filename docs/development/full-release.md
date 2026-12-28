@@ -68,4 +68,5 @@ to the matching draft and runs the normal release finalizer.
 
 ## Release records
 
+- [December 28, 2026 full release](../testing/full-release-2026-12-28.md)
 - [December 4, 2026 full release](../testing/full-release-2026-12-04.md)

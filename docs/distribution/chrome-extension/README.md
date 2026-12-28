@@ -1,6 +1,12 @@
 # Chrome Web Store publication
 
-Version **0.1.7** is the public Chrome Web Store release (submitted by the
+Version **0.1.8** was submitted to the Chrome Web Store on December 28, 2026 by
+the [0.1.8 release workflow](https://github.com/kzahel/yepanywhere/actions/runs/52330432149)
+(`PENDING_REVIEW`, ZIP SHA-256
+`0d33d5d2e69ce6f6c523bc435ff82a897e65b28d8016c45b4f1c19894e75e2e0`,
+[GitHub release](https://github.com/kzahel/yepanywhere/releases/tag/extension-v0.1.8))
+from `66c9e9fe32f5bcdfa05698911239cfd682d2a274`. Version **0.1.7** remains the
+public Chrome Web Store release until Google approves `0.1.8` (submitted by the
 [0.1.7 release workflow](https://github.com/kzahel/yepanywhere/actions/runs/47352579777)
 on December 4 and confirmed live via the Chrome Web Store update service on
 December 6, 2026; earlier December 4 checks

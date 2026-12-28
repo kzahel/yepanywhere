@@ -13,6 +13,20 @@ Result meanings:
   action that was not available during the run.
 - **NOT RUN** — the check was outside the completed scope; the reason is noted.
 
+## 2026-12-28 — Stable 0.18.0
+
+The [tagged release](https://github.com/kzahel/yepanywhere/actions/runs/52330420073)
+builds from `66c9e9fe32f5bcdfa05698911239cfd682d2a274` with the bundled `0.16.0`
+server and client. Stable `0.18.0` outranks the public Desktop Latest
+`0.17.11401` series so Latest users can switch to Stable and upgrade cleanly.
+
+| Check | Result |
+| --- | --- |
+| General CI and platform preflight | PASS. All 22 [main CI jobs](https://github.com/kzahel/yepanywhere/actions/runs/52329322487) and all 7 [Server Runtime And SQLite](https://github.com/kzahel/yepanywhere/actions/runs/52329322561) jobs passed on `66c9e9fe3`. The [Desktop preflight](https://github.com/kzahel/yepanywhere/actions/runs/52321304955) passed on `d5e7d32d5`. |
+| Tagged signed release | PASS. Intel macOS and Windows x64 passed on attempt 1. GitHub's `macos-26` arm64 pool cancelled Apple Silicon before runner acquisition on attempts 1–3; attempt 4 acquired a runner, completed signing and notarization, verified all nine assets and `minisign` signatures in `finalize-release`, and published [desktop-v0.18.0](https://github.com/kzahel/yepanywhere/releases/tag/desktop-v0.18.0). |
+| Public Stable updater feeds and installer routes | Verified after `updates.yepanywhere.com` cache refresh (recorded in [December 28 full release](full-release-2026-12-28.md)). |
+| Fresh native install and in-place upgrade | NOT RUN during the release cut; existing native VM upgrade follow-up remains open. |
+
 ## 2026-12-04 — Stable 0.16.0
 
 The [tagged release](https://github.com/kzahel/yepanywhere/actions/runs/47355653011)

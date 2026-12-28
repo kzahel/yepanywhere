@@ -275,6 +275,13 @@ functionality, not linked to identity or used for tracking. The App Review
 contact and demo login are entered in App Store Connect; each release copies
 them forward. The reviewer server must be online during review.
 
+Version **0.1.0** was approved and released on the Apple App Store on
+December 7, 2026 (`https://apps.apple.com/us/app/yep-anywhere/id6818832768`).
+Version **0.1.1** / build `225.1` from `66c9e9fe3` was submitted for App Store
+review (`AFTER_APPROVAL`, submission `d1e62475-c286-47ad-8012-29fe3efd8285`) on
+December 28, 2026 by
+[run 52330460923](https://github.com/kzahel/yepanywhere/actions/runs/52330460923).
+
 ### Android production release
 
 Google Play distribution is production-only. The
@@ -326,6 +333,14 @@ first). Play Console shows production **Active, Release 0.1.5 in review**
 across 177 countries and regions. The parallel main run on the same commit
 passed both gates without publishing. Open testing (`73501`) remains active
 until production is live.
+
+Release **0.1.5** went live on Google Play production (`Updated on Dec 7, 2026`).
+Release **0.1.6** / code `77801` from `66c9e9fe3` was submitted to Google Play
+production at 100% rollout on December 28, 2026 by
+[run 52330446468](https://github.com/kzahel/yepanywhere/actions/runs/52330446468),
+with signed AAB SHA-256
+`9e3123117d57a6dd7e12472f9cc6319a65fe44ffea80571b978d140ba23d87e8` and listing
+text, icon, feature graphic, and phone screenshots unchanged.
 
 One-time setup, already provisioned:
 
