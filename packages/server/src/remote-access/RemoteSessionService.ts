@@ -492,14 +492,20 @@ export class RemoteSessionService {
 
   /**
    * Invalidate all sessions for a user (e.g., on password change).
+   * When `principalKind` is given, only sessions recorded with that principal
+   * kind are removed.
    */
-  async invalidateUserSessions(username: string): Promise<number> {
+  async invalidateUserSessions(
+    username: string,
+    options?: { principalKind?: SrpPrincipal["kind"] },
+  ): Promise<number> {
+    const principalKind = options?.principalKind;
     let count = 0;
     for (const [sessionId, session] of Object.entries(this.state.sessions)) {
-      if (session.username === username) {
-        delete this.state.sessions[sessionId];
-        count++;
-      }
+      if (session.username !== username) continue;
+      if (principalKind && session.principal?.kind !== principalKind) continue;
+      delete this.state.sessions[sessionId];
+      count++;
     }
     if (count > 0) {
       await this.saver.save();

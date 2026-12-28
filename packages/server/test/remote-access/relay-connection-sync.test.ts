@@ -245,4 +245,15 @@ describe("leaving relay mode, over a real relay", () => {
     expect(started).not.toHaveBeenCalled();
     expect(appRelay.getState().status).toBe("disconnected");
   });
+
+  it("stops relay clients and closes claimed sockets on stopOnly even with active config", async () => {
+    const phone = await dial();
+    await srpLogin(phone, USERNAME, PASSWORD);
+    const closed = closeOf(phone);
+    await sync({ stopOnly: true });
+    await closed;
+    expect(appRelay.getState().status).toBe("disconnected");
+    expect(speechRelay.getState().status).toBe("disconnected");
+    expect(service.getActiveRelayConfig()).not.toBeNull();
+  });
 });

@@ -13,7 +13,10 @@ import type {
 } from "./services/index.js";
 import type { SpeechBackendRegistry } from "./services/voice/registry.js";
 
-export type SyncRelayConnection = () => Promise<void>;
+export type SyncRelayConnection = (options?: {
+  /** Stop obsolete registrations and close relay sockets without starting a new one. */
+  stopOnly?: boolean;
+}) => Promise<void>;
 
 /**
  * Returns the function that starts, restarts or stops the relay clients to
@@ -55,16 +58,22 @@ export function createRelayConnectionSync({
 }): SyncRelayConnection {
   let generation = 0;
 
-  const stopRelay = () => {
+  const stopRelay = (forceCloseConnections = false) => {
     relayClientService.stop();
     relaySpeechClientService.stop();
     // Disabling Remote Access keeps logins already established, over the relay
-    // too (topics/security.md). Having no relay at all ends them.
-    if (!remoteAccessService.getRelayConfig()) relayConnections.closeAll();
+    // too (topics/security.md). Having no relay at all, or stopping an obsolete
+    // registration after a failed invalidation, ends them.
+    if (forceCloseConnections || !remoteAccessService.getRelayConfig())
+      relayConnections.closeAll();
   };
 
-  return async () => {
+  return async (syncOptions) => {
     const current = ++generation;
+    if (syncOptions?.stopOnly) {
+      stopRelay(true);
+      return;
+    }
     if (!remoteAccessService.getActiveRelayConfig()) {
       stopRelay();
       return;

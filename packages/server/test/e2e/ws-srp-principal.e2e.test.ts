@@ -181,18 +181,63 @@ describe("SRP login authority over a live socket", () => {
     expect((await owner.request("GET", "/api/users")).status).toBe(200);
   });
 
-  it("resumes a limited login as limited, even under the owner's name", async () => {
+  it("resumes a limited login as limited, even under the owner's name, and revokes it on delete", async () => {
     expect(await configureOwner("owner", PASSWORD)).toBe(200);
     const visitor = { username: "visitor", password: PASSWORD };
     expect(await atBrowser("POST", "/api/users", visitor)).toBe(201);
-    const { login } = await srpLogin(await connect(), "visitor", PASSWORD);
+    const { login: visitorLogin } = await srpLogin(
+      await connect(),
+      "visitor",
+      PASSWORD,
+    );
 
-    // As by a store that did not hear of the change, such as after a CLI one.
+    // Legacy overlap: owner now holds the same name as an existing limited user.
     await remoteAccess.configure(PASSWORD, { username: "visitor" });
-    const resumed = await srpResume(await connect(), login);
+    const { login: ownerLogin } = await srpLogin(
+      await connect(),
+      "visitor",
+      PASSWORD,
+    );
+    const resumed = await srpResume(await connect(), visitorLogin);
     expect((await resumed.request("GET", "/api/users")).status).toBe(403);
+
     expect(await atBrowser("DELETE", "/api/users/visitor")).toBe(200);
     expect((await resumed.request("GET", "/api/users")).status).toBe(401);
+    // The deleted limited user's saved resume credential is also revoked,
+    // while the owner's saved resume credential under the same name still works.
+    await expect(srpResume(await connect(), visitorLogin)).rejects.toThrow(
+      /srp_invalid/,
+    );
+    const resumedOwner = await srpResume(await connect(), ownerLogin);
+    expect((await resumedOwner.request("GET", "/api/users")).status).toBe(200);
+  });
+
+  it("refuses to resume a legacy session that lacks a recorded principal", async () => {
+    expect(await configureOwner("owner", PASSWORD)).toBe(200);
+    const legacyKey = new Uint8Array(32).fill(7);
+    const legacySessionId = await remoteSessions.createSession(
+      "owner",
+      legacyKey,
+    );
+    await expect(
+      srpResume(await connect(), {
+        identity: "owner",
+        sessionId: legacySessionId,
+        baseSessionKey: legacyKey,
+      }),
+    ).rejects.toThrow(/srp_invalid/);
+  });
+
+  it("serializes concurrent owner and limited-user reservation of the same name", async () => {
+    expect(await configureOwner("initial-owner", PASSWORD)).toBe(200);
+    const [ownerStatus, limitedStatus] = await Promise.all([
+      configureOwner("contested", PASSWORD),
+      atBrowser("POST", "/api/users", {
+        username: "contested",
+        password: PASSWORD,
+      }),
+    ]);
+    expect([ownerStatus, limitedStatus].sort()).toEqual([200, 400]);
   });
 
   it("closes every other owner socket when the password changes", async () => {

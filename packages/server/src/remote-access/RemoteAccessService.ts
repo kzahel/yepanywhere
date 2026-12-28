@@ -305,15 +305,6 @@ export class RemoteAccessService {
   }
 
   /**
-   * When the password was set. Judges only owner logins saved without the
-   * password's salt, by servers that did not record it.
-   */
-  getCredentialsCreatedAtMs(): number | null {
-    const { credentials } = this.state;
-    return credentials ? Date.parse(credentials.createdAt) : null;
-  }
-
-  /**
    * Get the current configuration state (for API responses).
    */
   getConfig(): RemoteAccessPublicConfig {

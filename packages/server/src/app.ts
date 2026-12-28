@@ -381,12 +381,22 @@ export function createApp(options: AppOptions): AppResult {
     getSupervisor: () => supervisor,
     getRetainedCollections: () => retainedCollections,
   });
+  // Serialize owner username changes with limited-user creation so concurrent
+  // requests cannot both reserve the same name.
+  let accountMutationQueue: Promise<unknown> = Promise.resolve();
+  const serializeAccountMutation = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = accountMutationQueue.then(fn, fn);
+    accountMutationQueue = run.catch(() => {});
+    return run;
+  };
+
   mountLimitedUsers(app, options, {
     projectAppStore,
     draftStore,
     isLimitedUsersEnabled,
     getActiveLimitedGrants,
     sessionAccessResolver,
+    serializeAccountMutation,
   });
 
   // Mount /api routers only after the security and auth middleware above:
@@ -398,7 +408,10 @@ export function createApp(options: AppOptions): AppResult {
     getActiveLimitedGrants,
   });
   app.route("/api", createPdfjsRoutes(new PdfjsAssetCache(effectiveDataDir)));
-  mountAccountAccessRoutes(app, options, { isLimitedUsersEnabled });
+  mountAccountAccessRoutes(app, options, {
+    isLimitedUsersEnabled,
+    serializeAccountMutation,
+  });
 
   // Create dependencies
   const { getCodexDiscoveryIndex, codexScanner, claudeSandboxSessionDirs } =

@@ -38,7 +38,13 @@ interface AccountAccessMountOptions {
 export function mountAccountAccessRoutes(
   app: Hono<{ Bindings: HttpBindings }>,
   options: AccountAccessMountOptions,
-  { isLimitedUsersEnabled }: { isLimitedUsersEnabled: () => boolean },
+  {
+    isLimitedUsersEnabled,
+    serializeAccountMutation,
+  }: {
+    isLimitedUsersEnabled: () => boolean;
+    serializeAccountMutation?: <T>(fn: () => Promise<T>) => Promise<T>;
+  },
 ): void {
   // Auth routes (always mounted if authService is provided)
   // This allows checking auth status and enabling/disabling from settings
@@ -68,10 +74,12 @@ export function mountAccountAccessRoutes(
         remoteSessionService: options.remoteSessionService,
         relayClientService: options.relayClientService,
         onRelayConfigChanged: callbackHolder
-          ? () => callbackHolder.callback?.() ?? Promise.resolve()
+          ? (syncOptions) =>
+              callbackHolder.callback?.(syncOptions) ?? Promise.resolve()
           : undefined,
         hasLimitedUser: (username) =>
           options.limitedUsersService?.hasUsername(username) ?? false,
+        serializeAccountMutation,
       }),
     );
   }

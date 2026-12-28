@@ -29,6 +29,8 @@ export interface RemoteAccessRoutesOptions {
   onRelayConfigChanged?: SyncRelayConnection;
   /** Whether a limited user has this name, in any case. */
   hasLimitedUser?: (username: string) => boolean;
+  /** Shared serializer with limited-user creation so username reservation is atomic. */
+  serializeAccountMutation?: <T>(fn: () => Promise<T>) => Promise<T>;
 }
 
 type JsonBody = Record<string, unknown>;
@@ -70,6 +72,7 @@ export function createRemoteAccessRoutes(
     relayClientService,
     onRelayConfigChanged,
     hasLimitedUser,
+    serializeAccountMutation,
   } = options;
   const app = new Hono();
 
@@ -81,11 +84,17 @@ export function createRemoteAccessRoutes(
    * Bring the relay connection in line with a saved change. A caller on a
    * relay that is going away keeps its socket until its response is sent.
    */
-  const applyRelayChange = async (c: Context) => {
+  const applyRelayChange = async (
+    c: Context,
+    syncOptions?: { stopOnly?: boolean },
+  ) => {
     const srp = getAuthenticatedSrpTransport(c.env);
-    if (srp?.transport === "relay" && !remoteAccessService.getRelayConfig())
+    if (
+      srp?.transport === "relay" &&
+      (syncOptions?.stopOnly || !remoteAccessService.getRelayConfig())
+    )
       srp.closeAfterResponse("Relay disabled");
-    await onRelayConfigChanged?.();
+    await onRelayConfigChanged?.(syncOptions);
   };
 
   /**
@@ -118,6 +127,7 @@ export function createRemoteAccessRoutes(
    */
   const applyAccountChange = async (
     c: Context,
+    hadActiveRelay: boolean,
     ...usernames: (string | null)[]
   ) => {
     const srp = getAuthenticatedSrpTransport(c.env);
@@ -130,8 +140,8 @@ export function createRemoteAccessRoutes(
     try {
       await endLogins(usernames);
     } catch (error) {
-      if (!remoteAccessService.getActiveRelayConfig())
-        await applyRelayChange(c);
+      if (hadActiveRelay || !remoteAccessService.getActiveRelayConfig())
+        await applyRelayChange(c, { stopOnly: true });
       throw error;
     }
     await applyRelayChange(c);
@@ -166,12 +176,19 @@ export function createRemoteAccessRoutes(
   // caller included, before saving. The body is read first so a slow upload
   // holds up nobody else.
   let changes: Promise<unknown> = Promise.resolve();
+  const serialize =
+    serializeAccountMutation ??
+    (<T>(fn: () => Promise<T>): Promise<T> => {
+      const run = changes.then(fn, fn);
+      changes = run.catch(() => {});
+      return run;
+    });
   app.use("*", async (c, next) => {
     if (c.req.method === "GET") return next();
     await c.req.text().catch(() => "");
-    const run = changes.then(next);
-    changes = run.catch(() => {});
-    await run;
+    await serialize(async () => {
+      await next();
+    });
   });
 
   /**
@@ -221,6 +238,8 @@ export function createRemoteAccessRoutes(
       });
       if (refusal) return refusal;
 
+      const hadActiveRelay =
+        remoteAccessService.getActiveRelayConfig() !== null;
       await remoteAccessService.configure(password, {
         username,
         relayEnabled,
@@ -228,7 +247,12 @@ export function createRemoteAccessRoutes(
       });
       const newUsername = remoteAccessService.getUsername();
       // The new name too, for logins left by an earlier holder of it.
-      await applyAccountChange(c, existingUsername, newUsername);
+      await applyAccountChange(
+        c,
+        hadActiveRelay,
+        existingUsername,
+        newUsername,
+      );
 
       await recordAuthEvent(c, {
         event: "remote-access-configure",
@@ -312,8 +336,10 @@ export function createRemoteAccessRoutes(
       });
       if (refusal) return refusal;
 
+      const hadActiveRelay =
+        remoteAccessService.getActiveRelayConfig() !== null;
       await remoteAccessService.clearCredentials();
-      await applyAccountChange(c, existingUsername);
+      await applyAccountChange(c, hadActiveRelay, existingUsername);
       await recordAuthEvent(c, {
         event: "remote-access-clear",
         outcome: "success",
@@ -410,9 +436,11 @@ export function createRemoteAccessRoutes(
       });
       if (refusal) return refusal;
 
+      const hadActiveRelay =
+        remoteAccessService.getActiveRelayConfig() !== null;
       await remoteAccessService.setRelayConfig({ url: relayUrl, username });
       if (existingUsername !== username)
-        await applyAccountChange(c, existingUsername, username);
+        await applyAccountChange(c, hadActiveRelay, existingUsername, username);
       else await applyRelayChange(c);
       await recordAuthEvent(c, {
         event: "remote-access-relay",
@@ -442,8 +470,10 @@ export function createRemoteAccessRoutes(
       });
       if (refusal) return refusal;
 
+      const hadActiveRelay =
+        remoteAccessService.getActiveRelayConfig() !== null;
       await remoteAccessService.clearRelayConfig();
-      await applyAccountChange(c, existingUsername);
+      await applyAccountChange(c, hadActiveRelay, existingUsername);
       await recordAuthEvent(c, {
         event: "remote-access-relay",
         outcome: "success",

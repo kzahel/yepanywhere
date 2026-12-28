@@ -36,6 +36,7 @@ interface LimitedUserMountDeps {
   isLimitedUsersEnabled: () => boolean;
   getActiveLimitedGrants: (username: string) => LimitedUserGrants | null;
   sessionAccessResolver: SessionAccessResolver;
+  serializeAccountMutation?: <T>(fn: () => Promise<T>) => Promise<T>;
 }
 
 /**
@@ -52,6 +53,7 @@ export function mountLimitedUsers(
     isLimitedUsersEnabled,
     getActiveLimitedGrants,
     sessionAccessResolver,
+    serializeAccountMutation,
   }: LimitedUserMountDeps,
 ): void {
   const limitedUsersService = options.limitedUsersService;
@@ -80,6 +82,7 @@ export function mountLimitedUsers(
         authService,
         getOwnerUsername: () =>
           options.remoteAccessService?.getUsername() ?? null,
+        serializeAccountMutation,
         isEnabled: isLimitedUsersEnabled,
         setEnabled: async (enabled) => {
           await options.serverSettingsService?.updateSettings({
@@ -91,10 +94,15 @@ export function mountLimitedUsers(
           : {}),
         revokeUserLogins: async (username) => {
           await authService.invalidateUserSessions(username);
-          // An older install may hold a limited user under the owner's Remote
-          // Access name. SRP logins under that name are the owner's.
-          if (username === options.remoteAccessService?.getUsername()) return;
-          await options.remoteSessionService?.invalidateUserSessions(username);
+          // Even when an older install holds a limited user under the owner's
+          // Remote Access name, explicitly limited SRP logins must be revoked
+          // without ending the owner's own sessions.
+          const isOwnerName =
+            username === options.remoteAccessService?.getUsername();
+          await options.remoteSessionService?.invalidateUserSessions(
+            username,
+            isOwnerName ? { principalKind: "limited" } : undefined,
+          );
         },
         revokeRelaySession: async (sessionId) => {
           await options.remoteSessionService?.deleteSession(sessionId);

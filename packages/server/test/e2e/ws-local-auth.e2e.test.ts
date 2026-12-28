@@ -240,7 +240,7 @@ describe("WebSocket Local Cookie Auth E2E", () => {
       expect((await resumed.request("GET", "/health")).status).toBe(200);
     });
 
-    it("judges a login by its password, or by age when an older server saved it", async () => {
+    it("judges a login by its password and refuses legacy sessions without a principal", async () => {
       const saved = await login();
       const session = remoteSessionService.getSession(saved.sessionId)!;
       // The clock stepped back between setting the password and logging in.
@@ -248,13 +248,11 @@ describe("WebSocket Local Cookie Auth E2E", () => {
       const resume = async () => srpResume(await connectWebSocket(), saved);
       await expect(resume()).resolves.toBeDefined();
 
+      // Legacy sessions saved without a principal are ambiguous across name
+      // transitions and must authenticate fresh, regardless of timestamp.
       session.principal = undefined;
-      await expect(resume()).rejects.toThrow(/srp_invalid/);
       session.createdAt = new Date().toISOString();
-      expect(
-        (await (await resume()).request("GET", "/api/remote-access/config"))
-          .status,
-      ).toBe(200);
+      await expect(resume()).rejects.toThrow(/srp_invalid/);
     });
 
     it("is refused once the password is replaced behind the session store", async () => {

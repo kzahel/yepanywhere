@@ -387,8 +387,8 @@ function sendSrpMessage(
  * Whose login a saved session resumes as, or why it may not resume now. A
  * password set by another process, such as the command line, leaves this
  * server's saved logins in place, so an owner login must still match the
- * password it proved. A session saved without its principal, by an older
- * server, is told apart by name, and an owner's judged by its age instead.
+ * password it proved. A legacy session saved without a principal is ambiguous
+ * across name transitions and must authenticate fresh.
  */
 function resumePrincipal(
   session: Pick<RemoteSession, "username" | "createdAt" | "principal">,
@@ -399,20 +399,10 @@ function resumePrincipal(
   if (!remoteAccessService?.isEnabled())
     return { refusal: "remote_access_disabled" };
   const { username, principal } = session;
-  if (principal) {
-    return principal.kind === "limited" ||
-      remoteAccessService.isCurrentOwnerLogin({ username, principal })
-      ? { principal }
-      : { refusal: "credentials_changed" };
-  }
-  if (username !== remoteAccessService.getUsername())
-    return { principal: { kind: "limited" } };
-  const credentials = remoteAccessService.getCredentials();
-  const passwordSetAt = remoteAccessService.getCredentialsCreatedAtMs();
-  return credentials &&
-    passwordSetAt !== null &&
-    Date.parse(session.createdAt) >= passwordSetAt
-    ? { principal: { kind: "owner", credentialSalt: credentials.salt } }
+  if (!principal) return { refusal: "credentials_changed" };
+  return principal.kind === "limited" ||
+    remoteAccessService.isCurrentOwnerLogin({ username, principal })
+    ? { principal }
     : { refusal: "credentials_changed" };
 }
 

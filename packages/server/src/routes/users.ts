@@ -37,6 +37,8 @@ export interface UsersRoutesDeps {
   authService: AuthService;
   /** The owner's Remote Access username, which no limited user may take. */
   getOwnerUsername: () => string | null;
+  /** Shared serializer with Remote Access mutations so username reservation is atomic. */
+  serializeAccountMutation?: <T>(fn: () => Promise<T>) => Promise<T>;
   isEnabled: () => boolean;
   setEnabled?: (enabled: boolean) => Promise<void>;
   /** Absent on a server built without the usage ledger; usage then 404s. */
@@ -233,26 +235,34 @@ export function createUsersRoutes(deps: UsersRoutesDeps): Hono {
     if (usernameError) return c.json({ error: usernameError }, 400);
 
     try {
-      if (
-        body.username?.toLowerCase() === deps.getOwnerUsername()?.toLowerCase()
-      )
-        throw new Error("Username is already used by the Remote Access owner");
-      const user = await limitedUsers.create({
-        username: body.username as string,
-        password: body.password,
-        newSessionProjects: body.newSessionProjects,
-        joinProjects: body.joinProjects,
-        viewProjects: body.viewProjects,
-        joinStaleOffsetMinutes: body.joinStaleOffsetMinutes,
-        lock: body.lock,
-        projectRoot: body.projectRoot,
-        allowNoProjectSessions: body.allowNoProjectSessions,
-        allowPublicApps: body.allowPublicApps,
-        allowPrivateAppLinks: body.allowPrivateAppLinks,
-        templateCreation: body.templateCreation,
-        instructionBlocks: body.instructionBlocks,
-        pathGrants: body.pathGrants,
-        disabled: body.disabled,
+      const serialize =
+        deps.serializeAccountMutation ??
+        (<T>(fn: () => Promise<T>): Promise<T> => fn());
+      const user = await serialize(async () => {
+        if (
+          body.username?.toLowerCase() ===
+          deps.getOwnerUsername()?.toLowerCase()
+        )
+          throw new Error(
+            "Username is already used by the Remote Access owner",
+          );
+        return limitedUsers.create({
+          username: body.username as string,
+          password: body.password,
+          newSessionProjects: body.newSessionProjects,
+          joinProjects: body.joinProjects,
+          viewProjects: body.viewProjects,
+          joinStaleOffsetMinutes: body.joinStaleOffsetMinutes,
+          lock: body.lock,
+          projectRoot: body.projectRoot,
+          allowNoProjectSessions: body.allowNoProjectSessions,
+          allowPublicApps: body.allowPublicApps,
+          allowPrivateAppLinks: body.allowPrivateAppLinks,
+          templateCreation: body.templateCreation,
+          instructionBlocks: body.instructionBlocks,
+          pathGrants: body.pathGrants,
+          disabled: body.disabled,
+        });
       });
       // A new account starts with no logins, even one reusing the name of a
       // user deleted before deletion ended their logins.

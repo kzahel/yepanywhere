@@ -19,6 +19,7 @@ describe("Remote Access routes", () => {
   let routes: Hono;
   /** Logins left when the relay connection was told of each change. */
   let loginsAtRelayChange: number[];
+  let relaySyncOptions: Array<{ stopOnly?: boolean } | undefined>;
   let limitedUsers: string[];
 
   beforeEach(async () => {
@@ -29,13 +30,15 @@ describe("Remote Access routes", () => {
     sessions = new RemoteSessionService({ dataDir });
     await sessions.initialize();
     loginsAtRelayChange = [];
+    relaySyncOptions = [];
     limitedUsers = [];
     routes = createRemoteAccessRoutes({
       remoteAccessService: service,
       remoteSessionService: sessions,
       hasLimitedUser: (username) => limitedUsers.includes(username),
-      onRelayConfigChanged: async () => {
+      onRelayConfigChanged: async (syncOptions) => {
         loginsAtRelayChange.push(sessions.listSessions().length);
+        relaySyncOptions.push(syncOptions);
       },
     });
   });
@@ -306,11 +309,32 @@ describe("Remote Access routes", () => {
   it("never starts a relay before the logins it could carry have ended", async () => {
     await configureDirectOnly();
     loginsAtRelayChange = [];
+    relaySyncOptions = [];
     vi.spyOn(sessions, "invalidateUserSessions").mockRejectedValue(
       new Error("disk full"),
     );
     expect((await configureRelay()).status).toBe(400);
     expect(loginsAtRelayChange).toEqual([]);
+  });
+
+  it("stops an obsolete relay without starting its replacement when logins cannot be ended", async () => {
+    await configureRelay();
+    loginsAtRelayChange = [];
+    relaySyncOptions = [];
+    vi.spyOn(sessions, "invalidateUserSessions").mockRejectedValue(
+      new Error("disk full"),
+    );
+    expect(
+      (
+        await send("POST", "/configure", {
+          username: "bob",
+          password: PASSWORD,
+          relayEnabled: true,
+          relayUrl: "wss://other-relay.example/ws",
+        })
+      ).status,
+    ).toBe(400);
+    expect(relaySyncOptions).toEqual([{ stopOnly: true }]);
   });
 
   it("audits how the caller really reached the server", async () => {
