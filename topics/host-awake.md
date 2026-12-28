@@ -448,7 +448,11 @@ Node does not expose the Win32 power APIs directly. The dependency-minimal
 first option is a small source-owned PowerShell helper, supplied as fixed
 command text over stdin rather than as a `.ps1` file, that:
 
-1. loads the fixed `Kernel32` P/Invoke definitions;
+1. binds the fixed `kernel32.dll` P/Invoke definitions in memory with
+   `Reflection.Emit` (`DefinePInvokeMethod`) rather than compiling C# via
+   `Add-Type`, and serializes JSON with
+   `System.Web.Script.Serialization.JavaScriptSerializer` to avoid PowerShell
+   module autoloading;
 2. reads `GetSystemPowerStatus` at a fixed cadence while the request is enabled;
 3. creates a reason context identifying Yep Anywhere;
 4. calls `PowerCreateRequest` and holds `PowerSetRequest(SystemRequired)` only
@@ -467,17 +471,19 @@ input. Reading the source from stdin avoids the ordinary `.ps1`
 execution-policy failure without asking YA users to weaken their PowerShell
 configuration.
 
-Allow up to 20 seconds for a cold PowerShell process and `Add-Type` compilation
-to produce the first complete snapshot or status payload. If that startup bound
-expires, terminate the helper and report the probe or acquisition failure. This
-is one bounded startup allowance, not an acquisition-retry loop.
+Allow up to 20 seconds for a cold PowerShell process to bind its
+`Reflection.Emit` P/Invoke declarations and produce the first complete snapshot
+or status payload. If that startup bound expires, terminate the helper and
+report the probe or acquisition failure. This is one bounded startup allowance,
+not an acquisition-retry loop.
 
 This is not an attempt to bypass stronger application policy. AppLocker or App
-Control may place PowerShell in Constrained Language mode, where `Add-Type`
-cannot load arbitrary Win32 declarations, and managed policy may block
-PowerShell entirely. A stripped Windows image may also lack the executable. In
-those environments, return `unsupported`; do not request elevation, change
-policy, download a helper, or require PowerToys automatically.
+Control may place PowerShell in Constrained Language mode, where
+`Reflection.Emit` (`DefineDynamicAssembly`) cannot bind arbitrary Win32
+declarations, and managed policy may block PowerShell entirely. A stripped
+Windows image may also lack the executable. In those environments, return
+`unsupported`; do not request elevation, change policy, download a helper, or
+require PowerToys automatically.
 
 A later packaged native helper is preferable only if real deployments show
 that PowerShell policy is a recurring blocker and the binary build/signing

@@ -23,78 +23,76 @@ export const WINDOWS_HOST_AWAKE_BOOTSTRAP_COMMAND =
 export const WINDOWS_HOST_AWAKE_HELPER_SOURCE = `
 $ErrorActionPreference = 'Stop'
 
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
+[void][Reflection.Assembly]::Load(
+  'System.Web.Extensions, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35'
+)
+$YaJsonSerializer = [Web.Script.Serialization.JavaScriptSerializer]::new()
 
-public static class YepAnywherePower {
-  [StructLayout(LayoutKind.Sequential)]
-  public struct ReasonContext {
-    public UInt32 Version;
-    public UInt32 Flags;
-    public IntPtr SimpleReasonString;
-  }
-
-  [StructLayout(LayoutKind.Sequential)]
-  public struct SystemPowerStatus {
-    public Byte ACLineStatus;
-    public Byte BatteryFlag;
-    public Byte BatteryLifePercent;
-    public Byte SystemStatusFlag;
-    public Int32 BatteryLifeTime;
-    public Int32 BatteryFullLifeTime;
-  }
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  public static extern IntPtr PowerCreateRequest(ref ReasonContext context);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  public static extern bool PowerSetRequest(IntPtr handle, Int32 requestType);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  public static extern bool PowerClearRequest(IntPtr handle, Int32 requestType);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  public static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  public static extern IntPtr OpenProcess(UInt32 desiredAccess, bool inheritHandle, UInt32 processId);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  public static extern UInt32 WaitForSingleObject(IntPtr handle, UInt32 milliseconds);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  public static extern bool CloseHandle(IntPtr handle);
+$assembly = [AppDomain]::CurrentDomain.DefineDynamicAssembly(
+  [Reflection.AssemblyName]::new('YepAnywherePower'),
+  'Run'
+)
+$typeBuilder = $assembly.DefineDynamicModule('YepAnywherePower').DefineType('YepAnywherePower', 'Public')
+function Import-YaKernelMethod([string]$Name, [Type]$Result, [Type[]]$Arguments) {
+  $method = $typeBuilder.DefinePInvokeMethod(
+    $Name,
+    'kernel32.dll',
+    'Public, Static, PinvokeImpl',
+    'Standard',
+    $Result,
+    $Arguments,
+    'Winapi',
+    'Auto'
+  )
+  $method.SetImplementationFlags('PreserveSig')
 }
-'@
+
+Import-YaKernelMethod PowerCreateRequest ([IntPtr]) @([IntPtr])
+Import-YaKernelMethod PowerSetRequest ([bool]) @([IntPtr], [int32])
+Import-YaKernelMethod PowerClearRequest ([bool]) @([IntPtr], [int32])
+Import-YaKernelMethod GetSystemPowerStatus ([bool]) @([IntPtr])
+Import-YaKernelMethod OpenProcess ([IntPtr]) @([uint32], [bool], [uint32])
+Import-YaKernelMethod WaitForSingleObject ([uint32]) @([IntPtr], [uint32])
+Import-YaKernelMethod CloseHandle ([bool]) @([IntPtr])
+$YaPower = $typeBuilder.CreateType()
 
 function Write-YaStatus([hashtable]$Value) {
-  [Console]::Out.WriteLine(($Value | ConvertTo-Json -Compress))
+  [Console]::Out.WriteLine($YaJsonSerializer.Serialize($Value))
   [Console]::Out.Flush()
 }
 
 function Read-YaPowerSnapshot {
-  $native = New-Object YepAnywherePower+SystemPowerStatus
-  if (-not [YepAnywherePower]::GetSystemPowerStatus([ref]$native)) {
-    throw "GetSystemPowerStatus failed"
+  $statusPtr = [Runtime.InteropServices.Marshal]::AllocHGlobal(12)
+  try {
+    [Runtime.InteropServices.Marshal]::WriteInt32($statusPtr, 0, 0)
+    [Runtime.InteropServices.Marshal]::WriteInt32($statusPtr, 4, 0)
+    [Runtime.InteropServices.Marshal]::WriteInt32($statusPtr, 8, 0)
+    if (-not $YaPower::GetSystemPowerStatus($statusPtr)) {
+      throw "GetSystemPowerStatus failed"
+    }
+    $acLineStatus = [Runtime.InteropServices.Marshal]::ReadByte($statusPtr, 0)
+    $batteryFlag = [Runtime.InteropServices.Marshal]::ReadByte($statusPtr, 1)
+    $batteryLifePercent = [Runtime.InteropServices.Marshal]::ReadByte($statusPtr, 2)
+  } finally {
+    [Runtime.InteropServices.Marshal]::FreeHGlobal($statusPtr)
   }
 
-  $hasBattery = if ($native.BatteryFlag -eq 255) {
+  $hasBattery = if ($batteryFlag -eq 255) {
     'unknown'
-  } elseif (($native.BatteryFlag -band 128) -ne 0) {
+  } elseif (($batteryFlag -band 128) -ne 0) {
     $false
   } else {
     $true
   }
-  $powerSource = if ($native.ACLineStatus -eq 1) {
+  $powerSource = if ($acLineStatus -eq 1) {
     'external'
-  } elseif ($native.ACLineStatus -eq 0) {
+  } elseif ($acLineStatus -eq 0) {
     'battery'
   } else {
     'unknown'
   }
-  $batteryPercent = if ($hasBattery -eq $true -and $native.BatteryLifePercent -ne 255) {
-    [int]$native.BatteryLifePercent
+  $batteryPercent = if ($hasBattery -eq $true -and $batteryLifePercent -ne 255) {
+    [int]$batteryLifePercent
   } else {
     $null
   }
@@ -120,26 +118,31 @@ try {
 
   $parentPid = [UInt32]::Parse($env:YEP_HOST_AWAKE_PARENT_PID)
   $floor = [int]::Parse($env:YEP_HOST_AWAKE_FLOOR_PERCENT)
-  $parentHandle = [YepAnywherePower]::OpenProcess(0x00100000, $false, $parentPid)
-  if ($parentHandle -eq [IntPtr]::Zero) {
-    throw "Could not open the YA parent process"
-  }
-
-  $reasonPointer = [Runtime.InteropServices.Marshal]::StringToHGlobalUni(
-    'Keep the Yep Anywhere host reachable while the server is running'
-  )
-  $context = New-Object YepAnywherePower+ReasonContext
-  $context.Version = 0
-  $context.Flags = 1
-  $context.SimpleReasonString = $reasonPointer
-  $requestHandle = [YepAnywherePower]::PowerCreateRequest([ref]$context)
-  if ($requestHandle -eq [IntPtr]::Zero -or $requestHandle -eq [IntPtr](-1)) {
-    throw "PowerCreateRequest failed"
-  }
-
+  $parentHandle = [IntPtr]::Zero
+  $reasonPointer = [IntPtr]::Zero
+  $contextPtr = [IntPtr]::Zero
+  $requestHandle = [IntPtr]::Zero
   $requestSet = $false
   $pausedForLowBattery = $false
+
   try {
+    $parentHandle = $YaPower::OpenProcess(0x00100000, $false, $parentPid)
+    if ($parentHandle -eq [IntPtr]::Zero) {
+      throw "Could not open the YA parent process"
+    }
+
+    $reasonPointer = [Runtime.InteropServices.Marshal]::StringToHGlobalUni(
+      'Keep the Yep Anywhere host reachable while the server is running'
+    )
+    $contextPtr = [Runtime.InteropServices.Marshal]::AllocHGlobal(8 + [IntPtr]::Size)
+    [Runtime.InteropServices.Marshal]::WriteInt32($contextPtr, 0, 0)
+    [Runtime.InteropServices.Marshal]::WriteInt32($contextPtr, 4, 1)
+    [Runtime.InteropServices.Marshal]::WriteIntPtr($contextPtr, 8, $reasonPointer)
+    $requestHandle = $YaPower::PowerCreateRequest($contextPtr)
+    if ($requestHandle -eq [IntPtr]::Zero -or $requestHandle -eq [IntPtr](-1)) {
+      throw "PowerCreateRequest failed"
+    }
+
     while ($true) {
       try {
         $snapshot = Read-YaPowerSnapshot
@@ -150,7 +153,7 @@ try {
 
         if ($batteryUnknown) {
           if ($requestSet) {
-            [void][YepAnywherePower]::PowerClearRequest($requestHandle, $PowerRequestSystemRequired)
+            [void]$YaPower::PowerClearRequest($requestHandle, $PowerRequestSystemRequired)
             $requestSet = $false
           }
           $snapshot.state = 'error'
@@ -165,14 +168,14 @@ try {
           if ($lowBattery) {
             $pausedForLowBattery = $true
             if ($requestSet) {
-              [void][YepAnywherePower]::PowerClearRequest($requestHandle, $PowerRequestSystemRequired)
+              [void]$YaPower::PowerClearRequest($requestHandle, $PowerRequestSystemRequired)
               $requestSet = $false
             }
             $snapshot.state = 'paused-low-battery'
           } else {
             $pausedForLowBattery = $false
             if (-not $requestSet) {
-              if (-not [YepAnywherePower]::PowerSetRequest($requestHandle, $PowerRequestSystemRequired)) {
+              if (-not $YaPower::PowerSetRequest($requestHandle, $PowerRequestSystemRequired)) {
                 throw "PowerSetRequest failed"
               }
               $requestSet = $true
@@ -185,7 +188,7 @@ try {
       } catch {
         $fatalRequestFailure = $_.Exception.Message -eq 'PowerSetRequest failed'
         if ($requestSet) {
-          [void][YepAnywherePower]::PowerClearRequest($requestHandle, $PowerRequestSystemRequired)
+          [void]$YaPower::PowerClearRequest($requestHandle, $PowerRequestSystemRequired)
           $requestSet = $false
         }
         Write-YaStatus @{
@@ -199,19 +202,22 @@ try {
         if ($fatalRequestFailure) { throw }
       }
 
-      $waitResult = [YepAnywherePower]::WaitForSingleObject($parentHandle, 60000)
+      $waitResult = $YaPower::WaitForSingleObject($parentHandle, 60000)
       if ($waitResult -eq 0) { break }
       if ($waitResult -ne 258) { throw "Parent process wait failed" }
     }
   } finally {
     if ($requestSet) {
-      [void][YepAnywherePower]::PowerClearRequest($requestHandle, $PowerRequestSystemRequired)
+      [void]$YaPower::PowerClearRequest($requestHandle, $PowerRequestSystemRequired)
     }
     if ($requestHandle -ne [IntPtr]::Zero -and $requestHandle -ne [IntPtr](-1)) {
-      [void][YepAnywherePower]::CloseHandle($requestHandle)
+      [void]$YaPower::CloseHandle($requestHandle)
     }
     if ($parentHandle -ne [IntPtr]::Zero) {
-      [void][YepAnywherePower]::CloseHandle($parentHandle)
+      [void]$YaPower::CloseHandle($parentHandle)
+    }
+    if ($contextPtr -ne [IntPtr]::Zero) {
+      [Runtime.InteropServices.Marshal]::FreeHGlobal($contextPtr)
     }
     if ($reasonPointer -ne [IntPtr]::Zero) {
       [Runtime.InteropServices.Marshal]::FreeHGlobal($reasonPointer)
@@ -274,6 +280,9 @@ function safeHelperFailure(stderr: string): string {
   const normalized = stderr.toLowerCase();
   if (
     normalized.includes("constrainedlanguage") ||
+    normalized.includes("language mode") ||
+    normalized.includes("applocker") ||
+    normalized.includes("definedynamicassembly") ||
     normalized.includes("add-type") ||
     normalized.includes("application control")
   ) {
