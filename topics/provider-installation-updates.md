@@ -134,6 +134,11 @@ scan and owner-liveness probes on every catalog read or session launch. A live
 record remains authoritative through the same PID and process-start-generation
 checks used before an update.
 
+A provider worker that exits by itself, including one stopped before it is
+ready, drops its own leases and any admission gate it holds on the way out.
+Stale-owner recovery covers only workers that were killed outright. A writer
+record is never dropped this way, because its package manager may still run.
+
 Automatic updates do not interrupt active, waiting-input, queued, or retained
 provider runtimes. They remain `waiting-for-safe` and acquire writer intent
 only when affected runtime leases have drained. The first slice also does not

@@ -24,6 +24,15 @@ import {
 } from "./provider-session-owner.js";
 import type { ProviderName, StartSessionOptions } from "./types.js";
 import { withInstructionRestoration } from "./instruction-restoration.js";
+import { providerInstallationCoordinator } from "../../services/ProviderInstallationCoordinator.js";
+import {
+  enterStartupPhase,
+  StartupPhaseTracker,
+  trackStartupPhases,
+} from "./startup-phase.js";
+
+/** Well inside the runtime host's 30-second ready deadline. */
+const SLOW_STARTUP_MS = 10_000;
 
 interface WorkerLaunchRequest {
   creation?: unknown;
@@ -55,6 +64,17 @@ async function main(): Promise<void> {
     throw new Error("Provider worker environment is incomplete");
   }
 
+  const startup = new StartupPhaseTracker(
+    (line) => process.stderr.write(`[ProviderRuntimeWorker] ${line}\n`),
+    SLOW_STARTUP_MS,
+  );
+  trackStartupPhases(startup);
+  // A stop during startup has no session to abort, so nothing else would
+  // release what the unfinished launch had acquired.
+  process.once("exit", () =>
+    providerInstallationCoordinator.releaseHeldRecordsAtExit(),
+  );
+
   let adapter: ProviderRuntimeSocketAdapter | null = null;
   let owner: ProviderSessionOwner;
   let terminalShutdownPromise: Promise<void> | null = null;
@@ -62,6 +82,7 @@ async function main(): Promise<void> {
   const terminalShutdown = (reason: string, requestedExitCode = 0) => {
     exitCode = Math.max(exitCode, requestedExitCode);
     if (terminalShutdownPromise !== null) return terminalShutdownPromise;
+    startup.stopped(reason);
     terminalShutdownPromise = (async () => {
       await owner.shutdown(reason).catch(() => {
         exitCode = 1;
@@ -126,6 +147,7 @@ async function main(): Promise<void> {
         ],
       });
     }
+    enterStartupPhase("read launch request");
     const request = await readLaunchRequest();
     if (request.creation !== undefined)
       owner.setCreationIdentity(request.creation);
@@ -162,6 +184,7 @@ async function main(): Promise<void> {
       ...providerOptions
     } = request.options;
     const metadata = await owner.start(async (hooks) => {
+      enterStartupPhase("apply runtime settings");
       await applyProviderRuntimeSnapshot(request.runtimeConfig);
       const provider = getRawProvider(request.providerName);
       if (!provider)
@@ -172,6 +195,7 @@ async function main(): Promise<void> {
           "Provider worker sandbox request has the wrong provider",
         );
       }
+      enterStartupPhase("prepare project and native namespace");
       await ensureDetachedProjectDirectory(providerOptions.cwd);
       const sessionSandbox = sandboxOptions
         ? await prepareSessionSandbox(sandboxOptions)
@@ -223,6 +247,7 @@ async function main(): Promise<void> {
           providerOptions.resumeSessionId,
       });
       try {
+        enterStartupPhase("start provider session");
         const session = await provider.startSession({
           ...providerOptions,
           ...(creation ? { publicSessionId: creation.sessionId } : {}),
@@ -268,8 +293,10 @@ async function main(): Promise<void> {
         throw error;
       }
     }, pickStaticAgentEnvironment(initialBrowserDebugEnvironment));
+    enterStartupPhase("open runtime socket");
     await adapter.listen();
     owner.begin();
+    startup.ready();
     if (typeof process.send === "function" && process.connected) {
       process.send({
         type: "ready",
@@ -278,6 +305,7 @@ async function main(): Promise<void> {
       });
     }
   } catch (error) {
+    startup.stopped("startup error");
     if (typeof process.send === "function" && process.connected) {
       process.send({
         type: "startupError",

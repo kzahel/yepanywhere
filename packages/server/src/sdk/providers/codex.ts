@@ -10,6 +10,7 @@ import {
   refreshCodexSkills,
 } from "./codex-app-server-bootstrap.js";
 import { startAgentSelfSession } from "./agent-self.js";
+import { enterStartupPhase } from "./startup-phase.js";
 /**
  * Codex Provider implementation using codex app-server JSON-RPC.
  *
@@ -749,6 +750,7 @@ export class CodexProvider implements AgentProvider {
         );
     }
     const steeringMode = this.getSteeringMode();
+    enterStartupPhase("check Codex launch settings");
     if (steeringMode === "immediate") {
       const version = await this.getInstalledCodexCliVersion();
       const parts = version?.split(".").map(Number);
@@ -766,31 +768,33 @@ export class CodexProvider implements AgentProvider {
         options.initialMessage?.metadata?.turnEffort)
     )
       await this.getAvailableModels();
+    enterStartupPhase("acquire Codex installation lease");
     const installationLease =
       await this.installationCoordinator.acquireRuntimeLease(
         CODEX_INSTALLATION_FAMILY,
       );
-    let launchPath: string;
     try {
-      launchPath = await verifiedCodexLaunchPath(
+      enterStartupPhase("verify Codex CLI");
+      const launchPath = await verifiedCodexLaunchPath(
         this.config.codexPath,
         this.installationCoordinator,
       );
+      enterStartupPhase("create Codex session");
+      const session = new CodexSession({
+        host: {
+          ...this.sessionHost,
+          resolveCodexCommand: async () => launchPath,
+        },
+        options,
+        steeringMode,
+        mcpAppViews: this.getMcpAppViews(),
+        installationLease,
+      });
+      return session.toAgentSession();
     } catch (error) {
       await installationLease.release();
       throw error;
     }
-    const session = new CodexSession({
-      host: {
-        ...this.sessionHost,
-        resolveCodexCommand: async () => launchPath,
-      },
-      options,
-      steeringMode,
-      mcpAppViews: this.getMcpAppViews(),
-      installationLease,
-    });
-    return session.toAgentSession();
   }
 
   async forkSession(options: ProviderForkOptions): Promise<ProviderForkResult> {

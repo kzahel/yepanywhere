@@ -1,4 +1,12 @@
-import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,6 +30,7 @@ describe("ProviderInstallationCoordinator", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await rm(rootDir, { recursive: true, force: true });
   });
 
@@ -188,6 +197,30 @@ describe("ProviderInstallationCoordinator", () => {
       "updated",
     ]);
     expect(operation).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops leases and a half-claimed gate when the process exits mid-startup", async () => {
+    const familyDir = join(rootDir, FAMILY);
+    const holder = createCoordinator(probe("alive", "start"));
+    await holder.acquireRuntimeLease(FAMILY);
+    expect(await readdir(familyDir)).toHaveLength(1);
+    holder.releaseHeldRecordsAtExit();
+    expect(await readdir(familyDir)).toEqual([]);
+
+    // Stopped after claiming the gate, before its owner record was written.
+    let identify = (_startId: string) => {};
+    const startId = vi.fn(
+      () => new Promise<string>((resolve) => (identify = resolve)),
+    );
+    const claimant = createCoordinator({ aliveState: () => "alive", startId });
+    const admission = claimant.acquireRuntimeLease(FAMILY);
+    await waitForIo("the gate claim", () => startId.mock.calls.length > 0);
+    expect(await readdir(familyDir)).toEqual(["gate.lock"]);
+    claimant.releaseHeldRecordsAtExit();
+    expect(await readdir(familyDir)).toEqual([]);
+
+    identify("start");
+    await (await admission).release();
   });
 
   it("shares runtime and writer admission across coordinator instances", async () => {
@@ -458,12 +491,13 @@ describe("ProviderInstallationCoordinator", () => {
   });
 
   it("uses Windows process creation time as the owner generation", async () => {
+    vi.stubEnv("SystemRoot", "D:\\Win");
     const execFile = vi.fn(async () => ({ stdout: "638916751234567890\r\n" }));
     const probe = createDefaultOwnerProbe({ platform: "win32", execFile });
 
     await expect(probe.startId(4242)).resolves.toBe("638916751234567890");
     expect(execFile).toHaveBeenCalledWith(
-      "powershell.exe",
+      "D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
       [
         "-NoLogo",
         "-NoProfile",
@@ -471,7 +505,7 @@ describe("ProviderInstallationCoordinator", () => {
         "-Command",
         "[System.Diagnostics.Process]::GetProcessById(4242).StartTime.ToUniversalTime().Ticks",
       ],
-      { encoding: "utf8", timeout: 15_000 },
+      { encoding: "utf8", timeout: 15_000, windowsHide: true },
     );
   });
 

@@ -1,11 +1,14 @@
 import { RETIRED_COMPUTER_CONTROL_ERROR } from "../../machine-control/legacy-retirement.js";
 import { delimiter, win32 } from "node:path";
 import { machineControlInstructions } from "@yep-anywhere/shared/machine-control-instructions";
+import { getLogger } from "../../logging/logger.js";
 import {
   findInstalledMachineControl,
   type InstalledMachineControl,
+  MachineControlUnavailable,
 } from "../../machine-control/installation.js";
 import { startNativeSudoSession } from "./native-sudo.js";
+import { enterStartupPhase } from "./startup-phase.js";
 import type {
   AgentSession,
   ProviderName,
@@ -31,6 +34,15 @@ let enabledByDefault = () => false;
 /** Wired to the runtime snapshot, so a provider worker sees the setting too. */
 export function setMachineControlDefault(getter: () => boolean) {
   enabledByDefault = getter;
+}
+
+/** The end of a child's stderr if it wrote any: its message repeats the script. */
+function failureReason(cause: unknown): string {
+  const { stderr, message } = (cause ?? {}) as {
+    stderr?: unknown;
+    message?: unknown;
+  };
+  return String(stderr || message || cause).slice(-1_000);
 }
 
 /** Advertisement is launcher context, never an MC grant or OS containment. */
@@ -61,6 +73,7 @@ export async function startMachineControlSession(
   )
     return start(options);
   let installation: InstalledMachineControl;
+  enterStartupPhase("verify Machine Control");
   try {
     installation = await findInstalledMachineControl(
       platform,
@@ -68,10 +81,17 @@ export async function startMachineControlSession(
       dependencies.verify,
       dependencies.exists,
     );
-  } catch {
+  } catch (error) {
     // The setting is a standing default, so a missing or unverified install
     // leaves the launch unadvertised. A choice made for this launch refuses.
-    if (defaulted && !seeded) return start(options);
+    if (defaulted && !seeded) {
+      if (error instanceof MachineControlUnavailable && error.found)
+        getLogger().warn(
+          { component: "machine-control", reason: failureReason(error.cause) },
+          "Installed Machine Control failed verification; launching without it",
+        );
+      return start(options);
+    }
     throw new Error(
       "Configured Machine Control desktop installation is missing, incompatible, or failed publisher/integrity verification",
     );

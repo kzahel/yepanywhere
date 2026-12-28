@@ -10,7 +10,7 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmdirSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -177,6 +177,9 @@ export class ProviderInstallationCoordinator {
   private readonly ownerProbe: InstallationOwnerProbe;
   private readonly ownerStartIdRequired: boolean;
   private ownStartId: Promise<string | null> | null = null;
+  private readonly heldLeasePaths = new Set<string>();
+  /** Gate directories this process holds, with the id in each owner record. */
+  private readonly heldGates = new Map<string, string>();
 
   constructor(options: ProviderInstallationCoordinatorOptions = {}) {
     this.rootDir =
@@ -279,6 +282,42 @@ export class ProviderInstallationCoordinator {
     family: string,
   ): Promise<ProviderInstallationLease> {
     return this.acquireLease(family, "runtime");
+  }
+
+  /**
+   * Drop this process's leases and admission gates from an exit handler, where
+   * no pending `finally` will run. Otherwise a worker stopped during startup
+   * leaves lease files behind, and an abandoned gate blocks every launch until
+   * it goes stale. An update's writer record stays: its package manager may
+   * still be running, and only stale-owner recovery can judge that.
+   */
+  releaseHeldRecordsAtExit(): void {
+    for (const leasePath of this.heldLeasePaths) {
+      try {
+        unlinkSync(leasePath);
+      } catch {
+        // Stale-owner recovery removes whatever is left.
+      }
+    }
+    this.heldLeasePaths.clear();
+    for (const [gatePath, gateId] of this.heldGates) {
+      const ownerPath = join(gatePath, "owner.json");
+      try {
+        const owner = JSON.parse(readFileSync(ownerPath, "utf8")) as {
+          id?: unknown;
+        };
+        if (owner.id !== gateId) continue;
+        unlinkSync(ownerPath);
+      } catch {
+        // Without its record the gate is an empty directory, removed below.
+      }
+      try {
+        rmdirSync(gatePath);
+      } catch {
+        // Stale-gate recovery removes whatever is left.
+      }
+    }
+    this.heldGates.clear();
   }
 
   async runExclusiveUpdate<T>(
@@ -450,14 +489,16 @@ export class ProviderInstallationCoordinator {
       const leasePath = join(familyDir, `${kind}-${id}.json`);
       const admitted = await this.withGate(familyDir, async () => {
         if (await this.hasActiveWriter(familyDir)) return false;
-        await this.writeExclusiveJson(leasePath, {
+        const record = {
           id,
           family,
           kind,
           pid: process.pid,
           ownerStartId: await this.getOwnStartId(),
           createdAt: Date.now(),
-        } satisfies LeaseRecord);
+        } satisfies LeaseRecord;
+        this.heldLeasePaths.add(leasePath);
+        await this.writeExclusiveJson(leasePath, record);
         return true;
       });
 
@@ -474,6 +515,7 @@ export class ProviderInstallationCoordinator {
             await unlink(leasePath).catch((error: NodeJS.ErrnoException) => {
               if (error.code !== "ENOENT") throw error;
             });
+            this.heldLeasePaths.delete(leasePath);
           },
         };
       }
@@ -534,6 +576,7 @@ export class ProviderInstallationCoordinator {
         await delay(this.pollMs);
         continue;
       }
+      this.heldGates.set(gatePath, gateId);
       try {
         await this.writeExclusiveJson(gateOwnerPath, {
           id: gateId,
@@ -547,6 +590,7 @@ export class ProviderInstallationCoordinator {
         // recoverable on the stale-gate timer, so give the claim back now.
         await unlink(gateOwnerPath).catch(() => undefined);
         await this.removeGateDirectory(gatePath);
+        this.forgetGate(gatePath, gateId);
         throw error;
       }
     }
@@ -557,7 +601,14 @@ export class ProviderInstallationCoordinator {
     } finally {
       stopHeartbeat();
       await this.releaseGate(gatePath, gateId);
+      this.forgetGate(gatePath, gateId);
     }
+  }
+
+  /** Another caller in this process may already hold the gate again. */
+  private forgetGate(gatePath: string, gateId: string): void {
+    if (this.heldGates.get(gatePath) === gateId)
+      this.heldGates.delete(gatePath);
   }
 
   /**

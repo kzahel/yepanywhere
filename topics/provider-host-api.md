@@ -189,6 +189,10 @@ the new transition. Unsupported
 new launches never upgrade or restart incumbent workers. A request timeout or
 cleanup failure is not evidence that native effects were absent.
 
+A worker names its startup phases. One still starting after 10 seconds, or
+stopped before it is ready, writes the active phase and the time spent in each
+phase to stderr.
+
 A host advertises `admission-tier-v1` when it applies
 [tiered memory admission](provider-memory-admission.md#provider-hosts-from-before-tiers).
 No launch requires it; a server that attaches to a host without it logs a

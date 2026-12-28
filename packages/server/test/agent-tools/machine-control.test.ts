@@ -1,4 +1,11 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { createHash } from "node:crypto";
@@ -428,6 +435,42 @@ describe("installed client authenticity", () => {
     await expect(
       verifyClientFiles(root, Buffer.from(JSON.stringify(value))),
     ).rejects.toThrow("payload path");
+  });
+
+  it("checks every file of a payload large enough to use several threads", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "ya-mc-files-")));
+    directories.push(root);
+    const files = await Promise.all(
+      Array.from({ length: 130 }, async (_, index) => {
+        const body = `file ${String(index).padStart(3, "0")}`;
+        await writeFile(join(root, `${index}.py`), body);
+        return {
+          path: `${index}.py`,
+          byteLength: body.length,
+          sha256: createHash("sha256").update(body).digest("hex"),
+        };
+      }),
+    );
+    const receipt = Buffer.from(
+      JSON.stringify({ schema: "machine-control-client-files/v1", files }),
+    );
+    await writeFile(join(root, "files.json"), receipt);
+    expect((await verifyClientFiles(root, receipt)).size).toBe(130);
+
+    // Same length, so only the full-byte digest can notice.
+    for (const index of [0, 129]) {
+      const file = join(root, `${index}.py`);
+      const original = await readFile(file);
+      await writeFile(file, "x".repeat(original.length));
+      await expect(verifyClientFiles(root, receipt)).rejects.toThrow(
+        "digest mismatch",
+      );
+      await writeFile(file, original);
+    }
+    await rm(join(root, "129.py"));
+    await expect(verifyClientFiles(root, receipt)).rejects.toThrow(
+      "unreadable",
+    );
   });
 
   it("refuses unsupported client protocols without executing a probe", async () => {

@@ -64,6 +64,11 @@ Linux verifies the signed receipt and every client dependency. Revalidation at
 launch prevents a discovery result from authorizing a replaced installation.
 Missing, tampered or incompatible selected installations refuse launch.
 
+Verification runs inside each eligible launch, before the provider starts, so
+its time counts against the provider worker's startup deadline. Payload digests
+are therefore checked on several threads. Windows can hold the first open of
+each file, and checking about 2,350 files one at a time took 20-46 seconds.
+
 Windows runtime catalog verification uses a bounded temporary copy because
 PowerShell cannot hash the running resident executable. Both catalogs retain
 publisher checks; links and excessive depth/entries/bytes are refused. Nothing
@@ -96,7 +101,8 @@ The setting is an advertisement, exactly as the per-session choice is. It
 grants no Machine Control access and starts no resident.
 
 A missing or unverifiable installation never blocks a launch that only the
-setting selected: that session starts unadvertised. A launch that explicitly
+setting selected: that session starts unadvertised. An installation that
+is present but fails verification is logged with its reason. A launch that explicitly
 asks for Machine Control, or one seeded by `YEP_MC_CONTROL=1`, still refuses.
 
 `GET /api/machine-control` additionally reports `enabled` (the setting) and,

@@ -1,6 +1,4 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import {
   copyFile,
   lstat,
@@ -14,6 +12,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join, resolve, win32 } from "node:path";
 import { z } from "zod";
+import { type PayloadFile, verifyPayloadDigests } from "./payload-digests.js";
 import { verifyMachineControlSignature } from "./signature.js";
 
 // MC's desktop updater key, independently shipped with YA. The legacy
@@ -128,6 +127,7 @@ async function boundedRead(path: string, limit: number) {
 export async function verifyClientFiles(root: string, bytes: Buffer) {
   const inventory = inventorySchema.parse(JSON.parse(bytes.toString("utf8")));
   const names = new Set<string>();
+  const files: PayloadFile[] = [];
   let total = 0;
   for (const item of inventory.files) {
     if (
@@ -143,19 +143,13 @@ export async function verifyClientFiles(root: string, bytes: Buffer) {
     total += item.byteLength;
     if (total > 1024 * 1024 * 1024)
       throw new Error("Machine Control payload exceeded limit");
-    const file = join(root, ...item.path.split("/"));
-    const info = await lstat(file);
-    if (
-      !info.isFile() ||
-      info.size !== item.byteLength ||
-      (await realpath(file)) !== file
-    )
-      throw new Error("Machine Control payload identity mismatch");
-    const hash = createHash("sha256");
-    for await (const chunk of createReadStream(file)) hash.update(chunk);
-    if (hash.digest("hex") !== item.sha256)
-      throw new Error("Machine Control payload digest mismatch");
+    files.push({
+      file: join(root, ...item.path.split("/")),
+      byteLength: item.byteLength,
+      sha256: item.sha256,
+    });
   }
+  await verifyPayloadDigests(files);
   const expected = new Set([...names, "files.json"]);
   let entries = 0;
   async function walk(directory: string, prefix = "", depth = 0) {
@@ -447,8 +441,11 @@ function installationCandidates(
 
 /** Nothing verified; `found` says a candidate location was occupied. */
 export class MachineControlUnavailable extends Error {
-  constructor(readonly found: boolean) {
-    super("Machine Control installation unavailable");
+  constructor(
+    readonly found: boolean,
+    cause?: unknown,
+  ) {
+    super("Machine Control installation unavailable", { cause });
   }
 }
 
@@ -471,12 +468,16 @@ export async function findInstalledMachineControl(
 ): Promise<InstalledMachineControl> {
   const publisher = installationPublisher(platform, environment);
   let found = false;
+  let failure: unknown;
   for (const candidate of installationCandidates(platform, environment)) {
     try {
       return await verify(candidate, publisher, platform as NodeJS.Platform);
-    } catch {
-      found ||= await exists(candidate);
+    } catch (error) {
+      if (await exists(candidate)) {
+        found = true;
+        failure = error;
+      }
     }
   }
-  throw new MachineControlUnavailable(found);
+  throw new MachineControlUnavailable(found, failure);
 }

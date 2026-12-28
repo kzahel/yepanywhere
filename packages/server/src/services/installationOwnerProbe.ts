@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { win32 } from "node:path";
 import { promisify } from "node:util";
 
 /** Process identity checks used to reject stale installation records safely. */
@@ -19,7 +20,7 @@ interface DefaultOwnerProbeOptions {
   execFile?: (
     command: string,
     args: string[],
-    options: { encoding: "utf8"; timeout: number },
+    options: { encoding: "utf8"; timeout: number; windowsHide?: boolean },
   ) => Promise<{ stdout: string }>;
 }
 
@@ -71,7 +72,13 @@ export function createDefaultOwnerProbe(
       // Avoid Get-Process module auto-loading during isolated Windows startup.
       // Cold PowerShell under runner load can exceed the POSIX probe budget.
       const { stdout } = await runFile(
-        "powershell.exe",
+        win32.join(
+          process.env.SystemRoot ?? "C:\\Windows",
+          "System32",
+          "WindowsPowerShell",
+          "v1.0",
+          "powershell.exe",
+        ),
         [
           "-NoLogo",
           "-NoProfile",
@@ -79,7 +86,7 @@ export function createDefaultOwnerProbe(
           "-Command",
           `[System.Diagnostics.Process]::GetProcessById(${pid}).StartTime.ToUniversalTime().Ticks`,
         ],
-        { encoding: "utf8", timeout: 15_000 },
+        { encoding: "utf8", timeout: 15_000, windowsHide: true },
       );
       const startId = stdout.trim();
       return /^\d+$/.test(startId) ? startId : null;
