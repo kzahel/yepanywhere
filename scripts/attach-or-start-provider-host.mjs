@@ -115,8 +115,8 @@ export async function attachOrStartProviderHost({
   };
   delete hostEnvironment.YEP_PROVIDER_RUNTIME_TOKEN;
 
-  const launcherOwned =
-    process.platform === "darwin" || process.platform === "win32";
+  const isWindows = process.platform === "win32";
+  const launcherOwned = process.platform === "darwin" || isWindows;
   const host = spawn(
     process.execPath,
     [hostEntrypoint, ...(launcherOwned ? [] : ["--headless"])],
@@ -124,13 +124,31 @@ export async function attachOrStartProviderHost({
       cwd: projectRoot,
       env: hostEnvironment,
       detached: true,
-      stdio: launcherOwned
-        ? ["ignore", "inherit", "inherit", "ipc"]
-        : ["ignore", "inherit", "inherit"],
+      stdio: isWindows
+        ? ["ignore", "pipe", "pipe", "ipc"]
+        : launcherOwned
+          ? ["ignore", "inherit", "inherit", "ipc"]
+          : ["ignore", "inherit", "inherit"],
       shell: false,
       windowsHide: true,
     },
   );
+  if (isWindows) {
+    for (const [source, target] of [
+      [host.stdout, process.stdout],
+      [host.stderr, process.stderr],
+    ]) {
+      source?.on("error", () => {});
+      source?.on("data", (chunk) => {
+        try {
+          target.write(chunk);
+        } catch {
+          // Ignore closed parent stdio during shutdown.
+        }
+      });
+      source?.unref?.();
+    }
+  }
   host.on("error", () => {}); // Report bounded discovery failure below.
   host.unref();
   host.channel?.unref();

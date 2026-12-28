@@ -2222,6 +2222,12 @@ export class ProviderRuntimeHost {
 }
 
 async function main() {
+  for (const stream of [process.stdout, process.stderr]) {
+    stream?.on("error", (error) => {
+      if (error?.code === "EPIPE" || error?.code === "EBADF") return;
+      throw error;
+    });
+  }
   const headless = process.argv.includes("--headless");
   const rolling = process.argv.includes("--rolling");
   if (rolling && process.platform !== "linux")

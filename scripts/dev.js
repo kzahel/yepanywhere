@@ -599,13 +599,33 @@ async function startProviderRuntimeHost() {
     YEP_PROVIDER_RUNTIME_RECEIPTS: providerHostPaths.receiptPath,
   };
   delete hostEnvironment.YEP_PROVIDER_RUNTIME_TOKEN;
+  // Detached Windows processes lose their parent ConPTY/console handles, so
+  // inheriting TTY stdio causes EBADF on the host's first stdout/stderr write.
+  // Pipe stdio on Windows and forward chunks back to the wrapper's streams.
   const host = spawn(process.execPath, [providerHostEntrypoint], {
     cwd: rootDir,
     env: hostEnvironment,
     detached: true,
     windowsHide: isWindows,
-    stdio: ["ignore", "inherit", "inherit", "ipc"],
+    stdio: isWindows
+      ? ["ignore", "pipe", "pipe", "ipc"]
+      : ["ignore", "inherit", "inherit", "ipc"],
   });
+  if (isWindows) {
+    for (const [source, target] of [
+      [host.stdout, process.stdout],
+      [host.stderr, process.stderr],
+    ]) {
+      source?.on("error", () => {});
+      source?.on("data", (chunk) => {
+        try {
+          target.write(chunk);
+        } catch {
+          // Ignore closed wrapper stdio during shutdown.
+        }
+      });
+    }
+  }
   providerRuntimeHostChild = host;
 
   try {
