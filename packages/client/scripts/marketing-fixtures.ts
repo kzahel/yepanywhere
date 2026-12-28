@@ -11,6 +11,10 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  PROJECT_BOSS_NEWS_TEXT,
+  wrapProjectBossNote,
+} from "@yep-anywhere/shared";
 import { loadSqliteDriver } from "../../server/src/storage/sqlite.js";
 
 export const FICTIONAL_AUTHOR = {
@@ -76,7 +80,47 @@ export const SESSIONS = {
     provider: "antigravity",
     title: "Document the release checklist",
   },
+  supervisor: {
+    id: "d4e5f6a7-1b2c-4d3e-8f4a-5b6c7d8e9f09",
+    repo: "acme-api",
+    provider: "antigravity",
+    title: "Ship order exports end to end",
+  },
+  exportApi: {
+    id: "e5f6a7b8-2c3d-4e4f-9a5b-6c7d8e9fa010",
+    repo: "acme-api",
+    provider: "claude",
+    title: "Add the CSV export endpoint",
+  },
+  exportDialog: {
+    id: "019a7c48-5d6e-7f80-9a1b-2c3d4e5f6011",
+    repo: "northstar-web",
+    provider: "codex",
+    title: "Build the export dialog",
+  },
+  exportReview: {
+    id: "019a7c4b-6e7f-7081-8b2c-3d4e5f607112",
+    repo: "acme-api",
+    provider: "codex",
+    title: "Review the export query plan",
+  },
 } as const;
+
+/** The sessions the supervisor started, in the order it started them. */
+export const BOSS_WORKERS = [
+  "exportApi",
+  "exportDialog",
+  "exportReview",
+] as const satisfies readonly (keyof typeof SESSIONS)[];
+
+/** What each session is for, saved as ordinary session labels. */
+export const SESSION_LABELS: Partial<Record<keyof typeof SESSIONS, string[]>> =
+  {
+    supervisor: ["supervisor"],
+    exportApi: ["implementor"],
+    exportDialog: ["implementor"],
+    exportReview: ["reviewer"],
+  };
 
 // ---------------------------------------------------------------------------
 // Git repositories
@@ -516,7 +560,7 @@ function createMobileKit(repo: string, base: number): void {
 // Claude Code transcripts
 // ---------------------------------------------------------------------------
 
-const CLAUDE_MODEL = "claude-opus-5-5";
+export const CLAUDE_MODEL = "claude-opus-5-6";
 
 const CHECKOUT_SPEC = `import { expect, test } from "@playwright/test";
 
@@ -932,6 +976,29 @@ const createOrderLimit = rateLimit({
     10_000,
   );
 
+  writeClaudeSession(
+    claudeDir,
+    acme,
+    SESSIONS.exportApi.id,
+    [
+      {
+        user: "Add GET /v1/orders/export. Stream CSV with a cursor so large accounts never load into memory, and cover it with tests.",
+        steps: [
+          {
+            tool: "Read",
+            input: { file_path: join(acme, "src/routes/orders.ts") },
+            ...readResult(join(acme, "src/routes/orders.ts"), ACME_ORDERS_V2),
+          },
+          {
+            text: "The route file already has the auth and rate-limit middleware I need. I'll stream rows from a cursor and write the CSV header first.",
+          },
+        ],
+      },
+    ],
+    now - 4 * minute,
+    8_000,
+  );
+
   const northstar = repos["northstar-web"];
   writeClaudeSession(
     claudeDir,
@@ -981,7 +1048,7 @@ const createOrderLimit = rateLimit({
 // Codex transcripts
 // ---------------------------------------------------------------------------
 
-const CODEX_MODEL = "gpt-6.2-sol";
+export const CODEX_MODEL = "gpt-6.2-sol";
 
 type CodexStep =
   | { user: string }
@@ -1243,13 +1310,56 @@ function seedCodex(
     now - 2 * minute,
     4_000,
   );
+
+  writeCodexSession(
+    codexDir,
+    northstar,
+    SESSIONS.exportDialog.id,
+    [
+      {
+        user: "Build the order export dialog: date range, CSV download and a progress state. It calls GET /v1/orders/export.",
+      },
+      { reasoning: "**Finding the existing dialog and form components**" },
+      {
+        shell: 'rg -n "Dialog" src/components --files-with-matches',
+        output: "src/components/Dialog.tsx\nsrc/components/ConfirmDialog.tsx",
+      },
+      {
+        say: "I'll build it on the shared `Dialog` and `@northstar/forms`, then stream the download so the progress bar is real.",
+      },
+    ],
+    now - 3.5 * minute,
+    5_000,
+  );
+
+  writeCodexSession(
+    codexDir,
+    repos["acme-api"],
+    SESSIONS.exportReview.id,
+    [
+      {
+        user: "Review the query plan for the order export. Check the index, the cursor and memory use on a large account.",
+      },
+      {
+        shell: "psql -f explain-export.sql",
+        output:
+          "Index Scan using orders_customer_created_idx on orders\n  Index Cond: (customer_id = $1)\nExecution Time: 41.8 ms",
+      },
+      {
+        say: "The export uses `orders_customer_created_idx`, reads through a cursor in batches of 500, and stays under **40 MB** on the largest account. No changes needed.",
+        final: true,
+      },
+    ],
+    now - 5 * minute,
+    6_000,
+  );
 }
 
 // ---------------------------------------------------------------------------
 // Antigravity transcripts
 // ---------------------------------------------------------------------------
 
-const ANTIGRAVITY_MODEL = "gemini-3.8-flash";
+export const ANTIGRAVITY_MODEL = "gemini-4-neon";
 const STEP_TYPES = { USER_INPUT: 14, PLANNER_RESPONSE: 15, GENERIC: 132 };
 
 type AntigravityStep =
@@ -1370,8 +1480,8 @@ if (process.argv.includes("--version")) { console.log("1.5.14"); process.exit(0)
 const readline = require("node:readline");
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
 const models = [
-  { modelId: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
-  { modelId: "gemini-3.1-pro", name: "Gemini 3.1 Pro" },
+  { modelId: "gemini-4-neon", name: "Gemini 4 Neon" },
+  { modelId: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
 ];
 const setup = {
   models: { currentModelId: models[0].modelId, availableModels: models },
@@ -1401,6 +1511,59 @@ if (hit && !navigator.onLine) {
 \`\`\`
 
 All 11 image tests pass.`;
+
+/**
+ * A supervisor that hands work to other providers with the bundled `ya-v0`
+ * command, then hears from Yep Anywhere when a worker reports completion.
+ */
+function supervisorTranscript(): AntigravityStep[] {
+  const launch = (
+    worker: (typeof BOSS_WORKERS)[number],
+    model: string,
+    cwd: string,
+    receipt: string,
+  ) => ({
+    name: "run_command",
+    args: {
+      CommandLine: `ya-v0 new --model ${model} --cwd ${cwd} --title "${SESSIONS[worker].title}" --detach`,
+    },
+    output: `session=${SESSIONS[worker].id} receipt=${receipt}`,
+  });
+  return [
+    {
+      user: "Ship CSV order exports: the API endpoint, the dashboard dialog and a review. Use Opus for the API and Codex for the rest.",
+    },
+    {
+      thinking: "Give each part to its own session.",
+      calls: [
+        launch("exportApi", "opus", "~/code/acme-api", "rcp_7f21"),
+        launch("exportDialog", "sol", "~/code/northstar-web", "rcp_7f22"),
+        launch("exportReview", "sol", "~/code/acme-api", "rcp_7f23"),
+      ],
+    },
+    {
+      reply:
+        "Three sessions are running. I'll check their results as they report back.",
+    },
+    {
+      user: wrapProjectBossNote(
+        `${PROJECT_BOSS_NEWS_TEXT}\n- ${SESSIONS.exportReview.title} (session ${SESSIONS.exportReview.id}, codex, idle): Task complete now — The export uses the index and stays under 40 MB.`,
+        PROJECT_BOSS_NEWS_TEXT,
+      ),
+    },
+    {
+      reply: `The query plan is approved. Two sessions are still working:
+
+| Session | Agent | Status |
+| --- | --- | --- |
+| ${SESSIONS.exportApi.title} | Claude Opus 5.6 | Writing the streaming route |
+| ${SESSIONS.exportDialog.title} | Codex GPT-6.2 Sol | Wiring up download progress |
+| ${SESSIONS.exportReview.title} | Codex GPT-6.2 Sol | **Done**, no changes needed |
+
+Nothing needs you right now.`,
+    },
+  ];
+}
 
 /** `agy`'s summaries index: each conversation's workspace, title and activity. */
 function writeSummaries(
@@ -1489,6 +1652,13 @@ function seedAntigravity(
     ],
     now - 18 * minute,
   );
+  const supervisorSteps = supervisorTranscript();
+  const supervisorAt = writeAntigravitySession(
+    store,
+    SESSIONS.supervisor.id,
+    supervisorSteps,
+    now - 1.5 * minute,
+  );
   const releaseChecklistAt = writeAntigravitySession(
     store,
     SESSIONS.releaseChecklist.id,
@@ -1502,6 +1672,13 @@ function seedAntigravity(
     now - 3 * 60 * minute,
   );
   writeSummaries(store, [
+    {
+      id: SESSIONS.supervisor.id,
+      cwd: repos["acme-api"],
+      title: SESSIONS.supervisor.title,
+      stepCount: supervisorSteps.length,
+      at: supervisorAt,
+    },
     {
       id: SESSIONS.imageCache.id,
       cwd: mobile,
