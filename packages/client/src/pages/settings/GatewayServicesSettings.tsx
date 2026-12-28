@@ -396,6 +396,8 @@ export function GatewayServicesSettings({
           services: accepted.gatewayServices ?? [],
           defaultId: accepted.defaultGatewayServiceId,
         });
+        // The save is done; reloading providers can take many seconds more.
+        setIsSaving(false);
         try {
           await reloadProviders();
         } catch {
