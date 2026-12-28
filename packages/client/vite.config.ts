@@ -59,6 +59,8 @@ export default defineConfig(({ command }) => ({
           "react-runtime": ["react", "react-dom/client"],
           "react-router": ["react-router-dom"],
           katex: ["katex"],
+          zod: ["zod"],
+          "i18n-en": [resolve(__dirname, "src/i18n/en.json")],
         },
       },
     },

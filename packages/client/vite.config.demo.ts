@@ -78,6 +78,8 @@ export default defineConfig(({ command }) => ({
           if (/[\\/]node_modules[\\/]react-router(?:-dom)?[\\/]/.test(id))
             return "react-router";
           if (/[\\/]node_modules[\\/]katex[\\/]/.test(id)) return "katex";
+          if (/[\\/]node_modules[\\/]zod[\\/]/.test(id)) return "zod";
+          if (id.endsWith("/src/i18n/en.json")) return "i18n-en";
           // Queries import the summary store lazily; it needs its own chunk for
           // that import to stay lazy, as the hosted entry's graph gives it.
           if (id.endsWith("/src/lib/clientSummaryStore.ts"))
