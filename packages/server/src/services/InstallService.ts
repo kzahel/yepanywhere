@@ -11,6 +11,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ProviderName } from "@yep-anywhere/shared";
 import {
+  PROVIDER_CATALOG_FAMILIES,
   type ProviderCatalogFamily,
   normalizeProviderCatalogFamilies,
   providerCatalogFamily,
@@ -35,18 +36,19 @@ const CURRENT_VERSION = 2;
 export interface InstallServiceOptions {
   /** Directory to store install state (defaults to ~/.yep-anywhere) */
   dataDir?: string;
-  discoverCopilotSessions?: boolean;
+  /** Auto-discover sessions across all supported provider catalog families. */
+  discoverExternalSessions?: boolean;
 }
 
 export class InstallService {
   private state: InstallState | null = null;
   private dataDir: string;
   private filePath: string;
-  private readonly discoverCopilotSessions: boolean;
+  private readonly discoverExternalSessions: boolean;
   private mutationTail: Promise<void> = Promise.resolve();
 
   constructor(options: InstallServiceOptions = {}) {
-    this.discoverCopilotSessions = options.discoverCopilotSessions ?? false;
+    this.discoverExternalSessions = options.discoverExternalSessions ?? false;
     this.dataDir =
       options.dataDir ??
       path.join(
@@ -173,10 +175,10 @@ export class InstallService {
         "InstallService not initialized. Call initialize() first.",
       );
     }
-    const families = this.state.catalogFamilies.filter(
-      (family) => family !== "copilot",
-    );
-    return this.discoverCopilotSessions ? [...families, "copilot"] : families;
+    if (this.discoverExternalSessions) {
+      return [...PROVIDER_CATALOG_FAMILIES];
+    }
+    return this.state.catalogFamilies.filter((family) => family !== "copilot");
   }
 
   needsCatalogMetadataMigration(): boolean {

@@ -1,6 +1,6 @@
 import type { ProviderName } from "@yep-anywhere/shared";
 
-const PROVIDER_CATALOG_FAMILIES = [
+export const PROVIDER_CATALOG_FAMILIES = [
   "claude",
   "codex",
   "grok",

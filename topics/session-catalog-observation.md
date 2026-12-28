@@ -671,7 +671,13 @@ Make a continuing effort to keep the catalog fresh:
   uncertainty; and
 - client interest promotes exact rows and projections for prompt refresh.
 
-Provider storage observation is install-eligible, not directory-discovered.
+With default external-session discovery enabled (`YEP_EXTERNAL_SESSIONS` not
+`"false"`), all supported provider catalog families are eligible automatically
+so fresh installations and users running provider CLIs outside YA discover
+existing sessions without first launching a session through YA or patching
+`install.json`. When `YEP_EXTERNAL_SESSIONS=false` (such as the isolated
+Android host), provider storage observation stays restricted to
+install-eligible families recorded in `install.json` (excluding `copilot`).
 Runtime aliases that share one native store collapse to one durable catalog
 family. Migration uses existing YA session metadata only and performs no native
 store probe. A durable completion marker makes that metadata pass a one-time
@@ -682,7 +688,8 @@ untracked success. Repeated writes of an unchanged provider or catalog family
 are no-ops.
 
 Native file watchers use the same gate. The listener binds before eligible
-watcher activation is queued, never-used families receive no directory
+watcher activation is queued, absent native directories start no watcher,
+ineligible families (when external discovery is disabled) receive no directory
 existence check, and families with no file-watcher adapter receive no probe.
 The one registry staggers eligible watcher attachment after listener readiness
 and owns shutdown teardown. Each attached watcher takes its initial
@@ -1127,9 +1134,12 @@ relocated session visibly grouped under its former project.
   sweeping unrelated session logs or manufacturing a session-id join.
 - Server restart serves the last durable generation, then repairs changed or
   uncertain shards asynchronously without blocking the first list response.
-- A never-used provider with an existing native directory receives zero
-  directory probes or watcher starts; eligible watcher attachment and baseline
-  work begin only after the server listener is ready.
+- A fresh install with default external-session discovery enabled discovers
+  pre-existing supported provider sessions in retained collections even after
+  empty metadata migration leaves `install.json`'s `catalogFamilies` empty;
+  when `YEP_EXTERNAL_SESSIONS=false`, never-used families remain excluded and
+  receive zero directory probes or watcher starts. Eligible watcher attachment
+  and baseline work begin only after the server listener is ready.
 - Missing-filename and periodic rescans never recurse synchronously, overlapping
   rescans produce at most one trailing pass, and a stop during a scan publishes
   neither events nor completed-scan metrics.

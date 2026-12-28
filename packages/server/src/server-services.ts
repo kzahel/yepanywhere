@@ -133,7 +133,7 @@ export async function createServerServices(config: Config, eventBus: EventBus) {
   });
   const installService = new InstallService({
     dataDir: config.dataDir,
-    discoverCopilotSessions: config.externalSessionsEnabled !== false,
+    discoverExternalSessions: config.externalSessionsEnabled !== false,
   });
   const relayClientService = new RelayClientService();
   const relaySpeechClientService = new RelayClientService();

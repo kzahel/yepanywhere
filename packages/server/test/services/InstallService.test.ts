@@ -279,6 +279,34 @@ describe("InstallService", () => {
           .catalogFamilies,
       ).toEqual(["codex"]);
     });
+
+    it("enables all supported provider catalog families when external session discovery is enabled", async () => {
+      const autoService = new InstallService({
+        dataDir: testDir,
+        discoverExternalSessions: true,
+      });
+      await autoService.initialize();
+      await autoService.completeCatalogMetadataMigration([]);
+
+      expect(autoService.needsCatalogMetadataMigration()).toBe(false);
+      expect(autoService.getCatalogFamilies()).toEqual([
+        "claude",
+        "codex",
+        "grok",
+        "opencode",
+        "pi",
+        "antigravity",
+        "copilot",
+      ]);
+
+      // Persisted install ledger stays accurate when external discovery is off.
+      const restricted = new InstallService({
+        dataDir: testDir,
+        discoverExternalSessions: false,
+      });
+      await restricted.initialize();
+      expect(restricted.getCatalogFamilies()).toEqual([]);
+    });
   });
 
   describe("getInstallId", () => {

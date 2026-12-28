@@ -22,6 +22,7 @@ import {
   type ProviderChildSessionSummary,
 } from "@yep-anywhere/shared";
 import { DiscoverySqliteService } from "../../src/storage/discovery-sqlite.js";
+import { InstallService } from "../../src/services/InstallService.js";
 import { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
 import { ProviderChildRelationshipService } from "../../src/sessions/ProviderChildRelationshipService.js";
 import { afterEach, expect, it, vi } from "vitest";
@@ -1600,4 +1601,162 @@ it("keeps complete previous input for unmarked legacy adapter factories", async 
     "b",
   ]);
   expect((await collections.read()).rows).toHaveLength(2);
+});
+
+it("discovers pre-existing provider sessions on a fresh install when external discovery is enabled", async () => {
+  dataDir = await mkdtemp(join(tmpdir(), "retained-fresh-install-"));
+  const projectPath = join(dataDir, "workspace");
+  const claudeProjectsDir = join(dataDir, "claude-projects");
+  const claudeStoreDir = join(
+    claudeProjectsDir,
+    projectPath.replaceAll("/", "-").replaceAll("\\", "-"),
+  );
+  const codexSessionsDir = join(dataDir, "codex-sessions");
+  const codexBucketDir = join(codexSessionsDir, "2026", "12", "28");
+  await mkdir(projectPath, { recursive: true });
+  await mkdir(claudeStoreDir, { recursive: true });
+  await mkdir(codexBucketDir, { recursive: true });
+
+  const now = new Date().toISOString();
+  const claudeId = "11111111-1111-4111-8111-111111111111";
+  await writeFile(
+    join(claudeStoreDir, `${claudeId}.jsonl`),
+    `${[
+      JSON.stringify({
+        type: "user",
+        uuid: "u1",
+        sessionId: claudeId,
+        cwd: projectPath,
+        timestamp: now,
+        message: { role: "user", content: "Existing Claude session" },
+      }),
+      JSON.stringify({
+        type: "assistant",
+        uuid: "a1",
+        parentUuid: "u1",
+        sessionId: claudeId,
+        cwd: projectPath,
+        timestamp: now,
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "Reply" }],
+        },
+      }),
+    ].join("\n")}\n`,
+  );
+
+  const codexId = "019b6588-0000-7000-8000-000000000001";
+  await writeFile(
+    join(codexBucketDir, `rollout-2026-12-28T10-00-00-${codexId}.jsonl`),
+    `${[
+      JSON.stringify({
+        timestamp: now,
+        type: "session_meta",
+        payload: {
+          id: codexId,
+          timestamp: now,
+          cwd: projectPath,
+          originator: "codex_cli_rs",
+          cli_version: "0.1.0",
+        },
+      }),
+      JSON.stringify({
+        timestamp: now,
+        type: "event_msg",
+        payload: {
+          type: "user_message",
+          message: "Existing Codex session",
+        },
+      }),
+    ].join("\n")}\n`,
+  );
+
+  const installDataDir = join(dataDir, "ya-data");
+  const install = new InstallService({
+    dataDir: installDataDir,
+    discoverExternalSessions: true,
+  });
+  await install.initialize();
+  await install.completeCatalogMetadataMigration([]);
+
+  const scanner = new ProjectScanner({
+    projectsDir: claudeProjectsDir,
+    codexSessionsDir,
+  });
+  const makeCollections = (
+    subDir: string,
+    getCatalogFamilies: () => readonly (
+      | "claude"
+      | "codex"
+      | "grok"
+      | "opencode"
+      | "pi"
+      | "antigravity"
+      | "copilot"
+    )[],
+  ) =>
+    new RetainedSessionCollections({
+      dataDir: subDir,
+      database: openTestDiscoveryDatabase(subDir),
+      eventBus: new EventBus(),
+      adapters: createCollectionCatalogAdapters({
+        scanner,
+        readerFactory: (project) =>
+          new ClaudeSessionReader({ sessionDir: project.sessionDir }),
+        codexSessionsDir,
+        codexReaderFactory: (path) =>
+          new CodexSessionReader({
+            sessionsDir: codexSessionsDir,
+            projectPath: path,
+          }),
+        grokSessionsDir: join(dataDir, "absent-grok"),
+        piSessionsDir: join(dataDir, "absent-pi"),
+        antigravitySessionsDir: join(dataDir, "absent-antigravity"),
+        copilotSessionsDir: join(dataDir, "absent-copilot"),
+        openCodeStorageDir: join(dataDir, "absent-opencode-storage"),
+        openCodeDatabasePath: join(dataDir, "absent-opencode", "opencode.db"),
+        getCatalogFamilies,
+      }),
+    });
+
+  const autoDir = join(dataDir, "catalog-auto");
+  await mkdir(autoDir, { recursive: true });
+  collections = makeCollections(autoDir, () => install.getCatalogFamilies());
+  await collections.refresh();
+
+  const routes = createGlobalSessionsRoutes({
+    scanner,
+    readerFactory: (project) =>
+      new ClaudeSessionReader({ sessionDir: project.sessionDir }),
+    retainedCollections: collections,
+  });
+  const list: GlobalSessionsResponse = await (
+    await routes.request("/?summaryMode=retained")
+  ).json();
+  expect(list.catalog?.complete).toBe(true);
+  expect(new Set(list.sessions.map((session) => session.provider))).toEqual(
+    new Set(["claude", "codex"]),
+  );
+  expect(new Set(list.sessions.map((session) => session.id))).toEqual(
+    new Set([claudeId, codexId]),
+  );
+
+  // Disabling external session discovery keeps the fresh install restricted to
+  // recorded families until a provider is used in YA.
+  const restrictedInstall = new InstallService({
+    dataDir: installDataDir,
+    discoverExternalSessions: false,
+  });
+  await restrictedInstall.initialize();
+  const restrictedDir = join(dataDir, "catalog-restricted");
+  await mkdir(restrictedDir, { recursive: true });
+  const restrictedCollections = makeCollections(restrictedDir, () =>
+    restrictedInstall.getCatalogFamilies(),
+  );
+  try {
+    await restrictedCollections.refresh();
+    expect((await restrictedCollections.read()).rows).toEqual([]);
+  } finally {
+    await restrictedCollections.dispose();
+  }
 });
