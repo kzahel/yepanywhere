@@ -163,6 +163,7 @@ jobs:
           test/scripts/dev-reload-portable.test.mjs
           test/scripts/provider-host-ownership.test.mjs
           test/scripts/provider-host-system.test.mjs
+          test/scripts/windows-conpty-provider-host.test.mjs
           test/scripts/e2e-host-launch.test.ts
           test/scripts/e2e-offline-runtime.test.ts
           test/sdk/providers/provider-runtime-host.test.ts
