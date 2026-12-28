@@ -110,15 +110,20 @@ describe("server admin routes", () => {
     vi.useFakeTimers();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const exit = vi.fn();
+    const cleanupStarted = Promise.withResolvers<void>();
 
     const restart = triggerServerRestart({
-      beforeRestart: () => new Promise(() => {}),
+      beforeRestart: () => {
+        cleanupStarted.resolve();
+        return new Promise(() => {});
+      },
       beforeRestartTimeoutMs: 5,
       exit,
       exitDelayMs: 10,
       requestWrapperReload: async () => false,
     });
 
+    await cleanupStarted.promise;
     await vi.advanceTimersByTimeAsync(5);
     await restart;
 
