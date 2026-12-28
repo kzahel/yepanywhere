@@ -311,7 +311,7 @@ GROK_SESSIONS_DIR="$UI_DIR/stores/grok" \
 PI_SESSIONS_DIR="$UI_DIR/stores/pi" \
 COPILOT_SESSIONS_DIR="$UI_DIR/stores/copilot" \
 ANTIGRAVITY_SESSIONS_DIR="$UI_DIR/stores/antigravity-cli/conversations" \
-OPENCODE_STORAGE_DIR="$UI_DIR/stores/opencode-legacy" \
+OPENCODE_STORAGE_DIR="$UI_DIR/stores/opencode/storage" \
 XDG_DATA_HOME="$UI_DIR/stores/data" \
 ```
 

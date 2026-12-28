@@ -1,6 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { basename, dirname, join, relative, isAbsolute } from "node:path";
 import { parseNativeSessionId } from "@yep-anywhere/shared";
+import { SqliteStatementCeilingError } from "../../storage/sqlite.js";
 import type { ProjectScanner } from "../../projects/scanner.js";
 import type { Project } from "../../supervisor/types.js";
 import { createCodexRolloutPathMapper } from "../codex-thread-index.js";
@@ -332,39 +333,105 @@ async function refreshChangedRows(
     if (refreshed) rows.push(refreshed);
     return true;
   };
+  const failedStores = new Map<
+    string,
+    {
+      catalogFamily: ProviderCatalogFamily;
+      storeKey: string;
+      error: unknown;
+    }
+  >();
+  const storeId = (
+    row: Pick<SessionCatalogRow, "catalogFamily" | "storeKey">,
+  ) => JSON.stringify([row.catalogFamily, row.storeKey]);
+  const isFatal = (error: unknown) =>
+    signal.aborted ||
+    error instanceof SqliteStatementCeilingError ||
+    (error instanceof Error && error.name === "AbortError");
+  const recordStoreFailure = (
+    row: Pick<SessionCatalogRow, "catalogFamily" | "storeKey">,
+    error: unknown,
+  ) => {
+    const key = storeId(row);
+    if (!failedStores.has(key)) {
+      failedStores.set(key, {
+        catalogFamily: row.catalogFamily,
+        storeKey: row.storeKey,
+        error,
+      });
+    }
+  };
   for (const row of previousRows) {
     signal.throwIfAborted();
     if (row.location.kind !== "file" || !changedPaths.has(row.location.path)) {
       if (!lookup) rows.push(row);
       continue;
     }
-    await reread(
-      row,
-      { sessionId: row.sessionId, filePath: row.location.path },
-      row,
-    );
+    if (failedStores.has(storeId(row))) continue;
+    try {
+      await reread(
+        row,
+        { sessionId: row.sessionId, filePath: row.location.path },
+        row,
+      );
+    } catch (error) {
+      if (isFatal(error)) throw error;
+      recordStoreFailure(row, error);
+    }
   }
   for (const file of added) {
     signal.throwIfAborted();
-    if (!(await reread(file.projectRow, file, undefined, file.initialStat)))
-      return undefined;
+    if (failedStores.has(storeId(file.projectRow))) continue;
+    try {
+      if (!(await reread(file.projectRow, file, undefined, file.initialStat)))
+        return undefined;
+    } catch (error) {
+      if (isFatal(error)) throw error;
+      recordStoreFailure(file.projectRow, error);
+    }
   }
-  if (!lookup) return catalogAdaptersForRows(rows, sources);
-  const adapters = catalogAdaptersForRows(rows, previousRows);
-  const kept = new Set(rows.map(sessionCatalogRowKey));
-  return adapters.map((adapter) => ({
-    ...adapter,
-    scan: async (context) => ({
-      ...(await adapter.scan(context)),
-      partial: true,
-      removed: previousRows.filter(
-        (row) =>
-          row.catalogFamily === adapter.catalogFamily &&
-          row.storeKey === adapter.storeKey &&
-          !kept.has(sessionCatalogRowKey(row)),
-      ),
-    }),
+  const failingAdapters: NativeSessionCatalogAdapter[] = [
+    ...failedStores.values(),
+  ].map(({ catalogFamily, storeKey, error }) => ({
+    catalogFamily,
+    storeKey,
+    scan: async () => {
+      throw error;
+    },
   }));
+  const healthyRows = failedStores.size
+    ? rows.filter((row) => !failedStores.has(storeId(row)))
+    : rows;
+  if (!lookup) {
+    const healthySources = failedStores.size
+      ? sources.filter((source) => !failedStores.has(storeId(source)))
+      : sources;
+    return [
+      ...catalogAdaptersForRows(healthyRows, healthySources),
+      ...failingAdapters,
+    ];
+  }
+  const healthyPrevious = failedStores.size
+    ? previousRows.filter((row) => !failedStores.has(storeId(row)))
+    : previousRows;
+  const adapters = catalogAdaptersForRows(healthyRows, healthyPrevious);
+  const kept = new Set(healthyRows.map(sessionCatalogRowKey));
+  const healthyAdapters: NativeSessionCatalogAdapter[] = adapters.map(
+    (adapter) => ({
+      ...adapter,
+      scan: async (context) => ({
+        ...(await adapter.scan(context)),
+        partial: true,
+        removed: healthyPrevious.filter(
+          (row) =>
+            row.catalogFamily === adapter.catalogFamily &&
+            row.storeKey === adapter.storeKey &&
+            !kept.has(sessionCatalogRowKey(row)),
+        ),
+      }),
+    }),
+  );
+  return [...healthyAdapters, ...failingAdapters];
 }
 
 /** Whether any folder above this path is a store `storeProject` knows. */

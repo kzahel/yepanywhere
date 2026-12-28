@@ -39,7 +39,9 @@ import {
   antigravityRoutedSessionsDir,
   antigravityRuntimeStoreDir,
   antigravitySessionsDir,
+  explicitAntigravitySessionsDir,
   findAntigravityRuntime,
+  pinAntigravityLaunchToScope,
   resolveAntigravityRuntime,
   type AntigravityUpdate,
 } from "./antigravity-runtime.js";
@@ -201,11 +203,12 @@ export class AntigravityProvider implements AgentProvider {
   getModelCatalogCacheKey(): string {
     const command = resolveAntigravityRuntime()?.command;
     if (!command) return "none";
+    const explicit = explicitAntigravitySessionsDir() ?? "";
     try {
       const { ino, size, mtimeMs, ctimeMs } = statSync(command);
-      return JSON.stringify([command, ino, size, mtimeMs, ctimeMs]);
+      return JSON.stringify([command, explicit, ino, size, mtimeMs, ctimeMs]);
     } catch {
-      return JSON.stringify([command]);
+      return JSON.stringify([command, explicit]);
     }
   }
 
@@ -304,8 +307,20 @@ export class AntigravityProvider implements AgentProvider {
       const command = await findAntigravityRuntime();
       if (!command)
         throw new Error("Install Google's Antigravity CLI (agy) first");
-      probeSessionsDir = antigravityRuntimeStoreDir(command);
-      await runtime.connect(command.command, cwd, command.args);
+      const explicit = explicitAntigravitySessionsDir();
+      probeSessionsDir = explicit ?? antigravityRuntimeStoreDir(command);
+      let probeArgs = command.args;
+      let probeEnv: Record<string, string | undefined> | undefined;
+      if (explicit) {
+        const pinned = pinAntigravityLaunchToScope(command, explicit);
+        if (!pinned)
+          throw new Error(
+            `ANTIGRAVITY_SESSIONS_DIR must end in antigravity-cli/conversations: ${explicit}`,
+          );
+        probeArgs = pinned.args;
+        probeEnv = pinned.env;
+      }
+      await runtime.connect(command.command, cwd, probeArgs, probeEnv);
       const setup = await runtime.openSession("session/new", {
         cwd,
         mcpServers: [],

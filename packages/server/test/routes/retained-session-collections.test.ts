@@ -1953,3 +1953,99 @@ it("lists healthy sessions beside a store it cannot read, and keeps that store's
     await scanner.dispose();
   }
 });
+
+it("publishes healthy native-store updates in a scoped batch when a changed file store fails", async () => {
+  dataDir = await mkdtemp(join(tmpdir(), "retained-scoped-isolation-"));
+  const projectPath = join(dataDir, "workspace");
+  const claudeProjectsDir = join(dataDir, "claude-projects");
+  const claudeStoreDir = join(
+    claudeProjectsDir,
+    projectPath.replaceAll("/", "-").replaceAll("\\", "-"),
+  );
+  const piSessionsDir = join(dataDir, "pi-sessions");
+  const piProjectDir = join(piSessionsDir, "--workspace--");
+  await mkdir(projectPath, { recursive: true });
+  await mkdir(claudeStoreDir, { recursive: true });
+  await mkdir(piProjectDir, { recursive: true });
+
+  const now = new Date().toISOString();
+  const claudeId = "33333333-3333-4333-8333-333333333333";
+  const claudeFile = join(claudeStoreDir, `${claudeId}.jsonl`);
+  await writeFile(
+    claudeFile,
+    `${JSON.stringify({
+      type: "user",
+      uuid: "u1",
+      sessionId: claudeId,
+      cwd: projectPath,
+      timestamp: now,
+      message: { role: "user", content: "Healthy Claude before failure" },
+    })}\n`,
+  );
+
+  const piId = "pi-session-1";
+  const piFile = join(piProjectDir, `2026-12-28T10-00-00-000Z_${piId}.jsonl`);
+  await writeFile(
+    piFile,
+    `${JSON.stringify({
+      type: "session",
+      id: piId,
+      timestamp: "2026-12-28T10:00:00.000Z",
+      cwd: projectPath,
+    })}\n`,
+  );
+
+  const scanner = new ProjectScanner({ projectsDir: claudeProjectsDir });
+  const catalogDir = join(dataDir, "catalog");
+  await mkdir(catalogDir, { recursive: true });
+  try {
+    collections = new RetainedSessionCollections({
+      dataDir: catalogDir,
+      database: openTestDiscoveryDatabase(catalogDir),
+      eventBus: new EventBus(),
+      adapters: createCollectionCatalogAdapters({
+        scanner,
+        readerFactory: (project) =>
+          new ClaudeSessionReader({
+            sessionDir: project.sessionDir,
+          }),
+        piSessionsDir,
+        getCatalogFamilies: () => ["claude", "pi"],
+      }),
+    });
+    await collections.refresh();
+    expect(
+      new Set((await collections.read()).rows.map((row) => row.sessionId)),
+    ).toEqual(new Set([claudeId, piId]));
+
+    // Trigger a mixed scoped batch: Claude file reread fails with EACCES while
+    // a new Pi session arrives in the same batch.
+    await chmod(claudeFile, 0o000);
+    const piId2 = "pi-session-2";
+    const piFile2 = join(
+      piProjectDir,
+      `2026-12-28T10-05-00-000Z_${piId2}.jsonl`,
+    );
+    await writeFile(
+      piFile2,
+      `${JSON.stringify({
+        type: "session",
+        id: piId2,
+        timestamp: "2026-12-28T10:05:00.000Z",
+        cwd: projectPath,
+      })}\n`,
+    );
+    collections.invalidate(claudeFile);
+    collections.invalidate(piFile2);
+    await collections.refresh();
+
+    const snapshot = await collections.read();
+    expect(new Set(snapshot.rows.map((row) => row.sessionId))).toEqual(
+      new Set([claudeId, piId, piId2]),
+    );
+    expect(snapshot.catalog.refreshError).toContain("claude:");
+  } finally {
+    await chmod(claudeFile, 0o644).catch(() => {});
+    await scanner.dispose();
+  }
+});

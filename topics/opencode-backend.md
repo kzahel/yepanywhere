@@ -460,7 +460,8 @@ history and is never written, checkpointed or migrated by YA.
 id and canonical backend data directory. DB addresses use the parent of
 `opencode.db`, including DB-only installations without `storage/`; legacy JSON
 addresses use the parent of `storage/`. These can differ when XDG changes the
-DB location; `OPENCODE_STORAGE_DIR` moves the legacy tree, for isolated runs.
+DB location; `OPENCODE_STORAGE_DIR` moves the legacy tree for isolated runs
+(keep its basename `storage` so bound legacy reads reconstruct `<scope>/storage`).
 History and child reads for a stored YA identity use only that address and
 original project, then return the public YA id. A provider-looking id in a URL
 cannot become an alias for another public session. Missing bound history does

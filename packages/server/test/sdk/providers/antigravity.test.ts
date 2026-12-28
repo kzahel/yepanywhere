@@ -328,6 +328,19 @@ describe("Antigravity native process boundary", () => {
       error: expect.stringContaining("original native store"),
     });
     expect(await nativeCalls()).toHaveLength(launches);
+
+    // Model probes honor the same ANTIGRAVITY_SESSIONS_DIR pinning.
+    vi.stubEnv("ANTIGRAVITY_SESSIONS_DIR", join(named, "conversations"));
+    const provider = new AntigravityProvider();
+    await provider.getAvailableModels({ forceRefresh: true });
+    expect(provider.getModelCatalogStatus()?.source).toBe("live");
+    expect(existsSync(join(store, brainLog))).toBe(false);
+
+    const beforeInvalidProbe = (await nativeCalls()).length;
+    vi.stubEnv("ANTIGRAVITY_SESSIONS_DIR", join(directory, "elsewhere"));
+    await provider.getAvailableModels({ forceRefresh: true });
+    expect(provider.getModelCatalogStatus()?.source).toBe("fallback");
+    expect(await nativeCalls()).toHaveLength(beforeInvalidProbe);
   });
 
   it("does not report a stalled backend as signed out", async () => {

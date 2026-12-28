@@ -892,7 +892,7 @@ export async function startServer({
     LOG_TO_FILE: "false",
     MAINTENANCE_PORT: String(port + 1),
     NO_BACKEND_RELOAD: "true",
-    OPENCODE_STORAGE_DIR: path.join(root, "empty-opencode"),
+    OPENCODE_STORAGE_DIR: path.join(root, "empty-opencode", "storage"),
     PI_SESSIONS_DIR: path.join(root, "empty-pi"),
     PORT: String(port),
     PERF_RUN_ID: runMarker,
