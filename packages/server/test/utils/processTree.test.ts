@@ -1,7 +1,9 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getLogger } from "../../src/logging/logger.js";
 import {
+  forceWindowsProcessTree,
   processTreeSpawnOptions,
   signalProcessTree,
   stopProcessTree,
@@ -42,6 +44,8 @@ describe("process trees", () => {
   afterEach(() => {
     if (helperPid && isRunning(helperPid)) process.kill(helperPid, "SIGKILL");
     helperPid = undefined;
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
   });
 
   async function start(rest: string, helper = ""): Promise<ChildProcess> {
@@ -85,6 +89,44 @@ describe("process trees", () => {
       await vi.waitFor(() => expect(isRunning(helperPid!)).toBe(false));
     },
   );
+
+  describe.runIf(process.platform === "win32")("on Windows", () => {
+    /** Records tree-kill warnings and runs `onFailure` as each is logged. */
+    function treeKillFailures(onFailure?: () => void) {
+      const failures: { next: string; error: string }[] = [];
+      vi.spyOn(getLogger(), "warn").mockImplementation((fields: unknown) => {
+        failures.push(fields as { next: string; error: string });
+        onFailure?.();
+      });
+      return failures;
+    }
+
+    it("retries a failed tree kill and still reaches the helper", async () => {
+      const child = await start(IDLE);
+      const exited = once(child, "exit");
+      // The first taskkill cannot start; the retry uses the real one.
+      vi.stubEnv("SystemRoot", "C:\\ya-missing-windows");
+      const failures = treeKillFailures(() => vi.unstubAllEnvs());
+      signalProcessTree(child, "SIGKILL");
+      await exited;
+      await vi.waitFor(() => expect(isRunning(helperPid!)).toBe(false));
+      expect(failures).toMatchObject([{ next: "retry" }]);
+    });
+
+    it("kills the command and logs when taskkill runs out of time", async () => {
+      const child = await start(IDLE);
+      const exited = once(child, "exit");
+      const failures = treeKillFailures();
+      await forceWindowsProcessTree(child, 1);
+      await exited;
+      expect(failures).toMatchObject([
+        {
+          next: "kill-command-only",
+          error: expect.stringContaining("did not finish within"),
+        },
+      ]);
+    });
+  });
 
   it("does not signal the pid of a command that already exited", async () => {
     const child = await start("process.exit(0)");

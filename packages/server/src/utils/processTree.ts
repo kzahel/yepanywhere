@@ -1,5 +1,6 @@
 import { type ChildProcess, execFile } from "node:child_process";
 import { join } from "node:path";
+import { getLogger } from "../logging/logger.js";
 import { stripYaControlPlaneCredentials } from "../sdk/providers/env-filter.js";
 
 /**
@@ -16,7 +17,15 @@ export const processTreeSpawnOptions = {
   detached: process.platform !== "win32",
 } as const;
 
+/**
+ * Loaded Windows hosts take seconds to start and run taskkill. Most provider
+ * stops begin one at once, so this stays under `PROCESS_ABORT_TIMEOUT_MS`
+ * (5 s) for the fallback to land before the stop is reported as failed.
+ */
 const TASKKILL_TIMEOUT_MS = 4000;
+const TASKKILL_RETRY_DELAY_MS = 100;
+/** With less time than this left, a second taskkill would only time out. */
+const TASKKILL_MIN_RETRY_MS = 500;
 
 export async function terminateWindowsProcessTree(
   child: ChildProcess,
@@ -54,6 +63,58 @@ export async function terminateWindowsProcessTree(
   });
 }
 
+const forcing = new WeakSet<ChildProcess>();
+
+/**
+ * Force a Windows command's tree to stop within about `timeoutMs`. Joins a
+ * stop already in flight, since a second taskkill would only add load. A quick
+ * failure is retried while the command still runs; after that only the command
+ * itself is killed, and its descendants may survive. Failures are logged,
+ * never thrown.
+ */
+export async function forceWindowsProcessTree(
+  child: ChildProcess,
+  timeoutMs = TASKKILL_TIMEOUT_MS,
+): Promise<void> {
+  if (!isChildRunning(child) || forcing.has(child)) return;
+  forcing.add(child);
+  const deadline = Date.now() + timeoutMs;
+  try {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await terminateWindowsProcessTree(child, deadline - Date.now());
+        return;
+      } catch (error) {
+        // taskkill also fails when the tree exits under it, and can report
+        // that before Node delivers the command's exit.
+        await new Promise((resolve) =>
+          setTimeout(resolve, TASKKILL_RETRY_DELAY_MS),
+        );
+        const running = isChildRunning(child);
+        const retry =
+          running &&
+          attempt === 1 &&
+          deadline - Date.now() >= TASKKILL_MIN_RETRY_MS;
+        getLogger().warn(
+          {
+            event: "windows_process_tree_kill_failed",
+            pid: child.pid,
+            attempt,
+            next: retry ? "retry" : running ? "kill-command-only" : "exited",
+            error: error instanceof Error ? error.message : String(error),
+          },
+          "Windows process tree kill failed; descendants may still be running",
+        );
+        if (retry) continue;
+        if (running) child.kill("SIGKILL");
+        return;
+      }
+    }
+  } finally {
+    forcing.delete(child);
+  }
+}
+
 /** Signal a command spawned with {@link processTreeSpawnOptions} and its descendants. */
 export function signalProcessTree(
   child: ChildProcess,
@@ -62,7 +123,7 @@ export function signalProcessTree(
   const pid = child.pid;
   if (!pid) return;
   if (process.platform === "win32") {
-    void terminateWindowsProcessTree(child).catch(() => child.kill("SIGKILL"));
+    void forceWindowsProcessTree(child);
     return;
   }
   try {

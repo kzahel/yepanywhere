@@ -30,6 +30,7 @@ import {
   type AgentctlSessionEnvBridge,
   createLaunchAgentctlSessionEnvBridge,
 } from "./agentctl-session-env.js";
+import { forceAbortedClaudeOnWindows } from "./claude-child-process.js";
 import { createClaudeSessionSpawn } from "./claude-child-spawn.js";
 import { normalizeClaudeContextUsage } from "./claude-context-breakdown.js";
 import { probeClaudeControlLiveness } from "./claude-control-liveness.js";
@@ -410,6 +411,7 @@ class ClaudeSession {
 
   private abort(): void {
     this.abortController.abort();
+    forceAbortedClaudeOnWindows(this.capturedProcess);
     this.agentctlSessionEnvBridge?.cleanup();
   }
 

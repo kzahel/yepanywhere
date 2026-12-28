@@ -280,7 +280,9 @@ The next message resumes the same transcript on the new account; only the
 prompt cache is lost. Claude accepts thinking signatures from another account
 on resume (tested 2026-11-08). Resuming a Codex transcript on another account
 has [not been verified live](../gaps/codex-account-switch-encrypted-history.md),
-nor has a Claude switch inside a tool loop. The page reloads after a switch. Remote
+nor has a Claude switch inside a tool loop. The page reloads after a switch.
+After a failed one it keeps the error on screen and re-reads the saved binding,
+because the new pin is already saved when the old process does not stop. Remote
 executors, project-write sandboxes and other providers are refused; limited
 users cannot reach the route. There is no automatic failover.
 

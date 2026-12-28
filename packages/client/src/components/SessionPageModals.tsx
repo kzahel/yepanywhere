@@ -4,7 +4,10 @@ import { getThinkingSetting } from "../hooks/useModelSettings";
 import { useI18n } from "../i18n";
 import { toBrowserAppHref } from "../lib/appHref";
 import { createSessionNavigationState } from "../lib/sessionNavigationState";
-import { canSwitchSessionRouterAccount } from "../lib/sessionRouterAccountSwitch";
+import {
+  canSwitchSessionRouterAccount,
+  refreshSessionRouterBinding,
+} from "../lib/sessionRouterAccountSwitch";
 import { LongContextEffortWarningModal } from "./LongContextEffortWarningModal";
 import { SessionRouterAccountPane } from "./SessionRouterAccountPane";
 import type { SessionModelPanelTab } from "./ModelSwitchModal";
@@ -89,6 +92,7 @@ export interface SessionPageModalsProps {
   status: ReturnType<typeof useSession>["status"];
   supportsProjectSettings: boolean;
   titleTooltip: string;
+  updateSession: ReturnType<typeof useSession>["updateSession"];
   versionInfo: ReturnType<typeof useVersion>["version"];
 }
 
@@ -140,6 +144,7 @@ export function SessionPageModals({
   status,
   supportsProjectSettings,
   titleTooltip,
+  updateSession,
   versionInfo,
 }: SessionPageModalsProps) {
   const { t } = useI18n();
@@ -233,6 +238,13 @@ export function SessionPageModals({
                   draftControlsRef.current?.flushDraft();
                   window.location.reload();
                 }}
+                onSwitchFailed={() =>
+                  void refreshSessionRouterBinding(
+                    projectId,
+                    actualSessionId,
+                    updateSession,
+                  )
+                }
               />
             ) : null
           }

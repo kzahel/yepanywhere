@@ -178,12 +178,19 @@ process tree with `taskkill`, with no grace period. OpenCode, Pi and Claude
 allow two seconds after SIGTERM. Closing a Codex app-server allows 1.5 seconds
 and resolves only when the group is gone.
 
+A `taskkill` that fails quickly is retried once while the CLI still runs. If
+that fails too, or `taskkill` runs out of time (four seconds by default), only
+the CLI itself is killed, so the stop completes but its descendants may
+survive. Each failure is logged as `windows_process_tree_kill_failed`. Codex
+app-servers and Antigravity instead make one attempt and check the exit
+themselves.
+
 Claude first gets time from the Agent SDK to exit once its input closes, and
 that time differs by platform. On POSIX the SDK waits two seconds, so a stuck
-Claude is forced about four seconds after an abort. On Windows it waits two
-seconds and then five more, so a stuck Claude is forced after about seven,
-later than the five seconds in which YA verifies a stop: that stop is reported
-as failed although the process ends shortly after.
+Claude is forced about four seconds after an abort. On Windows the SDK would
+wait about seven, longer than the five seconds in which YA verifies a stop. So
+when a session is aborted there, YA itself forces a Claude still running after
+1.5 seconds, and allows `taskkill` three.
 
 A Provider Host stops a session's CLI even when its worker dies first. Because
 the CLI does not share the worker's process group, OpenCode, Pi and Claude

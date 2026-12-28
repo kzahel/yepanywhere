@@ -70,6 +70,7 @@ export function SessionRouterAccountPane({
   launch,
   canSwitch: eligible,
   onSwitched,
+  onSwitchFailed,
 }: {
   sessionId: string;
   binding: RouterBinding | undefined;
@@ -77,6 +78,8 @@ export function SessionRouterAccountPane({
   launch: SessionRouterLaunch;
   canSwitch: boolean;
   onSwitched: () => void;
+  /** Re-read the saved binding: a failed switch may already have moved it. */
+  onSwitchFailed: () => void;
 }) {
   const { t } = useI18n();
   const { showToast } = useToastContext();
@@ -183,6 +186,7 @@ export function SessionRouterAccountPane({
       });
       setError(message);
       showToast(message, "error");
+      onSwitchFailed();
     } finally {
       switching.current = false;
       setBusy(false);

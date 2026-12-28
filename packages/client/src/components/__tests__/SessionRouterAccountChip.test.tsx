@@ -13,8 +13,12 @@ import {
   encodeCapabilityIds,
   SERVER_CAPABILITIES,
 } from "@yep-anywhere/shared";
-import { canSwitchSessionRouterAccount } from "../../lib/sessionRouterAccountSwitch";
-import type { ReactNode } from "react";
+import {
+  canSwitchSessionRouterAccount,
+  refreshSessionRouterBinding,
+} from "../../lib/sessionRouterAccountSwitch";
+import { type ReactNode, useState } from "react";
+import type { SessionMetadata } from "../../types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionRouterAccountPane } from "../SessionRouterAccountPane";
 import { SessionRouterAccountChip } from "../SessionRouterAccountChip";
@@ -34,8 +38,9 @@ const OPUS = {
 const NEON = { ...OPUS, id: "gemini-4-neon", name: "Gemini 4 Neon" };
 const HAIKU = { ...OPUS, id: "claude-haiku-5-5", name: "Haiku 5.5" };
 const POOL = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
-const { mockSwitch, mockShowToast, state } = vi.hoisted(() => ({
+const { mockSwitch, mockMetadata, mockShowToast, state } = vi.hoisted(() => ({
   mockSwitch: vi.fn(),
+  mockMetadata: vi.fn(),
   mockShowToast: vi.fn(),
   state: { multi: false, defaultEmpty: false },
 }));
@@ -43,6 +48,7 @@ const { mockSwitch, mockShowToast, state } = vi.hoisted(() => ({
 vi.mock("../../api/client", () => ({
   api: {
     switchSessionRouterAccount: mockSwitch,
+    getSessionMetadata: mockMetadata,
   },
 }));
 vi.mock("../../contexts/ToastContext", () => ({
@@ -221,6 +227,7 @@ describe("Session router account controls", () => {
         launch={launch}
         canSwitch
         onSwitched={onSwitched}
+        onSwitchFailed={vi.fn()}
       />,
     );
     const apply = item("sessionAccountApply") as HTMLButtonElement;
@@ -258,6 +265,7 @@ describe("Session router account controls", () => {
         launch={launch}
         canSwitch
         onSwitched={vi.fn()}
+        onSwitchFailed={vi.fn()}
       />,
     );
     const rows = () =>
@@ -286,6 +294,7 @@ describe("Session router account controls", () => {
         launch={{ ...launch, effort: "low" }}
         canSwitch
         onSwitched={vi.fn()}
+        onSwitchFailed={vi.fn()}
       />,
     );
     expect(rows().map((row) => row[2])).toEqual([true, true, true]);
@@ -309,6 +318,7 @@ describe("Session router account controls", () => {
         launch={launch}
         canSwitch
         onSwitched={onSwitched}
+        onSwitchFailed={vi.fn()}
       />,
     );
     pick("routerAccount", /^Account b/);
@@ -338,6 +348,7 @@ describe("Session router account controls", () => {
         launch={launch}
         canSwitch
         onSwitched={onSwitched}
+        onSwitchFailed={vi.fn()}
       />,
     );
     expect(chosen("sessionAccountPool")).toBe("unpooled");
@@ -361,6 +372,7 @@ describe("Session router account controls", () => {
         launch={{ ...launch, models: ["gemini-4-neon-high"], effort: null }}
         canSwitch
         onSwitched={onSwitched}
+        onSwitchFailed={vi.fn()}
       />,
     );
     expect(screen.queryByText("sessionAccountDirectLogin")).toBeNull();
@@ -387,6 +399,64 @@ describe("Session router account controls", () => {
     await waitFor(() => expect(onSwitched).toHaveBeenCalledTimes(1));
   });
 
+  it.each([
+    {
+      target: "another account",
+      choose: () => pick("routerAccount", /^Account b/),
+      saved: { ...binding, id: "new-binding", accountId: "b" },
+      shown: { pool: POOL, account: "b" },
+    },
+    {
+      target: "Direct",
+      choose: () => pick("sessionAccountPool", "sessionAccountDirectLogin"),
+      saved: undefined,
+      shown: { pool: "", account: undefined },
+    },
+  ])(
+    "shows the saved binding and keeps the error when a switch to $target cannot stop the old process",
+    async ({ choose, saved, shown }) => {
+      mockSwitch.mockRejectedValue(
+        Object.assign(new Error("the old provider process did not stop"), {
+          status: 409,
+        }),
+      );
+      mockMetadata.mockResolvedValue({ session: { routerBinding: saved } });
+      const onSwitched = vi.fn();
+      function Session() {
+        const [session, setSession] = useState<SessionMetadata | null>({
+          id: "s",
+          routerBinding: binding,
+        } as SessionMetadata);
+        return (
+          <SessionRouterAccountPane
+            sessionId="s"
+            binding={session?.routerBinding}
+            provider="claude"
+            launch={launch}
+            canSwitch
+            onSwitched={onSwitched}
+            onSwitchFailed={() =>
+              void refreshSessionRouterBinding("p", "s", setSession)
+            }
+          />
+        );
+      }
+      render(<Session />);
+      choose();
+      const apply = item("sessionAccountApply") as HTMLButtonElement;
+      fireEvent.click(apply);
+      await waitFor(() => expect(mockMetadata).toHaveBeenCalledWith("p", "s"));
+      // The choice is now the saved binding, so there is nothing to apply.
+      await waitFor(() => expect(apply.disabled).toBe(true));
+      expect(chosen("sessionAccountPool")).toBe(shown.pool);
+      if (shown.account) expect(chosen("routerAccount")).toBe(shown.account);
+      expect(screen.getByText("routerSwitchFailed")).toBeTruthy();
+      expect(mockShowToast).toHaveBeenCalledWith("routerSwitchFailed", "error");
+      // The success path reloads the page, which would discard the error.
+      expect(onSwitched).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps the routed Antigravity binding read-only without the switch capability", () => {
     render(
       <SessionRouterAccountPane
@@ -396,6 +466,7 @@ describe("Session router account controls", () => {
         launch={{ models: ["gemini-4-neon"] }}
         canSwitch={false}
         onSwitched={vi.fn()}
+        onSwitchFailed={vi.fn()}
       />,
     );
     expect(screen.getByText("sessionAccountCurrent")).toBeTruthy();
@@ -486,6 +557,7 @@ it("applies a cross-router switch even when both pool and account ids match", as
       launch={launch}
       canSwitch
       onSwitched={onSwitched}
+      onSwitchFailed={vi.fn()}
     />,
   );
   const apply = item("sessionAccountApply");

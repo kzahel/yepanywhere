@@ -1121,6 +1121,7 @@ function SessionPageContent({
             status={status}
             supportsProjectSettings={supportsProjectSettings}
             titleTooltip={titleTooltip}
+            updateSession={updateSession}
             versionInfo={versionInfo}
           />
 
