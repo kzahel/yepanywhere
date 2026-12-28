@@ -2,10 +2,9 @@
  * Hook for managing remote access settings.
  *
  * Remote access allows connecting to the yepanywhere server from outside
- * the local network via a relay server. Uses SRP for zero-knowledge
- * password authentication and NaCl for end-to-end encryption.
+ * the local network, directly or via a relay server.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchJSON } from "../api/client";
 import {
   type ConnectionImpactScope,
@@ -19,6 +18,18 @@ interface RelayConfig {
   url: string;
   /** Username for relay registration */
   username: string;
+}
+
+interface RelayResponse {
+  relay: RelayConfig | null;
+  enabled?: boolean;
+  savedRelayUrl?: string | null;
+}
+
+interface ConfigureOptions {
+  username?: string;
+  relayEnabled?: boolean;
+  relayUrl?: string;
 }
 
 export type RelayStatus =
@@ -37,10 +48,10 @@ interface RelayStatusInfo {
 interface RemoteAccessConfig {
   /** Whether remote access is enabled */
   enabled: boolean;
-  /** Username (if enabled) */
-  username?: string;
-  /** When credentials were created (if enabled) */
-  createdAt?: string;
+  username?: string | null;
+  configured?: boolean;
+  relayEnabled?: boolean;
+  savedRelayUrl?: string | null;
 }
 
 interface RemoteSession {
@@ -77,8 +88,12 @@ interface UseRemoteAccessResult {
    * rejects with ConnectionImpactDeclinedError and changes nothing; pass one
    * scope to the calls of a single save so it asks once.
    */
-  /** Configure remote access with password (relay must be configured first) */
-  configure: (password: string, scope?: ConnectionImpactScope) => Promise<void>;
+  /** Set the password and optionally change the identity and relay mode. */
+  configure: (
+    password: string,
+    options?: ConfigureOptions,
+    scope?: ConnectionImpactScope,
+  ) => Promise<void>;
   /** Enable remote access (must be configured first) */
   enable: () => Promise<void>;
   /** Disable remote access */
@@ -87,9 +102,11 @@ interface UseRemoteAccessResult {
   clearCredentials: () => Promise<void>;
   /** Update relay configuration */
   updateRelayConfig: (
-    config: RelayConfig,
+    config: RelayConfig & { enabled?: true },
     scope?: ConnectionImpactScope,
   ) => Promise<void>;
+  /** Switch to Direct-only while preserving credentials. */
+  disableRelay: (scope?: ConnectionImpactScope) => Promise<void>;
   /** Clear relay configuration */
   clearRelayConfig: () => Promise<void>;
   /** Revoke a specific session */
@@ -108,22 +125,30 @@ export function useRemoteAccess(): UseRemoteAccessResult {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const confirmImpact = useConnectionImpactConfirmation();
+  const refreshGeneration = useRef(0);
 
   const refresh = useCallback(async () => {
+    const generation = ++refreshGeneration.current;
     try {
-      const [configResponse, relayResponse, statusResponse, sessionsResponse] =
+      const [configResponse, relayResponse, sessionsResponse] =
         await Promise.all([
           fetchJSON<RemoteAccessConfig>("/remote-access/config"),
-          fetchJSON<{ relay: RelayConfig | null }>("/remote-access/relay"),
-          fetchJSON<RelayStatusInfo>("/remote-access/relay/status"),
+          fetchJSON<RelayResponse>("/remote-access/relay"),
           fetchJSON<{ sessions: RemoteSession[] }>("/remote-access/sessions"),
         ]);
+      if (generation !== refreshGeneration.current) return;
+      const statusResponse =
+        configResponse.relayEnabled === false
+          ? null
+          : await fetchJSON<RelayStatusInfo>("/remote-access/relay/status");
+      if (generation !== refreshGeneration.current) return;
       setConfig(configResponse);
       setRelayConfig(relayResponse.relay);
       setRelayStatus(statusResponse);
       setSessions(sessionsResponse.sessions);
       setError(null);
     } catch (err) {
+      if (generation !== refreshGeneration.current) return;
       console.error("[useRemoteAccess] Failed to fetch config:", err);
       setError(err instanceof Error ? err.message : "Failed to fetch config");
     }
@@ -160,10 +185,14 @@ export function useRemoteAccess(): UseRemoteAccessResult {
   );
 
   const configure = useCallback(
-    (password: string, scope?: ConnectionImpactScope) =>
+    (
+      password: string,
+      options?: ConfigureOptions,
+      scope?: ConnectionImpactScope,
+    ) =>
       change(
         "/remote-access/configure",
-        { method: "POST", body: JSON.stringify({ password }) },
+        { method: "POST", body: JSON.stringify({ password, ...options }) },
         "Failed to configure remote access",
         { mayDisconnect: true, scope },
       ),
@@ -204,11 +233,25 @@ export function useRemoteAccess(): UseRemoteAccessResult {
   );
 
   const updateRelayConfig = useCallback(
-    (newConfig: RelayConfig, scope?: ConnectionImpactScope) =>
+    (
+      newConfig: RelayConfig & { enabled?: true },
+      scope?: ConnectionImpactScope,
+    ) =>
       change(
         "/remote-access/relay",
         { method: "PUT", body: JSON.stringify(newConfig) },
         "Failed to update relay configuration",
+        { mayDisconnect: true, scope },
+      ),
+    [change],
+  );
+
+  const disableRelay = useCallback(
+    (scope?: ConnectionImpactScope) =>
+      change(
+        "/remote-access/relay",
+        { method: "PUT", body: JSON.stringify({ enabled: false }) },
+        "Failed to disable relay",
         { mayDisconnect: true, scope },
       ),
     [change],
@@ -260,6 +303,7 @@ export function useRemoteAccess(): UseRemoteAccessResult {
     disable,
     clearCredentials,
     updateRelayConfig,
+    disableRelay,
     clearRelayConfig,
     revokeSession,
     revokeAllSessions,

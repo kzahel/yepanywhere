@@ -9,17 +9,22 @@ import listStyles from "./SessionListLayout.module.css";
 import {
   DEFAULT_RELAY_URL,
   DEFAULT_YA_CLIENT_BASE_URL,
+  SERVER_CAPABILITIES,
   buildYaClientRelayLoginUrl,
   normalizeRelayUrl,
   normalizeYaClientBaseUrl,
+  serverHasCapability,
 } from "@yep-anywhere/shared";
 import { type ReactNode, useEffect, useState } from "react";
 import { useCopiedFeedback } from "../hooks/useCopiedFeedback";
 import { useServerSettings } from "../hooks/useServerSettings";
 import { type RelayStatus, useRemoteAccess } from "../hooks/useRemoteAccess";
 import { isConnectionImpactDeclined } from "../api/connectionImpact";
+import { useVersion } from "../hooks/useVersion";
 import { useI18n } from "../i18n";
 import { parseUserAgent } from "../lib/deviceDetection";
+import { SettingsCaption } from "../pages/settings/SettingsDocLink";
+import { SharedRowMark } from "../pages/settings/SharedSettingMark";
 import { QRCode } from "./QRCode";
 import styles from "./RemoteAccessSetup.module.css";
 import { Badge, type BadgeTone } from "./ui/Badge";
@@ -88,6 +93,7 @@ function getStatusDisplay(
   status: RelayStatus | null,
   enabled: boolean,
   hasCredentials: boolean,
+  relayEnabled: boolean,
   t: (key: never) => string,
 ): { text: string; tone: BadgeTone; pending?: boolean } {
   if (!enabled) {
@@ -101,6 +107,9 @@ function getStatusDisplay(
       text: t("remoteSetupStatusNotConfigured" as never),
       tone: "warning",
     };
+  }
+  if (!relayEnabled) {
+    return { text: t("remoteSetupStatusDirectOnly" as never), tone: "accent" };
   }
   switch (status) {
     case "waiting":
@@ -133,7 +142,7 @@ function getStatusDisplay(
   }
 }
 
-type RelayOption = "default" | "custom";
+type RelayOption = "default" | "custom" | "none";
 type YaClientOption = "default" | "custom";
 
 function normalizeRelayUrlForComparison(raw: string): string {
@@ -159,6 +168,7 @@ export function RemoteAccessSetup({
   yaClientInfo,
 }: RemoteAccessSetupProps) {
   const { t } = useI18n();
+  const { version } = useVersion();
   const {
     config,
     relayConfig,
@@ -170,6 +180,7 @@ export function RemoteAccessSetup({
     enable,
     disable,
     updateRelayConfig,
+    disableRelay,
     revokeSession,
     revokeAllSessions,
     refresh,
@@ -180,118 +191,100 @@ export function RemoteAccessSetup({
     updateSetting,
   } = useServerSettings();
 
-  // Form state
-  const [username, setUsername] = useState("");
+  // Keep edits separate from the server values that refresh while typing.
+  const [usernameDraft, setUsernameDraft] = useState<string>();
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [relayOption, setRelayOption] = useState<RelayOption>("default");
-  const [customRelayUrl, setCustomRelayUrl] = useState("");
-  const [yaClientOption, setYaClientOption] =
-    useState<YaClientOption>("default");
-  const [customYaClientUrl, setCustomYaClientUrl] = useState("");
+  const [relayOptionDraft, setRelayOptionDraft] = useState<RelayOption>();
+  const [customRelayDraft, setCustomRelayDraft] = useState<string>();
+  const [yaClientOptionDraft, setYaClientOptionDraft] =
+    useState<YaClientOption>();
+  const [customYaClientDraft, setCustomYaClientDraft] = useState<string>();
 
-  // UI state
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, markCopied] = useCopiedFeedback();
-  const [hasChanges, setHasChanges] = useState(false);
   // Password for QR code generation (kept in memory after successful save)
   const [savedPassword, setSavedPassword] = useState<string | null>(null);
   const [showQRCode, setShowQRCode] = useState(false);
 
-  // Initialize form from existing config
+  const isEnabled = config?.enabled ?? false;
+  const hasCredentials = config?.configured ?? Boolean(config?.username);
+  const savedUsername = config?.username ?? relayConfig?.username ?? "";
+  const savedRelayEnabled = config?.relayEnabled;
+  const savedDirectOnly = savedRelayEnabled === false;
+  const supportsDirectOnly =
+    serverHasCapability(version, SERVER_CAPABILITIES.remoteAccessDirectOnly) ||
+    savedDirectOnly;
+  const savedCustomRelayUrl = [relayConfig?.url, config?.savedRelayUrl].find(
+    (url) => url && url !== DEFAULT_RELAY_URL,
+  );
+  const savedRelayOption = savedDirectOnly
+    ? "none"
+    : relayConfig && relayConfig.url !== DEFAULT_RELAY_URL
+      ? "custom"
+      : "default";
+  const relayOption = relayOptionDraft ?? savedRelayOption;
+  const usingRelay = relayOption !== "none";
+  const customRelayUrl = customRelayDraft ?? savedCustomRelayUrl ?? "";
+  const username = usernameDraft ?? savedUsername;
+
+  const savedYaClientBaseUrl =
+    serverSettings?.yaClientBaseUrl ?? DEFAULT_YA_CLIENT_BASE_URL;
+  const yaClientOption =
+    yaClientOptionDraft ??
+    (serverSettings?.yaClientBaseUrl ? "custom" : "default");
+  const customYaClientUrl =
+    customYaClientDraft ?? serverSettings?.yaClientBaseUrl ?? "";
+  const yaClientUrlInput =
+    yaClientOption === "default"
+      ? DEFAULT_YA_CLIENT_BASE_URL
+      : customYaClientUrl;
+  const relayUrlInput =
+    relayOption === "default" ? DEFAULT_RELAY_URL : customRelayUrl;
+
+  const relayModeChanged = (relayOption === "none") !== savedDirectOnly;
+  const relayUrlChanged =
+    usingRelay &&
+    normalizeRelayUrlForComparison(relayUrlInput) !==
+      (relayConfig?.url ?? DEFAULT_RELAY_URL);
+  const yaClientUrlChanged =
+    usingRelay &&
+    normalizeYaClientUrlForComparison(yaClientUrlInput) !==
+      savedYaClientBaseUrl;
+  const usernameChanged = username !== savedUsername;
+  const hasChanges =
+    usernameChanged ||
+    Boolean(password) ||
+    relayModeChanged ||
+    relayUrlChanged ||
+    yaClientUrlChanged;
+
+  const directOnly = !usingRelay || savedDirectOnly;
   useEffect(() => {
-    if (relayConfig) {
-      setUsername(relayConfig.username);
-      if (relayConfig.url === DEFAULT_RELAY_URL) {
-        setRelayOption("default");
-        setCustomRelayUrl("");
-      } else {
-        setRelayOption("custom");
-        setCustomRelayUrl(relayConfig.url);
-      }
+    if (directOnly) {
+      setSavedPassword(null);
+      setShowQRCode(false);
     }
-  }, [relayConfig]);
+  }, [directOnly]);
 
-  useEffect(() => {
-    if (!serverSettings) return;
-    const savedYaClientBaseUrl = serverSettings.yaClientBaseUrl ?? "";
-    if (savedYaClientBaseUrl) {
-      setYaClientOption("custom");
-      setCustomYaClientUrl(savedYaClientBaseUrl);
-    } else {
-      setYaClientOption("default");
-      setCustomYaClientUrl("");
-    }
-  }, [serverSettings]);
-
-  // Track changes
-  useEffect(() => {
-    const usernameChanged = username !== (relayConfig?.username ?? "");
-    const passwordChanged = password.length > 0;
-
-    const currentRelayUrl = normalizeRelayUrlForComparison(
-      relayOption === "default" ? DEFAULT_RELAY_URL : customRelayUrl,
-    );
-    const savedRelayUrl = relayConfig?.url ?? DEFAULT_RELAY_URL;
-    const relayUrlChanged = currentRelayUrl !== savedRelayUrl;
-    const currentYaClientBaseUrl = normalizeYaClientUrlForComparison(
-      yaClientOption === "default"
-        ? DEFAULT_YA_CLIENT_BASE_URL
-        : customYaClientUrl,
-    );
-    const savedYaClientBaseUrl =
-      serverSettings?.yaClientBaseUrl ?? DEFAULT_YA_CLIENT_BASE_URL;
-    const yaClientBaseUrlChanged =
-      currentYaClientBaseUrl !== savedYaClientBaseUrl;
-
-    setHasChanges(
-      usernameChanged ||
-        passwordChanged ||
-        relayUrlChanged ||
-        yaClientBaseUrlChanged,
-    );
-  }, [
-    username,
-    password,
-    relayOption,
-    customRelayUrl,
-    relayConfig,
-    yaClientOption,
-    customYaClientUrl,
-    serverSettings?.yaClientBaseUrl,
-  ]);
-
-  // Poll for status updates when connecting
+  // Recheck an in-progress relay registration.
   useEffect(() => {
     if (
-      relayStatus?.status === "connecting" ||
-      relayStatus?.status === "registering"
+      !savedDirectOnly &&
+      !isSaving &&
+      (relayStatus?.status === "connecting" ||
+        relayStatus?.status === "registering")
     ) {
       const interval = setInterval(refresh, 2000);
       return () => clearInterval(interval);
     }
     return;
-  }, [relayStatus?.status, refresh]);
-
-  const isEnabled = config?.enabled ?? false;
-  const hasCredentials = !!config?.username;
-
-  // Get the relay URL based on current selection
-  const getRelayUrlInput = () =>
-    relayOption === "default" ? DEFAULT_RELAY_URL : customRelayUrl;
-
-  const getDisplayRelayUrl = () =>
-    normalizeRelayUrlForComparison(getRelayUrlInput());
-
-  const getYaClientUrlInput = () =>
-    yaClientOption === "default"
-      ? DEFAULT_YA_CLIENT_BASE_URL
-      : customYaClientUrl;
+  }, [savedDirectOnly, isSaving, relayStatus?.status, refresh]);
 
   const getUsableYaClientBaseUrl = () => {
     try {
-      return normalizeYaClientBaseUrl(getYaClientUrlInput());
+      return normalizeYaClientBaseUrl(yaClientUrlInput);
     } catch {
       return DEFAULT_YA_CLIENT_BASE_URL;
     }
@@ -314,6 +307,10 @@ export function RemoteAccessSetup({
       setError(t("remoteSetupErrorPasswordRequired" as never));
       return false;
     }
+    if (hasCredentials && usernameChanged && !password) {
+      setError(t("remoteSetupErrorUsernameNeedsPassword"));
+      return false;
+    }
     if (password && password.length < 8) {
       setError(t("remoteSetupErrorPasswordShort" as never));
       return false;
@@ -326,7 +323,11 @@ export function RemoteAccessSetup({
       setError(t("remoteSetupErrorCustomRelayRequired" as never));
       return false;
     }
-    if (yaClientOption === "custom" && !customYaClientUrl.trim()) {
+    if (
+      usingRelay &&
+      yaClientOption === "custom" &&
+      !customYaClientUrl.trim()
+    ) {
       setError(t("remoteSetupErrorCustomYaRequired" as never));
       return false;
     }
@@ -334,57 +335,65 @@ export function RemoteAccessSetup({
     // One save may send several disconnecting requests; ask once.
     const impactScope = { confirmed: false };
     try {
-      // Update relay config if changed
-      let relayUrl: string;
-      try {
-        relayUrl = normalizeRelayUrl(getRelayUrlInput());
-      } catch (err) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : t("remoteSetupErrorSaveFailed" as never),
+      // Validate both URLs before any write in relay mode.
+      const relayUrl = usingRelay ? normalizeRelayUrl(relayUrlInput) : null;
+      const yaClientBaseUrl = usingRelay
+        ? normalizeYaClientBaseUrl(yaClientUrlInput)
+        : null;
+      if (relayUrl === null) {
+        if (password) {
+          await configure(
+            password,
+            { username, relayEnabled: false },
+            impactScope,
+          );
+        } else if (relayModeChanged) {
+          await disableRelay(impactScope);
+        }
+      } else if (password && supportsDirectOnly) {
+        await configure(
+          password,
+          { username, relayEnabled: true, relayUrl },
+          impactScope,
         );
-        return false;
-      }
-      // Validate before writing anything.
-      let yaClientBaseUrl: string;
-      try {
-        yaClientBaseUrl = normalizeYaClientBaseUrl(getYaClientUrlInput());
-      } catch (err) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : t("remoteSetupErrorSaveFailed" as never),
-        );
-        return false;
-      }
-      const relayChanged =
-        username !== relayConfig?.username || relayUrl !== relayConfig?.url;
-      if (relayChanged) {
-        await updateRelayConfig({ url: relayUrl, username }, impactScope);
+      } else {
+        if (
+          relayModeChanged ||
+          relayUrl !== relayConfig?.url ||
+          username !== relayConfig?.username
+        ) {
+          await updateRelayConfig(
+            {
+              url: relayUrl,
+              username,
+              ...(supportsDirectOnly ? { enabled: true } : {}),
+            },
+            impactScope,
+          );
+        }
+        if (password) await configure(password, undefined, impactScope);
       }
 
-      // Configure with password if provided
-      if (password) {
-        await configure(password, impactScope);
-        // Keep password in memory for QR code generation
-        setSavedPassword(password);
-      }
+      if (password && usingRelay) setSavedPassword(password);
+      setPassword("");
+      setConfirmPassword("");
+      setUsernameDraft(undefined);
+      setRelayOptionDraft(undefined);
+      if (relayOption === "custom") setCustomRelayDraft(undefined);
 
-      // Not refusable, so it follows the changes that may ask first.
-      const savedYaClientBaseUrl =
-        serverSettings?.yaClientBaseUrl ?? DEFAULT_YA_CLIENT_BASE_URL;
-      if (yaClientBaseUrl !== savedYaClientBaseUrl) {
+      // Apply the hosted client URL after changes that may require confirmation.
+      if (
+        yaClientBaseUrl !== null &&
+        yaClientBaseUrl !== savedYaClientBaseUrl
+      ) {
         await updateSetting(
           "yaClientBaseUrl",
           yaClientOption === "default" ? null : yaClientBaseUrl,
         );
+        setYaClientOptionDraft(undefined);
+        if (yaClientOption === "custom") setCustomYaClientDraft(undefined);
       }
 
-      // Clear password fields after save
-      setPassword("");
-      setConfirmPassword("");
-      setHasChanges(false);
       return true;
     } catch (err) {
       if (isConnectionImpactDeclined(err)) return false;
@@ -403,25 +412,10 @@ export function RemoteAccessSetup({
 
     try {
       if (checked) {
-        // Turning on
-        if (hasChanges) {
-          // Has pending edits - save them first, then enable
-          const saved = await saveChanges();
-          if (!saved) {
-            setIsSaving(false);
-            return;
-          }
-          // configure() already enables, so we're done
-          onSetupComplete?.();
-        } else if (hasCredentials) {
-          // No changes, just re-enable
-          await enable();
-          onSetupComplete?.();
-        }
-        // If no credentials and no changes, toggle does nothing
-        // (they need to fill in the form first)
+        if (hasChanges && !(await saveChanges())) return;
+        if (!password) await enable();
+        onSetupComplete?.();
       } else {
-        // Turning off
         await disable();
       }
     } catch (err) {
@@ -469,6 +463,7 @@ export function RemoteAccessSetup({
     relayStatus?.status ?? null,
     isEnabled,
     hasCredentials,
+    !savedDirectOnly,
     t,
   );
 
@@ -481,7 +476,7 @@ export function RemoteAccessSetup({
     if (username) {
       params.set("u", username);
     }
-    const relayUrl = getDisplayRelayUrl();
+    const relayUrl = normalizeRelayUrlForComparison(relayUrlInput);
     if (relayUrl !== DEFAULT_RELAY_URL) {
       params.set("r", relayUrl);
     }
@@ -491,11 +486,11 @@ export function RemoteAccessSetup({
 
   // Build QR code URL with credentials in hash (for auto-login)
   const qrCodeUrl = (() => {
-    if (!savedPassword || !username) return null;
+    if (directOnly || !savedPassword || !username) return null;
     const hashParams = new URLSearchParams();
     hashParams.set("u", username);
     hashParams.set("p", savedPassword);
-    const relayUrl = getDisplayRelayUrl();
+    const relayUrl = normalizeRelayUrlForComparison(relayUrlInput);
     if (relayUrl !== DEFAULT_RELAY_URL) {
       hashParams.set("r", relayUrl);
     }
@@ -513,8 +508,16 @@ export function RemoteAccessSetup({
     <div className={styles.setup}>
       <div className={styles.header}>
         <div>
-          <h3>{title}</h3>
-          <p>{description}</p>
+          <h3>
+            {title}
+            <SharedRowMark sharing />
+          </h3>
+          <p>
+            <SettingsCaption
+              text={description}
+              doc="site/src/content/docs/remote-access.md"
+            />
+          </p>
         </div>
         <Switch
           aria-label={title}
@@ -529,11 +532,11 @@ export function RemoteAccessSetup({
           <TextInput
             type="text"
             value={username}
-            onChange={(e) => setUsername(e.target.value.toLowerCase())}
+            onChange={(e) => setUsernameDraft(e.target.value.toLowerCase())}
             placeholder={t("remoteSetupUsernamePlaceholder" as never)}
             minLength={3}
             maxLength={32}
-            pattern="[a-z0-9][a-z0-9-]*[a-z0-9]|[a-z0-9]{1,2}"
+            pattern={String.raw`[a-z0-9][a-z0-9\-]*[a-z0-9]|[a-z0-9]{1,2}`}
             title={t("remoteSetupUsernameHint" as never)}
             autoComplete="username"
             disabled={isSaving}
@@ -578,7 +581,7 @@ export function RemoteAccessSetup({
         <Field id="relay-select" label={t("remoteSetupRelayServer" as never)}>
           <Select
             value={relayOption}
-            onChange={(e) => setRelayOption(e.target.value as RelayOption)}
+            onChange={(e) => setRelayOptionDraft(e.target.value as RelayOption)}
             disabled={isSaving}
           >
             <option value="default">
@@ -587,6 +590,9 @@ export function RemoteAccessSetup({
             <option value="custom">
               {t("remoteSetupRelayCustom" as never)}
             </option>
+            {supportsDirectOnly && (
+              <option value="none">{t("remoteSetupRelayNone")}</option>
+            )}
           </Select>
         </Field>
 
@@ -598,46 +604,59 @@ export function RemoteAccessSetup({
             <TextInput
               type="text"
               value={customRelayUrl}
-              onChange={(e) => setCustomRelayUrl(e.target.value)}
+              onChange={(e) => setCustomRelayDraft(e.target.value)}
               placeholder={t("remoteSetupCustomRelayPlaceholder" as never)}
               disabled={isSaving}
             />
           </Field>
         )}
 
-        <Field id="ya-client-select" label={t("remoteSetupYaClient" as never)}>
-          <Select
-            value={yaClientOption}
-            onChange={(e) =>
-              setYaClientOption(e.target.value as YaClientOption)
-            }
-            disabled={isSaving}
-          >
-            <option value="default">
-              {t("remoteSetupYaClientDefault" as never)}
-            </option>
-            <option value="custom">
-              {t("remoteSetupYaClientCustom" as never)}
-            </option>
-          </Select>
-        </Field>
+        {usingRelay ? (
+          <>
+            <Field
+              id="ya-client-select"
+              label={t("remoteSetupYaClient" as never)}
+            >
+              <Select
+                value={yaClientOption}
+                onChange={(e) =>
+                  setYaClientOptionDraft(e.target.value as YaClientOption)
+                }
+                disabled={isSaving}
+              >
+                <option value="default">
+                  {t("remoteSetupYaClientDefault" as never)}
+                </option>
+                <option value="custom">
+                  {t("remoteSetupYaClientCustom" as never)}
+                </option>
+              </Select>
+            </Field>
 
-        {yaClientOption === "custom" && (
-          <Field
-            id="custom-ya-client-url"
-            label={t("remoteSetupCustomYaClientUrl" as never)}
-          >
-            <TextInput
-              type="text"
-              value={customYaClientUrl}
-              onChange={(e) => setCustomYaClientUrl(e.target.value)}
-              placeholder={t("remoteSetupCustomYaClientPlaceholder" as never)}
-              disabled={isSaving}
-            />
-          </Field>
+            {yaClientOption === "custom" && (
+              <Field
+                id="custom-ya-client-url"
+                label={t("remoteSetupCustomYaClientUrl" as never)}
+              >
+                <TextInput
+                  type="text"
+                  value={customYaClientUrl}
+                  onChange={(e) => setCustomYaClientDraft(e.target.value)}
+                  placeholder={t(
+                    "remoteSetupCustomYaClientPlaceholder" as never,
+                  )}
+                  disabled={isSaving}
+                />
+              </Field>
+            )}
+
+            {yaClientInfo}
+          </>
+        ) : (
+          <Banner tone="info" role="none" compact>
+            {t("remoteSetupDirectOnlyInfo")}
+          </Banner>
         )}
-
-        {yaClientInfo}
 
         <div className={styles.status}>
           <span className={styles.statusLabel}>
@@ -655,7 +674,7 @@ export function RemoteAccessSetup({
           </Badge>
         </div>
 
-        {relayStatus?.error && (
+        {!savedDirectOnly && relayStatus?.error && (
           <Banner tone="error" role="none" compact>
             {relayStatus.error}
           </Banner>
@@ -665,7 +684,7 @@ export function RemoteAccessSetup({
           <Banner tone="error">{error || hookError}</Banner>
         )}
 
-        {isEnabled && username && (
+        {!directOnly && isEnabled && username && (
           <div className={styles.connect}>
             <span className={styles.connectLabel}>
               {t("remoteSetupConnectFrom" as never)}

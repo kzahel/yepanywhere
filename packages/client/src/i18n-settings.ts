@@ -221,7 +221,7 @@ export function getSettingsCategories(
     {
       id: "remote",
       label: t("settingsRemoteTitle"),
-      description: t("settingsRemoteDescription"),
+      description: t("settingsRemoteConnectionsDescription"),
     },
     {
       id: "providers",

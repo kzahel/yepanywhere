@@ -149,31 +149,18 @@ export async function configureRemoteAccess(
   baseURL: string,
   config: RemoteAccessConfig,
 ): Promise<void> {
-  // First configure relay (username is used as SRP identity)
-  const relayResponse = await fetch(`${baseURL}/api/remote-access/relay`, {
-    method: "PUT",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Yep-Anywhere": "true",
-    },
-    body: JSON.stringify({
-      url: config.relayUrl ?? "wss://relay.yepanywhere.com/ws",
-      username: config.username,
-    }),
-  });
-  if (!relayResponse.ok) {
-    const error = await relayResponse.text();
-    throw new Error(`Failed to configure relay: ${error}`);
-  }
-
-  // Then configure password
   const configResponse = await fetch(`${baseURL}/api/remote-access/configure`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       "X-Yep-Anywhere": "true",
     },
-    body: JSON.stringify({ password: config.password }),
+    body: JSON.stringify({
+      username: config.username,
+      password: config.password,
+      relayEnabled: true,
+      relayUrl: config.relayUrl ?? "wss://relay.yepanywhere.com/ws",
+    }),
   });
   if (!configResponse.ok) {
     const error = await configResponse.text();
@@ -191,33 +178,6 @@ export async function disableRemoteAccess(baseURL: string): Promise<void> {
   if (!response.ok) {
     const error = await response.text();
     throw new Error(`Failed to disable remote access: ${error}`);
-  }
-}
-
-/**
- * Helper to configure relay connection for tests.
- * Uses the REST API to set up relay URL and username.
- */
-export interface RelayConfig {
-  url: string;
-  username: string;
-}
-
-export async function configureRelay(
-  baseURL: string,
-  config: RelayConfig,
-): Promise<void> {
-  const response = await fetch(`${baseURL}/api/remote-access/relay`, {
-    method: "PUT",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Yep-Anywhere": "true", // Required by security middleware
-    },
-    body: JSON.stringify(config),
-  });
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`Failed to configure relay: ${error}`);
   }
 }
 

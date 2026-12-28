@@ -22,7 +22,6 @@ import {
   isPublicSessionSharePublicMetadata,
 } from "@yep-anywhere/shared";
 import {
-  configureRelay,
   configureRemoteAccess,
   disableRelay,
   disableRemoteAccess,
@@ -1714,9 +1713,10 @@ test.describe("Full Relay Integration", () => {
     });
 
     // Re-enable relay for cleanup
-    await configureRelay(baseURL, {
-      url: relayWsURL,
+    await configureRemoteAccess(baseURL, {
+      relayUrl: relayWsURL,
       username: TEST_RELAY_USERNAME,
+      password: TEST_SRP_PASSWORD,
     });
   });
 });

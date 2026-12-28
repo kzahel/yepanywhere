@@ -47,8 +47,8 @@ one client about another. It knows how each request arrived:
 | --- | --- |
 | `PUT`/`DELETE /api/network-binding` | a socket serves the caller's address now and none would afterward (`listener-closed`) |
 | `PUT /api/settings` with `allowedHosts` | the caller's `Host`, or the `Origin` its page came from, would no longer be allowed (`host-not-allowed`) |
-| Remote Access password (`POST /configure`) | the caller is an SRP login of that identity (`remote-session-ended`) |
-| Relay URL or username (`PUT /relay`) | a username change ends the caller's SRP login; any change drops a relay caller's connection (`relay-disconnected`) |
+| Remote Access password and optional username/mode (`POST /configure`) | the caller's SRP login ends (`remote-session-ended`) or the relay route it is using changes (`relay-disconnected`) |
+| Change relay URL or switch to Direct-only (`PUT /relay`) | the change drops the caller's relay connection (`relay-disconnected`) |
 | Disable or clear Remote Access | any SRP caller (`remote-access-off`; clearing also ends the login) |
 | Remove relay configuration (`DELETE /relay`) | any SRP caller of that identity; relay callers also lose the relay |
 | Revoke all logins, or revoke this login | the caller's own SRP login would end |
@@ -81,10 +81,36 @@ until it is updated; the change is refused, never applied unannounced.
 | Browser on the host | loopback listener | loopback port change |
 | Browser over LAN, Tailscale or a reverse proxy | network socket or a proxy into loopback | interface/IP or network port change, network socket off, allowed hosts |
 | Desktop app | loopback; its `PORT` makes the port read-only | allowed hosts; a wildcard same-port socket only interrupts it |
-| Hosted remote client | SRP over the relay | Remote Access password, username, relay URL, disable/clear, revocation |
-| Native apps | SRP over the relay or a direct route | relay route as above; direct route as a LAN browser |
+| Hosted remote client or native app, Relay | SRP over the relay | Remote Access password, username, relay URL, switch to Direct-only, clear, revocation |
+| Hosted remote client or native app, Direct | SRP over the listener | listener/host changes, Remote Access password or username, clear, revocation |
 | Local agent tools and API tokens | loopback HTTP | loopback port change |
 | Paired servers | peer API over relay or a direct route | the same as the route they use |
+
+## Direct-only Remote Access
+
+- With capability `remote-access-direct-only`, or when the server explicitly
+  reports `relayEnabled: false`, **Settings → Remote Access → Relay Server**
+  offers **None (Direct only)**. A missing flag on older servers keeps the
+  Default and Custom relay options and legacy save requests.
+- An enabled Direct-only account shows **Direct only** instead of relay
+  status. Relay URLs, hosted client settings, and the relay connect link
+  and QR code are hidden when None is selected. Periodic relay status
+  refreshes preserve pending form edits.
+- `POST /api/remote-access/configure` sets the password, optionally changes
+  the username and relay mode in the same write, and enables Remote Access.
+  Include a new password to change the username. With `relayEnabled: true`
+  this request also accepts `relayUrl`; omitting the mode keeps it.
+- `PUT /api/remote-access/relay` with `{ "enabled": false }` switches to
+  Direct-only while preserving credentials, the saved relay URL and Direct
+  logins. The server closes the live Remote Access relay sockets, including
+  speech. The initiating relay socket closes after its response is sent. To
+  return to a relay without setting a new password, send its URL and the
+  current username with `enabled: true`. An older request without that flag
+  gets 409 `direct-only` for a configured Direct-only account.
+- Selecting a relay again offers the saved custom URL. Turning Remote
+  Access on applies valid pending changes before enabling the account.
+- Public links require a relay. Direct-only prevents new public links
+  while keeping existing records accessible for inspection and revocation.
 
 ## Runtime listener changes
 

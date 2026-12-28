@@ -24,6 +24,7 @@ controller operating system.
 | Method | Best for | Trade-off |
 | --- | --- | --- |
 | Direct LAN/private network | Trusted local networks or an existing Tailscale setup | You manage reachability |
+| Direct-only Remote Access | An SRP login from the mobile app or hosted web client | You provide a reachable server address |
 | Public relay | Fast access from any browser without port forwarding | Connection metadata reaches the relay; application traffic is end-to-end encrypted |
 | Self-hosted relay/reverse proxy | Operators who want full infrastructure control | More deployment and security responsibility |
 
@@ -67,6 +68,26 @@ Terminate HTTPS and require authentication when using your own public reverse
 proxy. [Local access and passwords](/docs/local-access) covers setting the
 password, limited users, and recovery.
 
+### Direct-only Remote Access
+
+In **Settings → Remote Access**, set **Relay Server** to **None (Direct only)**.
+Enter a username and password if you are setting up the account, then save.
+This mode uses SRP and end-to-end encryption over `/api/ws` without a relay.
+Use the mobile app’s **Direct** route or the hosted web client’s **Direct**
+login with your server address. Hosted web login requires HTTPS (`wss://`)
+and the hosted client’s hostname in **Settings → Local Access → Allowed
+Hosts**. The server’s own web UI still uses the Local Access password.
+
+For headless setup, supply the password through standard input. Restart YA
+after setup if it is already running.
+
+```bash
+yepanywhere --setup-remote-access --no-relay --username myserver --password-file -
+```
+
+Public links need a relay. To use one again, choose **Default** or **Custom**
+in **Relay Server**. If you used a custom relay before, its URL is prefilled.
+
 ## Self-hosted infrastructure
 
 You can run your own relay or place Yep Anywhere behind an HTTPS reverse proxy.
@@ -97,7 +118,7 @@ Check these in order:
 1. Confirm the Yep Anywhere server is running locally.
 2. Open the local dashboard on the host.
 3. Verify the username and exact remote URL.
-4. Check **Settings → Remote Access** for relay status.
+4. Check **Settings → Remote Access** for the selected mode and status.
 5. Look at the server log for reconnect or authentication errors.
 
 Continue with [Troubleshooting](/docs/troubleshooting) for log locations and

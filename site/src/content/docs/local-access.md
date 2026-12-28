@@ -5,7 +5,7 @@ description: Require a password for direct browser access, see what it changes, 
 
 Local access is how a browser reaches the server directly, on the same machine
 or across a LAN or private network. It has its own password, separate from the
-[Remote Access](/docs/remote-access) relay credentials. Configure it in
+[Remote Access](/docs/remote-access) username and password. Configure it in
 **Settings → Local Access**.
 
 ## Require a password
@@ -55,8 +55,8 @@ such as with **Local Network Access** or behind your own reverse proxy.
 
 ## What a password changes
 
-- **Remote Access** is unaffected. The relay keeps using its own username and
-  password.
+- **Remote Access** keeps using its own username and password for Direct and
+  relay logins.
 - **Ports** do not change. The server, artifact viewer and app hosts keep
   their ports.
 - **Artifact and app links** keep working. Each link carries its own access
@@ -78,7 +78,7 @@ change the local password from either.
 A change that would disconnect the device you are using asks first and says
 why: for example moving the port or turning off the network address it
 connects through, removing its hostname from **Allowed Hosts**, or changing
-the Remote Access password from a relay connection. Changing the port from a
+the Remote Access password while signed in with it. Changing the port from a
 browser that opened the page on that port moves the page to the new port.
 
 ## Desktop app: Allow Localhost Access

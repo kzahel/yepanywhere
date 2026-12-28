@@ -16,9 +16,13 @@ session reaches the same operator-facing API, including changing or removing
 the local password ([connection-safe settings](connection-safe-settings.md)).
 When local authentication is disabled, anyone who can reach an admitted server
 endpoint has that same authority without first presenting a credential. When it
-is enabled, every `/api` route except the `/api/auth` login and status routes
-refuses a request that carries no valid credential; no operator route answers
-ahead of the host, CORS, custom-header, and authentication checks.
+is enabled, the `/api/auth` login and status routes remain available before
+login. A cookieless `GET /api/ws` WebSocket upgrade can also proceed solely to
+SRP while Remote Access is enabled. This applies under both Local Access
+password protection and the desktop token floor, including on loopback. The
+socket requires SRP even if Remote Access is disabled during the upgrade, and
+cannot make application requests before authenticating. Other unauthenticated
+API requests still receive 401. Host and origin checks continue to apply.
 
 Password guessing at `POST /api/auth/login`, for the superuser and limited
 users alike, is throttled in memory: each client address may sustain five
@@ -38,6 +42,10 @@ flag is given no value, from `YEP_AUTH_PASSWORD` or
 `YEP_REMOTE_ACCESS_PASSWORD`. The CLI removes both variables from its
 environment at startup whether or not they are used, so a server and its
 agents never inherit them.
+
+`--setup-remote-access --no-relay` configures and enables the owner account
+without contacting a relay. It cannot be combined with `--relay`. Restart a
+running server after CLI setup to load the new configuration.
 
 Browser origins earn credentialed CORS and YA WebSocket access only when they
 are the allowed host being requested, a built-in loopback/private-network/Tauri
@@ -158,9 +166,11 @@ and tool commentary, and HTML rendered for the superuser is never reused for a
 limited user. A folder listing likewise shows a link
 that leaves the project with neither its target's kind, size nor date.
 
-A `/api/ws` socket acts for its whole lifetime as the login that opened it. A
-limited user who holds the owner's relay username and logs in directly is still
-that limited user; only an SRP proof makes the name the superuser.
+A `/api/ws` socket acts for its whole lifetime as the login that opened it.
+The owner’s Remote Access username and limited-user names must be distinct,
+case-insensitively. Settings and CLI setup reject assigning a limited user’s
+name to the owner, and limited-user creation reserves the owner’s name even
+in Direct-only mode.
 Its tunneled requests receive the same decisions as direct requests. A
 subscription is judged by every id its channel reads, and an upload over the
 socket by the session it writes to. The activity channel,
@@ -398,13 +408,19 @@ Remote Access is therefore content-private from the relay operator, not
 anonymous, metadata-private, or availability-protected. This claim does not
 cover public shares, which deliberately use a different plaintext relay path.
 
-The server holds a relay connection only while Remote Access is enabled.
-Disabling it keeps the password verifier and relay settings for re-enabling,
-but closes the server's relay registration and does not reconnect, including
-after a restart; only enabling, or saving a new Remote Access password,
-connects again. Remote Access logins already established over the relay are
-not ended by disabling. The relay may release a username that stays
-unregistered for its reclaim period (90 days on the default relay).
+Direct-only Remote Access uses the same SRP login and encrypted application
+frames on `/api/ws`. It opens no Remote Access relay connection, including
+speech. Explicitly relay-paired peers manage their own connections. The Local
+Access password still governs ordinary HTTP browser access. Hosted web Direct
+login requires HTTPS (`wss://`) and the hosted client’s hostname in Allowed Hosts.
+
+The server registers with a relay while Remote Access is enabled and a relay is
+selected. Disabling Remote Access preserves the account and its settings,
+closes its relay registration, and keeps already-established logins open.
+Saved SRP logins can resume only while Remote Access is enabled. An owner
+login created before the current password was set cannot resume, including
+after a CLI reset. The relay may release a username that stays unregistered
+for its reclaim period (90 days on the default relay).
 
 The client is part of the trust root. Malicious JavaScript served by a hosted
 client origin, a privileged browser extension, or a compromised packaged app
@@ -617,7 +633,7 @@ public share bodies are sent to unauthenticated viewers; see
 
 ## Public Share Relay Privacy
 
-Normal authenticated Remote Access is relay-mediated but end-to-end encrypted.
+Authenticated Remote Access uses end-to-end encryption over either route.
 Public shares are different: current public-share relay requests carry the
 share URL secret, request path, and response contents as plaintext relay
 payloads. The relay transport still uses WSS to protect the browser-to-relay hop

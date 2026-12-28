@@ -294,35 +294,22 @@ test.describe("Remote Access Configuration", () => {
   });
 
   test("validates password requirements", async ({ baseURL }) => {
-    // First configure relay (required before setting password)
-    const relayResponse = await fetch(`${baseURL}/api/remote-access/relay`, {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Yep-Anywhere": "true",
-      },
-      body: JSON.stringify({
-        url: "wss://relay.example.com/ws",
-        username: "testuser",
-      }),
-    });
-    expect(relayResponse.ok).toBe(true);
-
-    // Now try to configure with a password that's too short
     const response = await fetch(`${baseURL}/api/remote-access/configure`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-Yep-Anywhere": "true",
       },
-      body: JSON.stringify({ password: "short" }),
+      body: JSON.stringify({ username: "testuser", password: "short" }),
     });
     expect(response.ok).toBe(false);
     const error = await response.json();
     expect(error.error).toContain("8 characters");
   });
 
-  test("requires relay config before setting password", async ({ baseURL }) => {
+  test("requires a username before setting only a password", async ({
+    baseURL,
+  }) => {
     // Clear any existing relay config first
     await fetch(`${baseURL}/api/remote-access/relay`, {
       method: "DELETE",

@@ -29,11 +29,31 @@ yepanywhere --setup-remote-access --username myserver --password "secretpass123"
 
 See [relay-design.md](relay-design.md) for technical details.
 
----
+## Direct-only Remote Access
+
+Use this mode when your devices can already reach the server over a LAN,
+VPN, or HTTPS reverse proxy. In **Settings → Remote Access**, set **Relay
+Server** to **None (Direct only)**, enter a username and password for a new
+account, and save. A relay account keeps its credentials and saved relay URL
+when switched to Direct-only without changing the password.
+
+For headless setup, supply the password through standard input and restart
+the YA server if it is running:
+
+```bash
+yepanywhere --setup-remote-access --no-relay --username myserver --password-file -
+```
+
+Use the native app’s **Direct** route or the hosted web client’s **Direct**
+login with the reachable server address. Both use SRP and end-to-end
+encryption over `/api/ws`. Hosted web login requires HTTPS (`wss://`) and
+the hosted client’s hostname in **Settings → Local Access → Allowed Hosts**.
+Opening the server’s own web UI uses the Local Access password.
 
 ## Alternative Options
 
-If you prefer not to use the relay, here are other options. All require you to trust some external party with routing your traffic.
+These options provide network reachability for direct browser access or a
+Direct-only Remote Access login.
 
 ## Option 1: Tailscale (Recommended)
 

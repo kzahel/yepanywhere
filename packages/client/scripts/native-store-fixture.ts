@@ -80,17 +80,13 @@ async function main(): Promise<void> {
       join(paths.dataDir, "onboarding.json"),
       JSON.stringify({ complete: true }),
     );
-    // The SRP identity is stored with the relay configuration; no relay
-    // client starts for this unused address.
     const password = `store-${randomBytes(12).toString("hex")}`;
     const remote = new RemoteAccessService({ dataDir: paths.dataDir });
     await remote.initialize();
-    await remote.setRelayConfig({
-      url: "wss://unused.invalid/ws",
+    await remote.configure(password, {
       username: USERNAME,
+      relayEnabled: false,
     });
-    await remote.configure(password);
-    await remote.waitForPendingWrites();
 
     server = await startYaServerProcess({
       label: "native store fixture",

@@ -401,7 +401,7 @@ export function RemoteAccessSettings() {
     if (!status.configured) {
       return {
         warning: true,
-        text: t("advancedPublicShareRelayMissing"),
+        text: t("advancedPublicShareSelectRelay"),
       };
     }
     if (!status.remoteAccessEnabled) {
@@ -651,7 +651,7 @@ export function RemoteAccessSettings() {
   return (
     <SettingsSection
       description={
-        remoteConnection ? t("remoteAccessConnectedDescription") : undefined
+        remoteConnection ? t("remoteAccessConnectedToServer") : undefined
       }
     >
       {remoteSessionGroup}
@@ -665,7 +665,7 @@ export function RemoteAccessSettings() {
       <HideInSettingsSearch>
         <RemoteAccessSetup
           title={t("remoteAccessConnectedTitle")}
-          description={t("remoteAccessSetupDescription")}
+          description={t("remoteAccessTransportDescription")}
           yaClientInfo={yaClientInfo}
         />
       </HideInSettingsSearch>

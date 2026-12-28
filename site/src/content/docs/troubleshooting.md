@@ -36,7 +36,8 @@ providers may need additional executables, endpoints, or Settings values.
 ## Local works, remote does not
 
 1. Open `http://localhost:3400` on the host.
-2. Confirm **Settings → Remote Access** shows a connected relay.
+2. In **Settings → Remote Access**, confirm that Remote Access is enabled.
+   If you use a relay, check that its status is **Connected**.
 3. Re-enter the exact username and remote URL.
 4. Check clock, proxy, and firewall behavior if authentication repeatedly
    restarts.

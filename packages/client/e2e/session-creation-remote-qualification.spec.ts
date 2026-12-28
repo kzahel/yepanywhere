@@ -2,6 +2,7 @@ import { rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { configureRemoteAccess } from "./fixtures.js";
 import { createCodexCreationFixture } from "./support/codex-creation-fixture.js";
 import { createTestViteServer } from "./support/vite-server.js";
 import { createE2ERunDirectory } from "./support/run-directory.js";
@@ -53,21 +54,11 @@ async function configure(
   username: string,
 ) {
   const password = "owned-qualification-password";
-  for (const [path, method, body] of [
-    [
-      "/remote-access/relay",
-      "PUT",
-      { url: `ws://127.0.0.1:${relay.port}/ws`, username },
-    ],
-    ["/remote-access/configure", "POST", { password }],
-  ] as const) {
-    const response = await fetch(`${owned.server.baseUrl}/api${path}`, {
-      method,
-      headers: { "Content-Type": "application/json", "X-Yep-Anywhere": "true" },
-      body: JSON.stringify(body),
-    });
-    expect(response.status).toBe(200);
-  }
+  await configureRemoteAccess(owned.server.baseUrl, {
+    username,
+    password,
+    relayUrl: `ws://127.0.0.1:${relay.port}/ws`,
+  });
   await expect
     .poll(
       async () =>
