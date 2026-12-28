@@ -454,7 +454,10 @@ const POWERSHELL_ARGS = [
   BOOTSTRAP,
 ];
 const IDENTITY_TIMEOUT_MS = 15_000;
-const JOB_START_TIMEOUT_MS = 20_000;
+// Cold windows-latest CI runners exceeded 20,000 ms twice on first Add-Type +
+// DPAPI cache publish (run 52299769283, job 161743476662) before publishing in
+// 12,067 ms; warm cache hits took 415-495 ms. Budget >2x the observed timeout.
+const JOB_START_TIMEOUT_MS = 45_000;
 const REQUEST_TIMEOUT_MS = 5_000;
 const RETAINED_TIMEOUT_IDS = 64;
 const VERIFY_MS = 1_500;
@@ -532,7 +535,7 @@ function Open-CompilerLock($path) {
     } catch [IO.IOException] {
       # Only a sharing violation means another cold start may be compiling.
       if (($_.Exception.GetBaseException().HResult -band 65535) -ne 32 -or
-          $timer.ElapsedMilliseconds -ge 10000) { throw }
+          $timer.ElapsedMilliseconds -ge 30000) { throw }
       [Threading.Thread]::Sleep(50)
     }
   }

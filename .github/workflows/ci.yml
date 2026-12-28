@@ -170,7 +170,7 @@ jobs:
           test/api/codex-compact.test.ts
           test/process.queued-compaction.test.ts
           test/supervisor/queued-compaction.test.ts
-          --maxWorkers=1 --testTimeout=20000
+          --maxWorkers=1 --testTimeout=${{ matrix.os == 'windows-latest' && '60000' || '20000' }}
       - name: Managed controller retirement preserves its worker
         run: >-
           pnpm --filter @yep-anywhere/server exec vitest run

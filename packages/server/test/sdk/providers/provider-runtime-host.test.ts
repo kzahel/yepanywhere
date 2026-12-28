@@ -534,7 +534,9 @@ afterEach(async () => {
 });
 
 describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
-  if (isWindows) vi.setConfig({ testTimeout: 30_000 });
+  // Cold Windows interop cache publish exceeded 20,000 ms twice on CI run
+  // 52299769283 before succeeding in 12,067 ms; budget 60s for the first test.
+  if (isWindows) vi.setConfig({ testTimeout: 60_000 });
   beforeEach(() => {
     vi.stubEnv("YEP_PROVIDER_HOST_ENABLED", "true");
   });
@@ -3478,7 +3480,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
 });
 
 describe.skipIf(!isWindows)("ProviderRuntimeHost on Windows", () => {
-  vi.setConfig({ testTimeout: 30_000 });
+  vi.setConfig({ testTimeout: 60_000 });
   const launchProbe = join(
     dirname(fixtureWorker),
     "negotiating-provider-runtime-worker.mjs",
