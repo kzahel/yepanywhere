@@ -34,6 +34,10 @@ import {
 } from "../utils/git-worktree-fixture.js";
 
 const id = "11111111-2222-4333-8444-555555555555";
+/** Whole seconds: `utimes` passes a double, which can lose a millisecond. */
+function secondsFromNow(seconds: number): Date {
+  return new Date((Math.ceil(Date.now() / 1000) + seconds) * 1000);
+}
 let root: string;
 let scanner: ProjectScanner;
 let collections: RetainedSessionCollections;
@@ -195,7 +199,7 @@ it("shares accepted project facts across point/list reads; both providers' appen
         payload: { type: "user_message", message: "append" },
       }) + "\n",
     );
-    const time = new Date(Date.now() + 2000);
+    const time = secondsFromNow(2);
     await utimes(file, time, time);
     world.event(provider, file);
     const actual = JSON.parse(
@@ -227,7 +231,7 @@ it.each(["claude", "codex"] as const)(
     });
     const file = provider === "claude" ? world.claudeFile : world.codexFile;
     await appendFile(file, "\n");
-    const time = new Date(Date.now() + 10_000);
+    const time = secondsFromNow(10);
     await utimes(file, time, time);
     // Claude activity is read from the transcript folder.
     if (provider === "claude") await utimes(world.claudeDir, time, time);
@@ -317,7 +321,7 @@ it("disposal drains an observed batch and prevents a late SQL publication", asyn
     if (event.type === "projects-changed") changes.push(...event.projectIds);
   });
   await appendFile(world.codexFile, "\n");
-  const time = new Date(Date.now() + 2000);
+  const time = secondsFromNow(2);
   await utimes(world.codexFile, time, time);
   world.event("codex", world.codexFile);
   await started;
@@ -573,7 +577,7 @@ it("an append under another Windows spelling of the folder keeps accepted invent
   const revoked = vi.spyOn(scanner, "invalidateCache");
 
   await appendFile(variant.file, "\n");
-  const time = new Date(Date.now() + 10_000);
+  const time = secondsFromNow(10);
   await utimes(variant.file, time, time);
   world.event("codex", variant.file);
   expect(await scanner.getProject(encodeProjectId(elected))).toMatchObject({

@@ -318,6 +318,15 @@ describe("a limited user's project creation through the app", () => {
     const mainId = toUrlProjectId(main);
     await writeFile(join(worktree, "secret.txt"), "only in the worktree\n");
     await writeFile(join(main, "shared.txt"), "in the project\n");
+    const sandboxTmp = join(
+      testDir,
+      "data",
+      "session-sandboxes",
+      "state",
+      "tmp",
+    );
+    await mkdir(sandboxTmp, { recursive: true });
+    await writeFile(join(sandboxTmp, "note.txt"), "in the sandbox\n");
     const plain = "11111111-1111-4111-8111-111111111111";
     const sandboxed = "22222222-2222-4222-8222-222222222222";
     const launched = "33333333-3333-4333-8333-333333333333";
@@ -356,6 +365,8 @@ describe("a limited user's project creation through the app", () => {
       await get(`/api/projects/${mainId}/sessions`)
     ).json()) as { sessions: Array<{ id: string }> };
     expect(new Set(sessions.map(({ id }) => id))).toEqual(new Set(all));
+    const shadowedBySandboxTmp =
+      main.startsWith("/tmp/") || main.startsWith("/var/tmp/");
     for (const sessionId of all) {
       // The conversation is theirs to read, the folder it ran in is not.
       expect(
@@ -364,10 +375,18 @@ describe("a limited user's project creation through the app", () => {
       const refused = await file(sessionId, join(worktree, "secret.txt"));
       expect([403, 404]).toContain(refused.status);
       expect(await refused.text()).not.toContain("only in the worktree");
-      expect(
-        await (await file(sessionId, join(main, "shared.txt"))).text(),
-      ).toBe("in the project\n");
+      const shared = await file(sessionId, join(main, "shared.txt"));
+      if (sessionId === sandboxed && shadowedBySandboxTmp) {
+        // The sandbox mounts private /tmp over host /tmp and binds only its
+        // worktree back, so a main checkout under /tmp stays hidden from it.
+        expect(shared.status).toBe(404);
+      } else {
+        expect(await shared.text()).toBe("in the project\n");
+      }
     }
+    expect(await (await file(sandboxed, "/tmp/note.txt")).text()).toBe(
+      "in the sandbox\n",
+    );
 
     await grant([mainId, toUrlProjectId(worktree)]);
     for (const sessionId of all) {
