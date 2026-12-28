@@ -32,6 +32,25 @@ import {
 
 const launcherFixture = vi.hoisted(() => ({ path: "", target: "" }));
 
+const hostCommonCodexPaths = new Set([
+  "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+  "/Applications/ChatGPT.app/Contents/Resources/codex",
+  "/Applications/Codex.app/Contents/Resources/codex",
+  "/opt/homebrew/bin/codex",
+  "/usr/local/bin/codex",
+]);
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    existsSync: (target: Parameters<typeof actual.existsSync>[0]) =>
+      typeof target === "string" && hostCommonCodexPaths.has(target)
+        ? false
+        : actual.existsSync(target),
+  };
+});
+
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
   const run = promisify(actual.execFile);
@@ -491,5 +510,31 @@ describe("Codex CLI detection", () => {
     prependPath(appDir, stableDir);
 
     await expect(findCodexCliPath()).resolves.toBe(stableCodex);
+  });
+
+  it("retries a failed primary probe instead of falling back to a desktop app prerelease", async () => {
+    const stableDir = makeTempDir("codex-retry-stable-");
+    const appDir = join(
+      makeTempDir("codex-retry-app-"),
+      "ChatGPT.app",
+      "Contents",
+      "Resources",
+      "codex-cli",
+      "bin",
+    );
+    mkdirSync(appDir, { recursive: true });
+    const stableCodex = createCodexScript(
+      stableDir,
+      'if not exist "%~dp0attempted" (type nul > "%~dp0attempted" & exit /b 1)\r\necho codex-cli 98.5.0',
+      `mark="\${0%/*}/attempted"\nif [ ! -f "$mark" ]; then touch "$mark"; exit 1; fi\necho codex-cli 98.5.0`,
+    );
+    createFakeCodex(appDir, "99.0.0-alpha.1");
+    prependPath(appDir, stableDir);
+
+    await expect(detectCodexCli()).resolves.toMatchObject({
+      found: true,
+      path: stableCodex,
+      version: "codex-cli 98.5.0",
+    });
   });
 });

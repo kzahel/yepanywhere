@@ -407,19 +407,31 @@ async function getPathCodexCandidates(): Promise<string[]> {
 async function findAutoCodexCliInstall(
   installationCoordinator: InstallationReadCoordinator,
   retryFailures: boolean,
-): Promise<CodexCliInstall | null> {
+): Promise<{ install: CodexCliInstall | null; shouldRetry: boolean }> {
   const candidates = await discoverCodexCliCandidates(
     installationCoordinator,
     retryFailures,
   );
   const best = candidates.find((candidate) => !candidate.error);
-  return best
-    ? {
-        path: best.path,
-        version: best.version!,
-        normalizedVersion: normalizeCodexCliVersion(best.version),
-      }
-    : null;
+  if (!best) return { install: null, shouldRetry: true };
+  const install: CodexCliInstall = {
+    path: best.path,
+    version: best.version!,
+    normalizedVersion: normalizeCodexCliVersion(best.version),
+  };
+  const hasFailure = candidates.some((candidate) => candidate.error);
+  // Don't silently fall back to a demoted desktop-app prerelease on the first
+  // attempt while a primary candidate's version probe failed.
+  const shouldRetry =
+    !retryFailures &&
+    hasFailure &&
+    isDesktopAppPrerelease({
+      path: install.path,
+      order: 0,
+      version: install.version,
+      normalizedVersion: install.normalizedVersion,
+    });
+  return { install, shouldRetry };
 }
 
 /** Ordered inventory retains rejected version probes for settings diagnostics. */
@@ -654,11 +666,11 @@ async function findCodexCliInstall(
             };
           }
         } else {
-          const install = await findAutoCodexCliInstall(
+          const { install, shouldRetry } = await findAutoCodexCliInstall(
             installationCoordinator,
             attempt > 0,
           );
-          if (install) return install;
+          if (install && !shouldRetry) return install;
         }
 
         if (attempt === 0) {

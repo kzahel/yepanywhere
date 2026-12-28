@@ -256,7 +256,7 @@ it("serves retained sidebar and detail while provider reads wait in the shared F
       order.push(name);
       return value;
     });
-  const jobs = Promise.all([
+  const orderedJobs = [
     record("opencode", f.openCode.getProjectId("worktree")),
     record(
       "spawn",
@@ -283,6 +283,14 @@ it("serves retained sidebar and detail while provider reads wait in the shared F
       }),
     ),
     record("latest", readAntigravityLatestStepError(f.scope, parent, f.host)),
+  ] as const;
+  // Wait for latest's async stat stamp to enqueue on the shared FIFO before
+  // submitting tracker and hints, so FIFO order is deterministic.
+  await vi.waitFor(() => {
+    expect(f.host.getStats().pendingJobs).toBe(5);
+  });
+  const jobs = Promise.all([
+    ...orderedJobs,
     record("tracker", tracker.reconcile({ root: true })),
     record("hints", hints.changedPaths()),
   ]);
@@ -335,6 +343,13 @@ it("recycles only the held job at 15 seconds and drains queued reads on the repl
   await f.entered;
   const project = f.openCode.getProjectId("worktree");
   const latest = readAntigravityLatestStepError(f.scope, parent, f.host);
+  // readAntigravityLatestStepError stats the DB files asynchronously before
+  // submitting its worker job; let that I/O settle without advancing faked
+  // setTimeout timers.
+  const enqueueDeadline = Date.now() + 5_000;
+  while (f.host.getStats().pendingJobs < 3 && Date.now() < enqueueDeadline) {
+    await setImmediate();
+  }
   vi.advanceTimersByTime(14_999);
   expect(f.host.getStats()).toMatchObject({ pendingJobs: 3, workersFailed: 0 });
   vi.advanceTimersByTime(1);
