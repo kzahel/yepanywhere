@@ -96,4 +96,20 @@ occurrence. The smoke's readiness budget is unchanged. This does not establish
 the cause; check the next failing log for `version_probe_slow`.
 Contributing-model: claude-opus-5-5.
 
+2026-12-28 — the unresolved-SID `icacls` 1332 family in
+`packages/server/src/utils/filePermissions.ts` is fixed. Prefixing the SID with
+`*` is not sufficient: `icacls` exits 1332 for any edit naming a SID it cannot
+map. Inherited entries are now left to `/inheritance:r`, and explicit
+unresolved allow and deny entries are purged by SID through .NET. That also
+exposed a race in which concurrent parent and child ACL edits left inherited
+entries on the child; strict edits are now serialized within the process.
+With the default `%TEMP%` carrying five unresolved SIDs, the file-permission,
+provider-installation and public-file-share suites pass at default timeouts.
+`PublicShareService.test.ts` reports no 1332, but passes 63 of 64 runnable tests
+only with a 120-second limit: each strict call spawns four `icacls` processes
+and one PowerShell, so many of its tests exceed the default 5 seconds. The one
+remaining failure is the symlink-privilege family. Those two and the other
+families above keep this gap open.
+Contributing-model: claude-opus-5-6.
+
 Found 2026-09-12 while validating Windows directory-sync persistence fixes.

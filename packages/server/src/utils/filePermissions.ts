@@ -14,6 +14,12 @@ export interface WindowsAclEntry {
   permissions: string[];
 }
 
+interface WindowsAclRemovalPlan {
+  grantPrincipals: string[];
+  denyPrincipals: string[];
+  unresolvedSids: string[];
+}
+
 export interface WindowsAclVerification {
   valid: boolean;
   reason?: string;
@@ -26,10 +32,13 @@ export interface WindowsCurrentIdentity {
 
 const execFileAsync = promisify(execFile);
 const WINDOWS_OWNER_QUERY_PATH_ENV = "YEP_OWNER_ONLY_QUERY_PATH";
+const WINDOWS_PURGE_SIDS_ENV = "YEP_OWNER_ONLY_PURGE_SIDS";
+const WINDOWS_RAW_SID_PATTERN = /^\*?(S-\d+(?:-\d+)+)$/i;
 const WINDOWS_CURRENT_IDENTITY_COMMAND =
   "$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent(); " +
   "[pscustomobject]@{ principal = $identity.Name; sid = $identity.User.Value } | ConvertTo-Json -Compress";
 let windowsCurrentIdentityPromise: Promise<WindowsCurrentIdentity> | undefined;
+let windowsAclEditTail: Promise<void> = Promise.resolve();
 
 const WINDOWS_SHARED_PRINCIPALS_TO_REMOVE = [
   "*S-1-1-0", // Everyone
@@ -37,6 +46,12 @@ const WINDOWS_SHARED_PRINCIPALS_TO_REMOVE = [
   "*S-1-5-32-545", // Builtin Users
   "*S-1-5-32-546", // Builtin Guests
 ];
+
+/** `icacls` reads a SID without a leading `*` as an account name. */
+function toIcaclsPrincipal(principal: string): string {
+  const sid = WINDOWS_RAW_SID_PATTERN.exec(principal)?.[1];
+  return sid ? `*${sid}` : principal;
+}
 
 /**
  * Build an `icacls` command that removes inherited shared access and grants
@@ -47,7 +62,7 @@ export function buildWindowsSetOwnerIcaclsArgs(
   targetPath: string,
   principal: string,
 ): string[] {
-  return [targetPath, "/setowner", principal];
+  return [targetPath, "/setowner", toIcaclsPrincipal(principal)];
 }
 
 export function buildOwnerOnlyIcaclsArgs(
@@ -55,18 +70,19 @@ export function buildOwnerOnlyIcaclsArgs(
   username = userInfo().username,
   kind: OwnerOnlyPathKind = "file",
   otherPrincipals: readonly string[] = WINDOWS_SHARED_PRINCIPALS_TO_REMOVE,
+  deniedPrincipals: readonly string[] = [],
 ): string[] {
-  const grant =
-    kind === "directory" ? `${username}:(OI)(CI)F` : `${username}:F`;
+  const owner = toIcaclsPrincipal(username);
+  const grant = kind === "directory" ? `${owner}:(OI)(CI)F` : `${owner}:F`;
   return [
     targetPath,
     "/inheritance:r",
     "/remove:d",
-    username,
+    ...new Set([owner, ...deniedPrincipals.map(toIcaclsPrincipal)]),
     "/grant:r",
     grant,
     ...(otherPrincipals.length > 0
-      ? ["/remove:g", ...new Set(otherPrincipals)]
+      ? ["/remove:g", ...new Set(otherPrincipals.map(toIcaclsPrincipal))]
       : []),
   ];
 }
@@ -98,6 +114,41 @@ export function parseWindowsIcaclsOutput(
     });
   }
   return entries;
+}
+
+/**
+ * Select the explicit non-owner entries that must be removed individually.
+ * Inherited entries are omitted because `/inheritance:r` drops them all.
+ *
+ * `icacls` prints a raw SID only when it cannot map it to an account, and then
+ * exits 1332 for any edit naming that SID, even as `*S-...`. Those entries need
+ * a removal path other than `icacls`.
+ */
+export function planWindowsAclRemovals(
+  entries: readonly WindowsAclEntry[],
+  owner: string,
+): WindowsAclRemovalPlan {
+  const normalizedOwner = owner.toLocaleLowerCase("en-US");
+  const grantPrincipals = new Set<string>();
+  const denyPrincipals = new Set<string>();
+  const unresolvedSids = new Set<string>();
+  for (const { principal, access, permissions } of entries) {
+    if (
+      permissions.includes("I") ||
+      principal.toLocaleLowerCase("en-US") === normalizedOwner
+    ) {
+      continue;
+    }
+    const sid = WINDOWS_RAW_SID_PATTERN.exec(principal)?.[1];
+    if (sid) unresolvedSids.add(sid);
+    else if (access === "deny") denyPrincipals.add(principal);
+    else grantPrincipals.add(principal);
+  }
+  return {
+    grantPrincipals: [...grantPrincipals],
+    denyPrincipals: [...denyPrincipals],
+    unresolvedSids: [...unresolvedSids],
+  };
 }
 
 export function verifyWindowsOwnerOnlyAcl(
@@ -285,6 +336,77 @@ async function getWindowsObjectOwnerSid(
   return stdout.trim();
 }
 
+/** Remove explicit allow and deny entries by SID, without account lookup. */
+async function purgeWindowsAclSids(
+  targetPath: string,
+  kind: OwnerOnlyPathKind,
+  sids: readonly string[],
+): Promise<void> {
+  const type = `[System.IO.${kind === "directory" ? "Directory" : "File"}]`;
+  const command =
+    "$ErrorActionPreference = 'Stop'; " +
+    `$path = $env:${WINDOWS_OWNER_QUERY_PATH_ENV}; ` +
+    `$acl = ${type}::GetAccessControl($path); ` +
+    `foreach ($sid in $env:${WINDOWS_PURGE_SIDS_ENV}.Split(',')) { ` +
+    "$acl.PurgeAccessRules([System.Security.Principal.SecurityIdentifier]$sid) }; " +
+    `${type}::SetAccessControl($path, $acl)`;
+  await execFileAsync(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", command],
+    {
+      env: {
+        ...process.env,
+        [WINDOWS_OWNER_QUERY_PATH_ENV]: targetPath,
+        [WINDOWS_PURGE_SIDS_ENV]: sids.join(","),
+      },
+      windowsHide: true,
+    },
+  );
+}
+
+/**
+ * Windows propagates a directory's ACL edit to its children without a lock, so
+ * a concurrent child edit can be overwritten and regain inherited entries.
+ */
+function serializeWindowsAclEdit(edit: () => Promise<void>): Promise<void> {
+  const result = windowsAclEditTail.then(edit);
+  windowsAclEditTail = result.catch(() => undefined);
+  return result;
+}
+
+async function applyWindowsOwnerOnlyAcl(
+  targetPath: string,
+  kind: OwnerOnlyPathKind,
+  owner: string,
+): Promise<void> {
+  const { stdout: beforeOutput } = await execFileAsync("icacls", [targetPath], {
+    windowsHide: true,
+  });
+  const removals = planWindowsAclRemovals(
+    parseWindowsIcaclsOutput(beforeOutput, targetPath),
+    owner,
+  );
+  await execFileAsync(
+    "icacls",
+    buildWindowsSetOwnerIcaclsArgs(targetPath, owner),
+    { windowsHide: true },
+  );
+  if (removals.unresolvedSids.length > 0) {
+    await purgeWindowsAclSids(targetPath, kind, removals.unresolvedSids);
+  }
+  await execFileAsync(
+    "icacls",
+    buildOwnerOnlyIcaclsArgs(
+      targetPath,
+      owner,
+      kind,
+      removals.grantPrincipals,
+      removals.denyPrincipals,
+    ),
+    { windowsHide: true },
+  );
+}
+
 async function enforceWindowsOwnerOnlyPathPermissionsStrict(
   targetPath: string,
   kind: OwnerOnlyPathKind,
@@ -303,30 +425,8 @@ async function enforceWindowsOwnerOnlyPathPermissionsStrict(
   }
 
   const identity = await getWindowsCurrentIdentity();
-  const { stdout: beforeOutput } = await execFileAsync("icacls", [targetPath], {
-    windowsHide: true,
-  });
-  const otherPrincipals = parseWindowsIcaclsOutput(beforeOutput, targetPath)
-    .map((entry) => entry.principal)
-    .filter(
-      (principal) =>
-        principal.toLocaleLowerCase("en-US") !==
-        identity.principal.toLocaleLowerCase("en-US"),
-    );
-  await execFileAsync(
-    "icacls",
-    buildWindowsSetOwnerIcaclsArgs(targetPath, identity.principal),
-    { windowsHide: true },
-  );
-  await execFileAsync(
-    "icacls",
-    buildOwnerOnlyIcaclsArgs(
-      targetPath,
-      identity.principal,
-      kind,
-      otherPrincipals,
-    ),
-    { windowsHide: true },
+  await serializeWindowsAclEdit(() =>
+    applyWindowsOwnerOnlyAcl(targetPath, kind, identity.principal),
   );
   const ownerVerification = verifyWindowsObjectOwner(
     identity.sid,
