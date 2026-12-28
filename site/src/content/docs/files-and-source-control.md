@@ -54,8 +54,6 @@ resolve conflicts.
 
 ## Linked Git worktrees
 
-*Ships in upcoming 0.15.2 / source.*
-
 If you create linked Git worktrees for a repository (including WSL Git
 worktrees on Windows), Source Control adds a worktree selector so you can
 inspect diffs, files, and blame in any worktree without leaving the project.

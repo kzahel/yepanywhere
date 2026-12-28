@@ -23,11 +23,9 @@ login exactly as before.
   percentage, reset times, and when that reading was taken.
 - **Change accounts mid-conversation.** Move an existing Claude, Codex, or
   routed Antigravity session to another account; the next message resumes the
-  same transcript on the new account (routed Antigravity switching ships in
-  upcoming 0.15.2 / source).
+  same transcript on the new account.
 - **Standalone `/routers` dashboard.** Compare live streams, cache hit rate,
-  cost, and quota windows across connected routers in one place *(upcoming
-  0.15.2 / source)*.
+  cost, and quota windows across connected routers in one place.
 
 ## Requirements and limits
 
@@ -36,8 +34,7 @@ login exactly as before.
   Antigravity account's quota with `agy usage`, which needs `agy` 1.5.22 or
   later on the router host.
 - **Local-socket routers** require a **macOS or Linux** server. **Hosted HTTPS
-  routers** also work in New Session on **Windows** *(upcoming 0.15.2 /
-  source; on npm 0.15.1, router controls are macOS and Linux only)*.
+  routers** also work in New Session on **Windows**.
 - Routed sessions must be **local, unsandboxed launches**. Remote executors
   and Yep Anywhere project-write sandboxes are refused.
 - Only the server owner configures routers or chooses accounts. Limited
@@ -89,11 +86,9 @@ controls and choose the **Account** tab (on phones, tap the model pill, then
 **Account**). Pick a pool and account—or **This computer (direct login)** for
 Claude and Codex—then **Apply account change**.
 
-- **Routed Antigravity switching** *(upcoming 0.15.2 / source)* moves between
-  router accounts only. Moving directly to or from a direct local Antigravity
-  login is refused because direct and routed Antigravity sessions use separate
-  stores. (On npm 0.15.1, Antigravity sessions show their pinned account
-  read-only.)
+- **Routed Antigravity switching** moves between router accounts only. Moving
+  directly to or from a direct local Antigravity login is refused because
+  direct and routed Antigravity sessions use separate stores.
 - **Not seamless / no automatic failover.** Applying a switch stops the
   provider immediately and can interrupt an active turn. The conversation
   resumes on the new account when you send the next message; prompt cache is
@@ -101,9 +96,6 @@ Claude and Codex—then **Apply account change**.
   turn.
 
 ## Standalone `/routers` dashboard and quota
-
-*The `/routers` dashboard and multiple routers per server ship in upcoming
-0.15.2 / source.*
 
 ![Router dashboard comparing remaining quota across Claude, Codex and Antigravity accounts](/screenshots/desktop-account-quota.png)
 
@@ -134,11 +126,10 @@ showing raw router responses or file paths.
 
 **Disconnect** revokes that router integration and its session credentials. If
 a router is offline, Yep Anywhere blocks new routed launches to it and offers
-**Finish disconnecting** until the router acknowledges. On `main` (upcoming
-0.15.2), a Yep Anywhere server can connect to **several routers at once**
-(for example, both a local router and a hosted team router), with pools grouped
-by router. (On npm 0.15.1, only one router is configured per installation.)
-Sessions started under an old pairing do not move to a new one.
+**Finish disconnecting** until the router acknowledges. A Yep Anywhere server
+can connect to **several routers at once** (for example, both a local router
+and a hosted team router), with pools grouped by router. Sessions started under
+an old pairing do not move to a new one.
 
 ## Security boundaries
 

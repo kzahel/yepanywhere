@@ -3,7 +3,10 @@ title: iPad and iPhone Home Screen
 description: Add Yep Anywhere to an iPad or iPhone Home Screen so it opens like an app, and stay signed in.
 ---
 
-Yep Anywhere has no App Store app. Safari can instead add it to the Home
+If you prefer not to install the
+[App Store app](https://apps.apple.com/us/app/yep-anywhere/id6818832768), are
+in a region where it is not listed (France or China mainland), or are on an
+older iOS version (before iOS 17), Safari can add Yep Anywhere to your Home
 Screen as a web app: it gets its own icon, opens full screen without Safari's
 address bar, and appears in the app switcher like any other app. These steps
 work the same for the owner and for a [limited user](/docs/local-access#limited-users-preview).

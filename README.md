@@ -13,15 +13,16 @@
 <p align="center">
   <a href="https://yepanywhere.com">yepanywhere.com</a> ·
   <a href="https://yepanywhere.com/demo/">Try the interactive demo</a> ·
-  <a href="https://yepanywhere.com/download">Desktop &amp; Android apps</a> ·
+  <a href="https://yepanywhere.com/download">Desktop &amp; mobile apps</a> ·
   <a href="https://yepanywhere.com/compare">Compare</a>
 </p>
 
-A complete browser workspace and Android app for coding agents. Yep Anywhere runs
+A complete browser workspace and mobile apps for coding agents. Yep Anywhere runs
 Claude Code, Codex, Antigravity, and more (including experimental Grok Build, pi,
 and OpenCode integrations) on the machines you control. Start, supervise, and
 coordinate sessions—approvals, diffs, files, and paired servers—from any modern
-web browser or the [Android app on Google Play](https://play.google.com/store/apps/details?id=com.yepanywhere.mobile).
+web browser or the [iOS](https://apps.apple.com/us/app/yep-anywhere/id6818832768)
+and [Android](https://play.google.com/store/apps/details?id=com.yepanywhere.mobile) apps.
 The server owns each agent process, so work keeps running when you close the tab
 or switch devices.
 
@@ -34,8 +35,10 @@ yepanywhere
 
 Open `http://localhost:3400` in your browser (requires Node.js `^22.16 || ^23.11 || >=24.10`).
 Prefer an installer? Grab the [signed macOS/Windows desktop beta](https://yepanywhere.com/download),
+the [iOS app on the App Store](https://apps.apple.com/us/app/yep-anywhere/id6818832768)
+(173 countries and regions, excluding France and China mainland; iOS 17+),
 the [Android app on Google Play](https://play.google.com/store/apps/details?id=com.yepanywhere.mobile)
-(supported regions, excluding France; iOS is in internal TestFlight), or try the
+(177 countries and regions, excluding France), or try the
 [zero-install interactive demo](https://yepanywhere.com/demo/).
 
 - **Private by architecture.** No hosted product account. Ordinary sessions run
@@ -66,33 +69,31 @@ Node.js installation.
   projects, and let authorized agents start, resume, message, approve, schedule,
   and follow sessions across providers and machines via the opt-in, alpha
   [HTTP v0 Agent API](https://yepanywhere.com/docs/multi-server-and-agent-api)
-  (`ya-v0`). *(Fleet Inbox, Project Boss, v0 `resume`, and API/CLI Schedules
-  ship in upcoming 0.15.2 / source; npm `latest` is 0.15.1.)*
+  (`ya-v0`). *(Schedules are alpha and API/CLI-only, with no web UI or event
+  triggers.)*
 - **Keep many agents organized** — Triage by attention tier, steer active
   work, queue follow-ups or wait for a quiet repo with Project Queue, ask `/btw`
   side questions, rewind Claude sessions in place, search older sessions, catch
   up with recaps, and fork or clone conversations—plus session labels (up to 16
   per session), Inbox visibility (`active-only` or `attention-only`), Grouped
-  Inbox, and bulk actions with Undo *(upcoming 0.15.2 / source)*.
+  Inbox, and bulk actions with Undo.
 - **See the whole session** — Follow the complete conversation, tool calls, and
   available thinking, or use Conversation view when you only need the result.
 - **Work comfortably from a phone** — Approve tools, answer questions, upload
   files and photos, dictate with browser, hosted, or local speech models, and
-  receive Web Push or native Android push notifications.
+  receive Web Push or native iOS and Android push notifications.
 - **Review and ship** — Browse files, diffs, and blame; switch between linked
-  Git worktrees you create *(upcoming 0.15.2 / source; Yep Anywhere does not
-  create or remove worktrees)*; send line-comment reviews to an agent;
-  explicitly check remotes, fast-forward pull, or push.
+  Git worktrees you create *(Yep Anywhere does not create or remove
+  worktrees)*; send line-comment reviews to an agent; explicitly check remotes,
+  fast-forward pull, or push.
 - **Pool provider accounts** — Connect one or more optional, open-source
   [Agent Auth Routers](https://github.com/kzahel/agent-auth-router) to pool
   Claude, Codex, and Antigravity accounts, compare quota on `/routers`, and
-  switch Claude, Codex, or routed Antigravity sessions to another account
-  *(multiple routers, `/routers`, Windows hosted routers, and routed
-  Antigravity switching ship in upcoming 0.15.2 / source)*.
+  switch Claude, Codex, or routed Antigravity sessions to another account.
 - **Preview and share safely** — Run agent-built HTML in an isolated,
   credential-free viewer, and publish deliberate read-only live or frozen
-  session links (including chosen workers and subagents in upcoming 0.15.2 /
-  source) or file links you can revoke.
+  session links (including chosen workers and subagents) or file links you can
+  revoke.
 - **Let agents and you see a screen** — Offer the separately installed,
   signature-verified Machine Control app to eligible agents, and stream Android
   devices, emulators, and iOS Simulators to your browser with touch control.
@@ -113,13 +114,13 @@ preview on an eligible hosted client. See the
 |----------|--------|-------|
 | Claude Code | Stable | Primary provider: streaming, approvals, diffs, steering, model controls |
 | Codex | Stable | Streaming, approvals, apply-patch diffs, steering, effort controls |
-| Antigravity | Stable | Through `agy acp` 1.5.13+ on macOS and Linux x64 (Windows support is new in upcoming 0.15.2 / source); paged native history, quota, subagents; no fork, rewind, or inline images |
-| Grok Build, pi, OpenCode | Experimental | Capabilities vary by upstream; pi permission modes, tool approvals, and steering ship in upcoming 0.15.2 / source (npm 0.15.1 runs pi tools without a YA approval bridge) |
+| Antigravity | Stable | Through `agy acp` 1.5.13+ on macOS, Linux x64, and Windows; paged native history, quota, subagents; no fork, rewind, or inline images |
+| Grok Build, pi, OpenCode | Experimental | Capabilities vary by upstream; pi supports permission modes, tool approvals, and steering |
 | GitHub Copilot CLI | Read-only | Lists and follows existing Copilot CLI sessions; does not start or drive them |
 
-Claude Gateway (an Anthropic-compatible endpoint) and CodexOSS (local models,
-with steering and permission-mode controls in upcoming 0.15.2 / source) are
-advanced opt-in routes. See the
+Claude Gateway (an Anthropic-compatible endpoint with per-endpoint API keys and
+vision override) and CodexOSS (local models with steering and permission-mode
+controls) are advanced opt-in routes. See the
 [provider guide](https://yepanywhere.com/docs/providers).
 
 ## Screenshots
@@ -181,10 +182,11 @@ rather than a network home share (`YEP_DATA_DIR=...`); see
 for details.
 
 The responsive browser client supports the full phone and tablet workflow.
-The Android app is live on
+Native mobile apps are live on the
+[Apple App Store](https://apps.apple.com/us/app/yep-anywhere/id6818832768)
+(173 countries and regions, excluding France and China mainland; iOS 17+) and
 [Google Play](https://play.google.com/store/apps/details?id=com.yepanywhere.mobile)
-in 177 countries and regions (France excluded); iOS is in internal TestFlight
-testing. The free
+(177 countries and regions, excluding France). The free
 [Chrome extension](https://yepanywhere.com/docs/chrome-extension) on the Chrome
 Web Store finds sessions related to the GitHub issue, pull request, or Jira
 ticket you are viewing. See the
@@ -235,8 +237,7 @@ or `yepanywhere --setup-auth "<password>"` for headless setup and recovery. See
 **Private network:** If you only need to reach a solo install from your phone,
 a VPN such as Tailscale is usually simpler than deploying your own relay: put
 the phone and dev machine on the same private network, then open the Yep
-Anywhere server from the phone (or use Direct-only Remote Access in upcoming
-0.15.2 / source).
+Anywhere server from the phone (or use Direct-only Remote Access).
 
 **Self-hosted web access:** Prefer to run your own public infrastructure? Use
 Caddy or any reverse proxy with SSL termination. See the

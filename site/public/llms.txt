@@ -1,19 +1,19 @@
 # Yep Anywhere
 
-> Open-source (MIT), self-hosted browser workspace and Android app for coding agents. It runs Claude Code, Codex, and Antigravity on your own macOS, Windows, or Linux machines and lets you supervise and coordinate sessions from any modern browser or the Android app on Google Play.
+> Open-source (MIT), self-hosted browser workspace and iOS/Android apps for coding agents. It runs Claude Code, Codex, and Antigravity on your own macOS, Windows, or Linux machines and lets you supervise and coordinate sessions from any modern browser or the native iOS and Android apps.
 
 - **Providers:** Stable: Claude Code, Codex, Antigravity (`agy` 1.5.13+). Experimental: Grok Build, pi, OpenCode. Read-only viewer: GitHub Copilot CLI. Advanced routes: Claude Gateway, CodexOSS.
 - **Subscriptions & auth:** Uses each provider's official CLI and your existing Claude or ChatGPT sign-in (or API key). No Yep Anywhere account. Optional separate [Agent Auth Router](https://github.com/kzahel/agent-auth-router) pools accounts, shows cached quota, and supports mid-session switching (stops the active process; no automatic failover).
-- **Remote access:** Direct over LAN or Tailscale, Direct-only Remote Access (SRP + E2E without a relay, upcoming 0.15.2 / source), or the free end-to-end encrypted public relay (SRP-6a + NaCl secretbox; self-hostable). Public read-only share links are a separate opt-in path readable by the relay operator.
+- **Remote access:** Direct over LAN or Tailscale, Direct-only Remote Access (SRP + E2E without a relay), or the free end-to-end encrypted public relay (SRP-6a + NaCl secretbox; self-hostable). Public read-only share links are a separate opt-in path readable by the relay operator.
 - **Quick start:** Requires Node.js `^22.16 || ^23.11 || >=24.10`. Run `npm i -g yepanywhere && yepanywhere`, then open `http://localhost:3400` (or install the beta desktop app for macOS or Windows).
-- **Mobile & browser:** Works in any modern browser on desktop, tablet, or phone. Android app is live on Google Play in 177 countries and regions (excluding France). iOS is in internal TestFlight (no public App Store release yet; Safari Home Screen is supported). Free Chrome extension on the Chrome Web Store.
-- **Multi-machine & multi-agent coordination:** Server Connections pairs servers directionally; the opt-in, alpha HTTP v0 Agent API (`ya-v0`) lets authorized agents start, message, approve, attach files to, and follow sessions across providers and paired servers. Fleet Inbox (one inbox across paired servers with inline tool approvals), Project Boss, Session Labels, Inbox Visibility, Grouped Inbox, Git worktree discovery/switching, and API/CLI-only Schedules (no web UI, no event triggers) are on `main` (upcoming 0.15.2; npm `latest` is 0.15.1).
+- **Mobile & browser:** Works in any modern browser on desktop, tablet, or phone. iOS app is live on the Apple App Store in 173 countries and regions (excluding France and China mainland; iOS 17+). Android app is live on Google Play in 177 countries and regions (excluding France). Safari Home Screen is also supported on iOS/iPadOS. Free Chrome extension on the Chrome Web Store.
+- **Multi-machine & multi-agent coordination:** Server Connections pairs servers directionally; Fleet Inbox combines paired servers into one inbox with inline tool approvals; Project Boss coordinates workers across providers and projects; and the opt-in, alpha HTTP v0 Agent API (`ya-v0`) lets authorized agents start, resume, message, approve, attach files to, schedule, and follow sessions across providers and paired servers. Also includes Session Labels, Inbox Visibility, Grouped Inbox, Git worktree discovery/switching, and alpha API/CLI-only Schedules (no web UI, no event triggers).
 - **Limits to note:** The host computer must stay on. Yep Anywhere discovers and switches linked Git worktrees you create but does not create or remove them. Session sandboxing is Linux-only (Bubblewrap).
 
 ## Start & Download
 - [Home](https://yepanywhere.com/)
 - [Interactive demo (no install)](https://yepanywhere.com/demo/)
-- [Download desktop apps & Android](https://yepanywhere.com/download)
+- [Download desktop, iOS, & Android apps](https://yepanywhere.com/download)
 - [Features catalog](https://yepanywhere.com/features)
 - [Getting started](https://yepanywhere.com/docs/getting-started)
 - [Install from npm](https://yepanywhere.com/docs/install-npm)

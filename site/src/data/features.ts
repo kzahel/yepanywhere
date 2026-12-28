@@ -129,7 +129,7 @@ export const features = [
     status: "stable",
     docsPath: "/docs/notifications-and-voice",
     availability:
-      "Browser Web Push, with native push in the Android app on Google Play and internal iOS TestFlight.",
+      "Browser Web Push, with native push in the Android app on Google Play and the iOS app on the Apple App Store.",
     sourceRefs: ["topics/notifications.md"],
   },
   {
@@ -174,7 +174,7 @@ export const features = [
     status: "experimental",
     docsPath: "/docs/multi-server-and-agent-api",
     availability:
-      "Owner-only; requires at least one paired server. Inline actions cover tool approvals (not questions). Ships in upcoming 0.15.2 / source.",
+      "Owner-only; requires at least one paired server. Inline actions cover tool approvals (not questions).",
     image: {
       src: "/screenshots/desktop-fleet-inbox.png",
       alt: "Fleet Inbox grouping coding agent sessions from three servers, with approvals to allow or deny inline",
@@ -209,7 +209,6 @@ export const features = [
     category: "coordinate",
     status: "stable",
     docsPath: "/docs/sessions-and-approvals",
-    availability: "Ships in upcoming 0.15.2 / source.",
     sourceRefs: [
       "topics/inbox.md",
       "packages/shared/src/server-capabilities-session-labels.ts",
@@ -234,7 +233,6 @@ export const features = [
     status: "stable",
     docsPath: "/docs/sessions-and-approvals",
     providers: ["claude", "codex", "antigravity", "grok", "pi"],
-    availability: "pi steering ships in upcoming 0.15.2 / source.",
     featured: true,
     sourceRefs: [
       "topics/message-control-steer-queue-btw-later-interrupt.md",
@@ -250,7 +248,7 @@ export const features = [
     status: "stable",
     docsPath: "/docs/project-boss",
     availability:
-      "Ships in upcoming 0.15.2 / source. Starting or messaging workers requires Agent session commands.",
+      "Starting or messaging workers requires Agent session commands.",
     image: {
       src: "/screenshots/desktop-agent-coordination.png",
       alt: "A boss session coordinating Claude Code and Codex workers, with each worker's live status",
@@ -279,7 +277,7 @@ export const features = [
     status: "experimental",
     docsPath: "/docs/multi-server-and-agent-api",
     availability:
-      "Alpha; HTTP v0 API and ya-v0 schedule CLI only (no web UI and no event triggers). Ships in upcoming 0.15.2 / source.",
+      "Alpha; HTTP v0 API and ya-v0 schedule CLI only (no web UI and no event triggers).",
     sourceRefs: ["topics/http-api-v0.md", "packages/server/src/schedules"],
   },
   {
@@ -411,7 +409,7 @@ export const features = [
     docsPath: "/docs/agent-auth-router",
     providers: ["claude", "codex", "antigravity"],
     availability:
-      "Optional separate companion app; ordinary sessions use no proxy. Local-socket routers need macOS or Linux; multiple routers, /routers, routed Antigravity switching, and Windows hosted routers ship in upcoming 0.15.2 / source.",
+      "Optional separate companion app; ordinary sessions use no proxy. Local-socket routers need macOS or Linux; hosted HTTPS routers also work on Windows.",
     image: {
       src: "/screenshots/desktop-account-quota.png",
       alt: "Router dashboard comparing remaining quota across Claude, Codex and Antigravity accounts",
@@ -477,7 +475,7 @@ export const features = [
     status: "stable",
     docsPath: "/docs/files-and-source-control",
     availability:
-      "Discovers and switches worktrees you create; Yep Anywhere does not create or remove worktrees. Ships in upcoming 0.15.2 / source.",
+      "Discovers and switches worktrees you create; Yep Anywhere does not create or remove worktrees.",
     sourceRefs: [
       "topics/project-paths.md",
       "packages/client/src/pages/SourceWorktreeSelector.tsx",
@@ -524,7 +522,7 @@ export const features = [
     docsPath: "/docs/machine-control",
     providers: ["claude", "codex", "pi"],
     availability:
-      "Off by default; requires the separately installed Machine Control app on macOS, Windows, or Linux. pi eligibility ships in upcoming 0.15.2 / source.",
+      "Off by default; requires the separately installed Machine Control app on macOS, Windows, or Linux.",
     sourceRefs: [
       "topics/optional-computer-control.md",
       "packages/server/src/routes/machine-control.ts",

@@ -5,8 +5,8 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 ---
 
 <BaseLayout
-  title="Download Yep Anywhere — Desktop, Android, and npm"
-  description="Download Yep Anywhere: signed beta installers for macOS and Windows, the Android app on Google Play, the Chrome extension, or the npm server install."
+  title="Download Yep Anywhere — Desktop, iOS, Android, and npm"
+  description="Download Yep Anywhere: signed beta installers for macOS and Windows, the iOS app on the Apple App Store, the Android app on Google Play, the Chrome extension, or the npm server install."
 >
   <Header />
   <main id="main-content">
@@ -14,7 +14,7 @@ import BaseLayout from "../layouts/BaseLayout.astro";
       <div class="site-container">
         <p class="eyebrow">Desktop, mobile, and CLI</p>
         <h1>Download Yep Anywhere.</h1>
-        <p class="lede">Run your agents on your own computer with a signed macOS or Windows desktop installer or npm, then pick up the full workspace from any browser or the Android app on Google Play.</p>
+        <p class="lede">Run your agents on your own computer with a signed macOS or Windows desktop installer or npm, then pick up the full workspace from any browser or the iOS and Android apps.</p>
       </div>
     </section>
 
@@ -67,17 +67,18 @@ import BaseLayout from "../layouts/BaseLayout.astro";
         <div class="mobile-panel">
           <div class="panel-heading">
             <div>
-              <p class="eyebrow">Android app</p>
-              <h2>Supervise from your Android phone</h2>
+              <p class="eyebrow">Mobile apps</p>
+              <h2>Supervise from iPhone, iPad, or Android</h2>
             </div>
             <span class="live-badge">Available</span>
           </div>
-          <p class="mobile-copy">The Android app is live on Google Play in 177 countries and regions (excluding France). It bundles the full client with saved hosts, native sign-in, and optional push notifications. Requires your own Yep Anywhere server.</p>
+          <p class="mobile-copy">The iOS app (Apple App Store, 173 countries and regions excluding France and China mainland; iOS 17+) and Android app (Google Play, 177 countries and regions excluding France) bundle the full client with saved hosts, native sign-in, and optional push notifications. Requires your own Yep Anywhere server.</p>
           <div class="mobile-actions">
+            <a class="btn btn-primary" href="https://apps.apple.com/us/app/yep-anywhere/id6818832768">Get on the App Store <span aria-hidden="true">↗</span></a>
             <a class="btn btn-primary" href="https://play.google.com/store/apps/details?id=com.yepanywhere.mobile">Get on Google Play <span aria-hidden="true">↗</span></a>
             <a class="text-action" href="/docs/remote-access#mobile-companion-apps">Mobile setup guide <span aria-hidden="true">→</span></a>
           </div>
-          <p class="ios-note">On iPhone or iPad? iOS is in internal TestFlight with no public App Store app yet—use Safari and <a href="/docs/home-screen">add Yep Anywhere to your Home Screen</a>.</p>
+          <p class="ios-note">In an excluded region or prefer not to install an app? The full client works in any mobile browser—on iPhone and iPad, you can also <a href="/docs/home-screen">add Yep Anywhere to your Home Screen</a> from Safari.</p>
         </div>
 
         <div class="other-paths">

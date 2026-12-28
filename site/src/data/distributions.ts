@@ -102,11 +102,13 @@ export const distributions = [
   {
     id: "ios-app",
     name: "iOS app",
-    platform: "iOS · internal TestFlight",
-    status: "development",
+    platform: "iOS · App Store",
+    status: "available",
     summary:
-      "In internal TestFlight with no public App Store release yet. On iPhone and iPad, use the responsive browser client or add it to your Home Screen.",
-    docsPath: "/docs/home-screen",
+      "Available on the App Store in supported regions (173 countries and regions, excluding France and China mainland; iOS 17+): bundles the full client with native sign-in, Keychain-protected saved hosts, and optional push notifications.",
+    docsPath: "/docs/remote-access",
+    downloadUrl: "https://apps.apple.com/us/app/yep-anywhere/id6818832768",
+    actionLabel: "Get on the App Store",
     sourceRefs: [
       "packages/ios/README.md",
       "docs/distribution/mobile/README.md",

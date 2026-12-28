@@ -172,7 +172,7 @@ export const comparisonRows: readonly ComparisonRow[] = [
   {
     label: "Phone and tablet",
     cells: {
-      yep: "Any modern mobile browser; Android app on Google Play (177 countries and regions, excluding France); iOS in internal TestFlight",
+      yep: "Any modern mobile browser; Android app on Google Play (177 countries and regions, excluding France); iOS app on the Apple App Store (173 countries and regions, excluding France and China mainland; iOS 17+)",
       "claude-rc": "Claude iOS and Android apps, claude.ai/code",
       "codex-rc":
         "ChatGPT iOS and Android apps; another Mac or Windows desktop where rolled out",
@@ -187,7 +187,7 @@ export const comparisonRows: readonly ComparisonRow[] = [
   {
     label: "Managed Git worktrees",
     cells: {
-      yep: "No; discovers and switches linked worktrees you create under their main project (upcoming 0.15.2 / source); does not create or remove worktrees",
+      yep: "No; discovers and switches linked worktrees you create under their main project; does not create or remove worktrees",
       "claude-rc": "Optional per-session worktree in server mode",
       "codex-rc":
         "Optional worktree per chat, and one on the destination in a handoff",
@@ -202,7 +202,7 @@ export const comparisonRows: readonly ComparisonRow[] = [
   {
     label: "Several machines",
     cells: {
-      yep: "Authorized cross-provider session commands across paired servers (Server Connections, alpha v0 Agent API); Fleet Inbox across paired servers (upcoming 0.15.2 / source)",
+      yep: "Authorized cross-provider session commands across paired servers (Server Connections, alpha v0 Agent API); Fleet Inbox across paired servers",
       "claude-rc":
         "Discovery and messaging between eligible Claude sessions connected through Remote Control",
       "codex-rc":
@@ -219,7 +219,7 @@ export const comparisonRows: readonly ComparisonRow[] = [
   {
     label: "Seeing what needs you",
     cells: {
-      yep: "Inbox tiers for attention, active, recent and unread on each server; Fleet Inbox across paired servers, session labels, visibility controls and Grouped view (upcoming 0.15.2 / source)",
+      yep: "Inbox tiers for attention, active, recent and unread on each server; Fleet Inbox across paired servers, session labels, visibility controls and Grouped view",
       "claude-rc":
         "Session list in claude.ai/code and the Claude apps; push when Claude needs a decision",
       "codex-rc":
@@ -236,7 +236,7 @@ export const comparisonRows: readonly ComparisonRow[] = [
   {
     label: "Agents working with agents",
     cells: {
-      yep: "Agents start, message, approve and follow sessions across providers and paired servers through the opt-in, alpha v0 Agent API; Project Boss coordinates workers (upcoming 0.15.2 / source)",
+      yep: "Agents start, message, approve and follow sessions across providers and paired servers through the opt-in, alpha v0 Agent API; Project Boss coordinates workers",
       "claude-rc": "Messages between your own Claude sessions",
       "codex-rc": "One chat can hand another to a connected host",
       t3: "Delegation across agents and linked machines; MCP server and CLI for outside agents",
@@ -251,7 +251,7 @@ export const comparisonRows: readonly ComparisonRow[] = [
   {
     label: "Schedules and triggers",
     cells: {
-      yep: "Project Queue starts work when a project goes quiet; API/CLI-only cron and one-shot Schedules (no web UI) in upcoming 0.15.2 / source; no event triggers",
+      yep: "Project Queue starts work when a project goes quiet; alpha API/CLI-only cron and one-shot Schedules (no web UI); no event triggers",
       "claude-rc": "Claude Code has /loop, Desktop and cloud scheduled tasks",
       "codex-rc":
         "Scheduled tasks in the ChatGPT desktop app, in the project or a worktree",
@@ -267,7 +267,7 @@ export const comparisonRows: readonly ComparisonRow[] = [
   {
     label: "Several accounts for one agent",
     cells: {
-      yep: "Optional Agent Auth Router pools for Claude, Codex and Antigravity; mid-session switch for Claude and Codex (plus routed Antigravity, multiple routers and /routers dashboard in upcoming 0.15.2 / source)",
+      yep: "Optional Agent Auth Router pools for Claude, Codex and Antigravity; mid-session switch for Claude, Codex and routed Antigravity; multiple routers and /routers dashboard",
       "claude-rc": "Not established",
       "codex-rc": "Not established",
       t3: "Separate provider instances per account",

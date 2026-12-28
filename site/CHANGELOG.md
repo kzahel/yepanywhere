@@ -4,6 +4,33 @@ All notable changes to the Yep Anywhere website and remote relay client will be 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [site-v1.21.0] - 2026-12-28
+
+### Changed
+- Promote the iOS app to `available` on the Apple App Store
+  (`https://apps.apple.com/us/app/yep-anywhere/id6818832768`; 173 countries and
+  regions excluding France and China mainland; iOS 17+) across
+  `distributions.ts`, `/download`, the homepage, `/features`, `/compare`,
+  `/codex-remote-control`, `/claude-code-remote-control`, `llms.txt`, public
+  docs (`getting-started`, `remote-access`, `desktop-apps`, `home-screen`,
+  `notifications-and-voice`), `README.md`, `docs/competitive/`, and
+  `topics/website-product-communication.md`.
+- Remove pre-release availability qualifiers across the marketing site,
+  feature/provider/comparison registries, public docs, `llms.txt`, `README.md`,
+  `docs/competitive/`, and `topics/website-product-communication.md` now that
+  Yep Anywhere 0.16.0 (npm) and Desktop 0.18.0 ship Fleet Inbox, Project Boss,
+  session labels, Inbox visibility, Grouped Inbox, bulk actions, alpha
+  API/CLI-only Schedules, expanded HTTP v0 / `ya-v0`, multiple Agent Auth
+  Routers + `/routers` + routed Antigravity switching + Windows hosted routers,
+  linked Git worktrees, Direct-only Remote Access, Antigravity on Windows,
+  `pi` approvals/steering/Machine Control, `CodexOSS` controls, `Claude Gateway`
+  API keys/vision override, multi-session shares, `/new-task`, and full Gemini
+  CLI removal.
+- Update the December 28, 2026 status callouts on
+  `/google-openclaw-crackdown` and `/winter-2026` to reflect Yep Anywhere 0.16.0
+  and the live Apple App Store launch while preserving original historical post
+  framing.
+
 ## [site-v1.20.0] - 2026-12-28
 
 ### Added

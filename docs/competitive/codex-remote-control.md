@@ -67,13 +67,13 @@ hosts, and that Linux use is possible but not listed as supported.
 | --- | --- | --- |
 | Providers | Codex | Claude Code, Codex and Antigravity stable; Grok Build, pi and OpenCode experimental; read-only Copilot CLI history |
 | Hosts | ChatGPT desktop app on macOS or Windows; SSH hosts it manages; a CLI daemon with no stated OS support | Server on macOS, Windows or Linux, headless or not; signed desktop beta on macOS and Windows |
-| Controllers | ChatGPT iOS/Android apps; another Mac or Windows desktop where rolled out | Any modern browser; Chrome Web Store extension; Android app on Google Play (177 countries and regions, excluding France); iOS internal TestFlight |
+| Controllers | ChatGPT iOS/Android apps; another Mac or Windows desktop where rolled out | Any modern browser; Chrome Web Store extension; iOS app on the Apple App Store (173 countries and regions, excluding France and China mainland; iOS 17+); Android app on Google Play (177 countries and regions, excluding France) |
 | Existing sessions | Continue chats in projects on the host | Discovers Codex history on the host, including sessions started in the CLI, VS Code and the desktop app |
 | Remote transport | OpenAI relay between authorized ChatGPT devices; encryption not described | Direct LAN/Tailscale, or SRP-6a + NaCl end-to-end encrypted relay; relay is self-hostable |
 | Account | Codex access in a ChatGPT workspace | No YA account; Codex uses its own ChatGPT sign-in or API key |
 | Several machines | Pair each controller with every host; hand a chat from one host to another | Pair servers with Server Connections; agents work across them through the alpha HTTP v0 Agent API. No chat handoff between hosts |
 | Worktrees | New chats and Handoff can use a managed worktree | No managed worktrees; sessions can run in ones you create |
-| Scheduling | Scheduled tasks in the desktop app, in the project or a worktree | Project Queue; cron and one-shot Schedules are API-only and not in npm 0.15.1 |
+| Scheduling | Scheduled tasks in the desktop app, in the project or a worktree | Project Queue; alpha cron and one-shot Schedules are API/CLI-only (no web UI) |
 | Host lifetime | The desktop app must stay open and the host awake | The server owns the agent processes, so closing the client is fine; the host must stay on |
 
 ## What Yep Anywhere adds for Codex users
@@ -101,12 +101,14 @@ limits belong with the claim.
    servers. Codex gets this connection only in Bypass permissions mode.
 6. **Optional account pools.** [Agent Auth Router](../../topics/agent-auth-router.md)
    can pool Codex accounts and move a session to another one, on macOS and
-   Linux servers for local, unsandboxed sessions.
-
-On `main` but not in npm 0.15.1 (2026-12-04), so not yet claims about the
-released product: [Fleet Inbox](../../topics/inbox.md#fleet-inbox) across paired
-servers, [Project Boss](../../topics/project-boss.md), session labels, and
-[Schedules](../../topics/http-api-v0.md#schedules), which have no management UI.
+   Linux servers (and hosted HTTPS routers on Windows) for local, unsandboxed
+   sessions.
+7. **Multi-machine triage and scheduling.** [Fleet Inbox](../../topics/inbox.md#fleet-inbox)
+   combines paired servers with inline tool approvals,
+   [Project Boss](../../topics/project-boss.md) tracks workers across projects,
+   session labels organize busy queues, and alpha
+   [Schedules](../../topics/http-api-v0.md#schedules) run one-shot or cron
+   prompts via API/CLI (no management UI).
 
 ## Where Codex Remote Control is ahead
 

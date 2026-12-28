@@ -19,8 +19,6 @@ working set useful.
 
 ### Inbox labels, visibility, grouping, and bulk actions
 
-*Ships in upcoming 0.15.2 / source.*
-
 - **Session labels.** Attach up to 16 labels per session (the editor suggests
   `implementor`, `reviewer`, and `supervisor`, and accepts any lowercase label
   you type). Labels appear as pills on session cards and can be filtered with
@@ -39,8 +37,6 @@ working set useful.
   star, or archive in one step, with **Undo** if you change your mind.
 
 ### Linked Git worktrees
-
-*Ships in upcoming 0.15.2 / source.*
 
 Sessions started inside a linked Git worktree appear under their main project
 with a **worktree badge**, and forks, clones, and restarts stay in that
@@ -115,8 +111,6 @@ and increase risk; use them only in a project and environment where the agent
 is allowed to make those changes.
 
 ## Give an idle session a new task
-
-*Ships in upcoming 0.15.2 / source.*
 
 Put the command on its own first line and your prompt below it.
 

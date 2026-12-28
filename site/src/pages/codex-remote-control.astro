@@ -47,7 +47,7 @@ const faqItems = [
   {
     question: "Can I control Codex from a web browser?",
     answer:
-      "OpenAI's Remote connections documentation lists the ChatGPT iOS and Android apps and Mac or Windows desktop apps, not the web browser as a controller. Yep Anywhere gives you the complete Codex workspace in any modern browser on Linux, macOS, Windows, Chromebooks, tablets, or phones, alongside the Android app on Google Play.",
+      "OpenAI's Remote connections documentation lists the ChatGPT iOS and Android apps and Mac or Windows desktop apps, not the web browser as a controller. Yep Anywhere gives you the complete Codex workspace in any modern browser on Linux, macOS, Windows, Chromebooks, tablets, or phones, alongside the iOS app on the Apple App Store and Android app on Google Play.",
   },
   {
     question: "Does my host computer have to stay on?",
@@ -82,7 +82,7 @@ const faqJsonLd = JSON.stringify({
 
 <BaseLayout
   title="Codex Remote Control from Any Browser — Yep Anywhere"
-  description="Control OpenAI Codex remotely from any browser, Linux server, or Android phone. Compare OpenAI's Codex Remote Control with self-hosted Yep Anywhere (checked December 28, 2026)."
+  description="Control OpenAI Codex remotely from any browser, Linux server, iPhone, or Android phone. Compare OpenAI's Codex Remote Control with self-hosted Yep Anywhere (checked December 28, 2026)."
 >
   <script type="application/ld+json" set:html={faqJsonLd} is:inline />
   <Header />
@@ -125,8 +125,8 @@ const faqJsonLd = JSON.stringify({
             <h3>Choose Yep Anywhere when</h3>
             <ul>
               <li>You run Codex on <strong>Linux or headless servers</strong>—OpenAI's setup guide covers macOS and Windows hosts, while Yep Anywhere installs via npm on Linux, macOS, and Windows as a standard path.</li>
-              <li>You want <strong>any modern browser</strong> (Linux desktop, Chromebook, tablet, phone) or the <a href="https://play.google.com/store/apps/details?id=com.yepanywhere.mobile">Android app on Google Play</a> without per-device pairing.</li>
-              <li>You use <strong>Codex alongside Claude Code and Antigravity</strong> and want every session, approval, and diff in one inbox (including Fleet Inbox across paired servers in upcoming 0.15.2 / source).</li>
+              <li>You want <strong>any modern browser</strong> (Linux desktop, Chromebook, tablet, phone) or the <a href="https://apps.apple.com/us/app/yep-anywhere/id6818832768">iOS</a> and <a href="https://play.google.com/store/apps/details?id=com.yepanywhere.mobile">Android</a> apps without per-device pairing.</li>
+              <li>You use <strong>Codex alongside Claude Code and Antigravity</strong> and want every session, approval, and diff in one inbox, including Fleet Inbox across paired servers.</li>
               <li>You want <strong>LAN/Tailscale direct access</strong> or an <strong>end-to-end encrypted, self-hostable relay</strong> with no hosted account.</li>
             </ul>
           </article>
@@ -221,7 +221,7 @@ yepanywhere</code></pre>
           </article>
           <article>
             <h3>Worktree awareness</h3>
-            <p>Sessions started in linked Git worktrees you create are filed under their main project with a worktree badge and Source Control switcher (upcoming 0.15.2 / source). Yep Anywhere does not create or remove worktrees.</p>
+            <p>Sessions started in linked Git worktrees you create are filed under their main project with a worktree badge and Source Control switcher. Yep Anywhere does not create or remove worktrees.</p>
           </article>
           <article>
             <h3>Optional multi-account pools</h3>

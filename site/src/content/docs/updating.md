@@ -50,9 +50,8 @@ existing session, queue it until current work finishes, and resume a stopped
 session when they supply the required launch information. This lets automation
 wake an agent without keeping a browser open. For remote or agent-driven
 launches, the opt-in alpha [HTTP v0 Agent API](/docs/multi-server-and-agent-api)
-supports creating new sessions (and resuming stopped sessions in upcoming
-0.15.2 / source). For provider-host request formats, feature negotiation and
-approval handling, see the
+supports creating new sessions and resuming stopped sessions. For provider-host
+request formats, feature negotiation and approval handling, see the
 [provider host API](https://github.com/kzahel/yepanywhere/blob/main/topics/provider-host-api.md).
 
 Linux development launches enable it by default. To opt in on macOS, run from

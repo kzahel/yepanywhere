@@ -44,12 +44,12 @@ const faqItems = [
   {
     question: "What does Yep Anywhere add?",
     answer:
-      "Claude Code Remote Control and Codex Remote Control in ChatGPT are useful first-party options. Yep Anywhere puts Claude Code, Codex, Antigravity, and other agents together in one complete browser workspace across all your connected hosts, with the Android app on Google Play—plus Fleet Inbox and Project Boss coordination coming in 0.15.2 (available from source). You are not limited to one provider or a phone app.",
+      "Claude Code Remote Control and Codex Remote Control in ChatGPT are useful first-party options. Yep Anywhere puts Claude Code, Codex, Antigravity, and other agents together in one complete browser workspace across all your connected hosts, with native iOS and Android apps, Fleet Inbox, and Project Boss coordination. You are not limited to one provider or a phone app.",
   },
   {
     question: "Can agents work together across providers?",
     answer:
-      "Yes. With Server Connections and the opt-in, alpha HTTP v0 Agent API, an authorized agent can start, message, approve, attach files to, and follow sessions across Claude Code, Codex, Antigravity, and paired servers. A Project Boss session (coming in 0.15.2; available from source) can track workers across projects and tell you when something needs your input. Agent discovery and agent session commands are separate default-off settings, and Codex sessions receive API access only in Bypass permissions mode.",
+      "Yes. With Server Connections and the opt-in, alpha HTTP v0 Agent API, an authorized agent can start, message, approve, attach files to, and follow sessions across Claude Code, Codex, Antigravity, and paired servers. A Project Boss session can track workers across projects and tell you when something needs your input. Agent discovery and agent session commands are separate default-off settings, and Codex sessions receive API access only in Bypass permissions mode.",
   },
   {
     question: "Which coding agents work?",
@@ -69,7 +69,7 @@ const faqItems = [
   {
     question: "Is there a mobile app?",
     answer:
-      "Yes. The Android app is live on Google Play in 177 countries and regions (excluding France), and iOS is in internal TestFlight. The full product also works in any mobile browser.",
+      "Yes. The iOS app is live on the Apple App Store in 173 countries and regions (excluding France and China mainland; iOS 17+), and the Android app is live on Google Play in 177 countries and regions (excluding France). The full product also works in any mobile browser.",
   },
 ];
 
@@ -78,7 +78,7 @@ const softwareJsonLd = JSON.stringify({
   "@type": "SoftwareApplication",
   name: "Yep Anywhere",
   applicationCategory: "DeveloperApplication",
-  operatingSystem: "macOS, Windows, Linux, Android, Web",
+  operatingSystem: "macOS, Windows, Linux, iOS, Android, Web",
   url: "https://yepanywhere.com/",
   downloadUrl: "https://yepanywhere.com/download",
   license: "https://opensource.org/licenses/MIT",
@@ -88,7 +88,7 @@ const softwareJsonLd = JSON.stringify({
     priceCurrency: "USD",
   },
   description:
-    "Open-source, self-hosted browser workspace and Android app for supervising Claude Code, Codex, Antigravity, and other coding agents across machines you control.",
+    "Open-source, self-hosted browser workspace and mobile apps for supervising Claude Code, Codex, Antigravity, and other coding agents across machines you control.",
 });
 
 const faqJsonLd = JSON.stringify({
@@ -107,7 +107,7 @@ const faqJsonLd = JSON.stringify({
 
 <BaseLayout
   title="Yep Anywhere — All your coding agents on every device"
-  description="Run Claude Code, Codex, and Antigravity on your own machines from any browser or the Android app on Google Play, with Fleet Inbox and Project Boss coming in 0.15.2 (available from source)."
+  description="Run Claude Code, Codex, and Antigravity on your own machines from any browser or the iOS and Android apps, with Fleet Inbox and Project Boss coordination."
 >
   <script type="application/ld+json" set:html={softwareJsonLd} is:inline />
   <script type="application/ld+json" set:html={faqJsonLd} is:inline />
@@ -116,7 +116,7 @@ const faqJsonLd = JSON.stringify({
   <div class="announcement">
     <div class="site-container announcement-content">
       <span>New</span>
-      <p>Android app live on Google Play — plus Fleet Inbox and Project Boss (coming in 0.15.2; available from source).</p>
+      <p>Yep Anywhere 0.16.0 is out with Fleet Inbox and Project Boss — plus native iOS and Android apps.</p>
       <a href="/download">Get the apps <span aria-hidden="true">→</span></a>
     </div>
   </div>
@@ -126,7 +126,7 @@ const faqJsonLd = JSON.stringify({
       <div class="site-container hero-copy">
         <p class="eyebrow">The full agent workspace, everywhere</p>
         <h1>All your agents.<br><span>Every device.</span></h1>
-        <p class="lede">Run Claude Code, Codex, and Antigravity on your own machines. Supervise every session from any modern browser or the Android app on Google Play—and with 0.15.2 / source, watch every paired server in Fleet Inbox and let one agent coordinate the rest.</p>
+        <p class="lede">Run Claude Code, Codex, and Antigravity on your own machines. Supervise every session from any modern browser or the iOS and Android apps, watch every paired server in Fleet Inbox, and let one agent coordinate the rest.</p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="/docs/getting-started">Get started</a>
           <a class="btn btn-secondary" href="/demo/">Try interactive demo</a>
@@ -223,15 +223,15 @@ const faqJsonLd = JSON.stringify({
         <header class="section-heading centered">
           <p class="eyebrow">Opt in when you need more</p>
           <h2>Beyond one host and one account.</h2>
-          <p>Pair servers into one Fleet Inbox, let a Project Boss coordinate workers across Claude Code, Codex, and Antigravity (coming in 0.15.2; available from source), pool provider accounts with Agent Auth Router, and let agents see a screen.</p>
+          <p>Pair servers into one Fleet Inbox, let a Project Boss coordinate workers across Claude Code, Codex, and Antigravity, pool provider accounts with Agent Auth Router, and let agents see a screen.</p>
         </header>
 
         <div class="showcase-stack">
           <div class="showcase-row">
             <div class="showcase-copy">
-              <p class="eyebrow">Fleet Inbox · 0.15.2 / source</p>
+              <p class="eyebrow">Fleet Inbox</p>
               <h3>One inbox for every paired server.</h3>
-              <p>See live host load, attention counts, and active sessions across every machine you pair. Allow or deny tool approvals inline without leaving the list—on desktop or from your phone. Coming in 0.15.2 (available from source today).</p>
+              <p>See live host load, attention counts, and active sessions across every machine you pair. Allow or deny tool approvals inline without leaving the list—on desktop or from your phone.</p>
               <a class="text-link" href="/docs/multi-server-and-agent-api">Read the multi-server guide <span aria-hidden="true">→</span></a>
             </div>
             <figure class="workflow-shot fleet-shot">
@@ -250,7 +250,7 @@ const faqJsonLd = JSON.stringify({
             <div class="showcase-copy">
               <p class="eyebrow">Project Boss &amp; HTTP v0 Agent API</p>
               <h3>One agent supervises the rest.</h3>
-              <p>Promote any session to Project Boss (coming in 0.15.2; available from source), or let authorized agents launch, message, approve, and follow workers across Claude Code, Codex, Antigravity, and paired servers through the opt-in, alpha HTTP v0 API.</p>
+              <p>Promote any session to Project Boss, or let authorized agents launch, message, approve, and follow workers across Claude Code, Codex, Antigravity, and paired servers through the opt-in, alpha HTTP v0 API.</p>
               <a class="text-link" href="/docs/project-boss">Read the Project Boss guide <span aria-hidden="true">→</span></a>
             </div>
             <figure class="workflow-shot">
@@ -265,9 +265,6 @@ const faqJsonLd = JSON.stringify({
             <article>
               <h3>{feature.title}</h3>
               <p>{feature.summary}</p>
-              {feature.availability && feature.availability.includes("0.15.2") && (
-                <p class="card-availability">{feature.availability}</p>
-              )}
               <a href={feature.docsPath}>Read the guide <span aria-hidden="true">→</span></a>
             </article>
           ))}
@@ -368,7 +365,7 @@ const faqJsonLd = JSON.stringify({
         <aside class="mobile-status">
           <h3>Mobile companion apps</h3>
           <p>The responsive browser already provides the complete Yep Anywhere workflow on phones and tablets: approvals, diffs, uploads, voice input, and notifications.</p>
-          <p>The Android app is live on <a href="https://play.google.com/store/apps/details?id=com.yepanywhere.mobile">Google Play</a> in 177 countries and regions (France excluded). The iOS companion is in internal TestFlight. See the <a href="/docs/remote-access#mobile-companion-apps">mobile access guide</a> for details.</p>
+          <p>The iOS app is live on the <a href="https://apps.apple.com/us/app/yep-anywhere/id6818832768">Apple App Store</a> in 173 countries and regions (excluding France and China mainland; iOS 17+), and the Android app is live on <a href="https://play.google.com/store/apps/details?id=com.yepanywhere.mobile">Google Play</a> in 177 countries and regions (excluding France). See the <a href="/docs/remote-access#mobile-companion-apps">mobile access guide</a> for details.</p>
         </aside>
       </div>
     </section>

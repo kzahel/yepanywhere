@@ -58,9 +58,10 @@ credentials or session contents.
 
 ## Mobile app status
 
-The Android app is live on
+Native mobile apps are live on the
+[Apple App Store](https://apps.apple.com/us/app/yep-anywhere/id6818832768)
+(173 countries and regions, excluding France and China mainland; iOS 17+) and
 [Google Play](https://play.google.com/store/apps/details?id=com.yepanywhere.mobile)
-in supported regions (177 countries and regions, excluding France), and the iOS
-companion is in internal TestFlight. See
+(177 countries and regions, excluding France). See
 [mobile companion apps](/docs/remote-access#mobile-companion-apps) for access
 options, including the full browser client.

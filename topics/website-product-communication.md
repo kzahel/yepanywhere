@@ -66,8 +66,10 @@ Related:
   experimental integrations by name), access from any modern web browser and
   server-owned sessions. Native apps follow with their platform and
   distribution limits:
-  desktop beta for macOS and Windows, Android live on Google Play in supported
-  regions (177 countries and regions, excluding France), iOS internal TestFlight.
+  desktop beta for macOS and Windows, iOS live on the Apple App Store in
+  supported regions (173 countries and regions, excluding France and China
+  mainland; iOS 17+), Android live on Google Play in supported regions (177
+  countries and regions, excluding France).
   Do not claim every coding agent or every device. "No provider proxy" is scoped
   to ordinary direct provider sessions, because the optional Agent Auth Router
   forwards inference for routed sessions. The provider table labels each
@@ -130,10 +132,8 @@ Claude + Ollama compatibility runtime is deprecated and omitted from public
 provider lists and documentation.
 
 Pi is a shipped experimental provider. Public copy names its headless RPC
-sessions, durable history, tools, models, thinking, compaction, and fork support.
-Permission modes, tool approvals, and steering (`ccaff87d0`, `d9f311f26`) ship
-in upcoming 0.15.2 / source, while npm 0.15.1 runs pi tools without a Yep
-Anywhere approval bridge.
+sessions, durable history, tools, models, thinking, compaction, fork support,
+permission modes, tool approvals, and steering.
 
 Antigravity is a first-class (`stable`) ACP provider, listed by default when
 `agy` 1.5.13 or later is installed. The catalog and provider guide state its
@@ -143,18 +143,16 @@ with their runtime limits: reload survival where the Provider Host is
 available, permission modes as advertised by `agy` (Auto since 1.5.18), and
 direct `agy usage` quota from 1.5.22. Fork, rewind and inline images or
 documents are noted as not yet supported, alongside macOS and Linux x64
-qualification and new Windows support in upcoming 0.15.2 / source (npm 0.15.1
-is macOS and Linux only). It replaces the Gemini CLI provider, which is removed
-(including past history viewing on `main` / upcoming 0.15.2): public copy offers
-neither Gemini CLI sessions nor their history.
+qualification and Windows support. It replaces the Gemini CLI provider, which
+is fully removed (including past history viewing): public copy offers neither
+Gemini CLI sessions nor their history.
 
 The provider guide also documents two non-runtime or advanced paths. GitHub
 Copilot CLI sessions are a read-only viewer: YA lists and follows existing
 Copilot CLI transcripts and never starts or drives them. CodexOSS is an
 advanced route for local Ollama/LM Studio models or a configured compatible
-endpoint, grouped under the public Codex integration. Steering and
-permission-mode controls (`15198b1b2`) ship in upcoming 0.15.2 / source (npm
-0.15.1 runs CodexOSS without steering or permission-mode controls).
+endpoint, grouped under the public Codex integration, with steering and
+permission-mode controls.
 
 Subscription-plan access is a stable Claude Code and Codex capability. The
 feature registry and provider guide state that the official provider process
@@ -185,10 +183,10 @@ has a canonical guide, and public copy keeps these boundaries:
   (<https://github.com/kzahel/agent-auth-router>). Copy names native Claude,
   Codex and Antigravity routing, local socket or hosted HTTPS pairing,
   router-listed pool policies, cached quota with explicit refresh, and
-  mid-session switching for Claude, Codex, and routed Antigravity (routed
-  Antigravity switching, multiple routers per server, the `/routers` dashboard,
-  and Windows hosted routers ship in upcoming 0.15.2 / source). It states
-  local-socket routers need macOS/Linux servers, local unsandboxed launches,
+  mid-session switching for Claude, Codex, and routed Antigravity, plus
+  multiple routers per server, the `/routers` dashboard, and Windows hosted
+  routers. It states local-socket routers need macOS/Linux servers, local
+  unsandboxed launches,
   the router-host `agy` 1.5.22 floor for Antigravity quota collection, that
   switching stops the active process and has no automatic failover, and that
   the browser never receives credentials. Never name real accounts or pools.
@@ -264,15 +262,17 @@ has a canonical guide, and public copy keeps these boundaries:
   nightly Latest builds. A visitor's platform chooses the prominent installer,
   while every supported installer and the GitHub Releases fallback remain
   reachable. With JavaScript disabled, all installer links remain visible.
-- The Android app is live in Google Play production
+- The iOS app is live on the Apple App Store
+  ([App Store listing](https://apps.apple.com/us/app/yep-anywhere/id6818832768))
+  in 173 countries and regions, excluding France and China mainland (iOS 17+),
+  and the Android app is live in Google Play production
   ([Google Play listing](https://play.google.com/store/apps/details?id=com.yepanywhere.mobile))
-  in 177 countries and regions, excluding France; its distribution entry is
-  `available` and links that listing, as do the README, download page, and
-  homepage. Copy states availability in supported Google Play regions (177
-  countries and regions, France excluded) and never says "anyone can join". The
-  iOS companion is in internal TestFlight (`development`, with no download URL)
-  and has no public installation path. The normal phone experience remains the
-  browser client.
+  in 177 countries and regions, excluding France. Both distribution entries are
+  `available` and link their store listings, as do the README, download page,
+  and homepage. Copy states availability in supported store regions (with the
+  regional exclusions) and never says "anyone can join". The normal phone
+  experience remains the browser client (including Safari Home Screen on
+  iOS/iPadOS for excluded regions or zero-install use).
 - Remote Android device control is a separate capability and must not be
   described as either native mobile client app.
 
@@ -317,7 +317,8 @@ has a canonical guide, and public copy keeps these boundaries:
 - The native Android and iOS apps should be described as companions that must
   add dependable native value—background notifications, deep links, trusted
   packaging, and multi-server triage—not as prerequisites for mobile use.
-  Android is live on Google Play in supported regions; iOS is in internal TestFlight.
+  iOS is live on the Apple App Store and Android is live on Google Play in
+  supported regions.
 
 ## Navigation and fallback behavior
 

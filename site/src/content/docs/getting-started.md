@@ -28,11 +28,13 @@ see [Providers](/docs/providers#use-your-subscription-plan) for details.
 | [npm install](/docs/install-npm) | Linux, servers, terminals, and full configuration control | Available |
 | Source checkout | Contributors and anyone who wants to fork, customize, or follow `main` | Available, development-oriented |
 
-The complete client works in a mobile browser, and the Android app is live on
+The complete client works in a mobile browser, and native apps are live on the
+[Apple App Store](https://apps.apple.com/us/app/yep-anywhere/id6818832768)
+(173 countries and regions, excluding France and China mainland; iOS 17+) and
 [Google Play](https://play.google.com/store/apps/details?id=com.yepanywhere.mobile)
-in supported regions (177 countries and regions, excluding France). For iOS
-internal TestFlight status and mobile setup, see
-[mobile companion apps](/docs/remote-access#mobile-companion-apps).
+(177 countries and regions, excluding France). See
+[mobile companion apps](/docs/remote-access#mobile-companion-apps) for mobile
+setup and browser options.
 
 ## Open Yep Anywhere
 

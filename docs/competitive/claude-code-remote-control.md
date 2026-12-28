@@ -54,12 +54,12 @@ every connected device. It is Claude Code only.
 | Area | Claude Code Remote Control | Yep Anywhere |
 | --- | --- | --- |
 | Providers | Claude Code | Claude Code, Codex and Antigravity stable; Grok Build, pi and OpenCode experimental; read-only Copilot CLI history |
-| Clients | Claude iOS/Android apps, claude.ai/code | Any modern browser; Chrome Web Store extension; Android app on Google Play (177 countries and regions, excluding France); iOS internal TestFlight |
+| Clients | Claude iOS/Android apps, claude.ai/code | Any modern browser; Chrome Web Store extension; iOS app on the Apple App Store (173 countries and regions, excluding France and China mainland; iOS 17+); Android app on Google Play (177 countries and regions, excluding France) |
 | Start sessions remotely | Yes, in server mode | Yes |
 | Existing sessions | Sessions published from a running process; server mode can resume its own recent sessions | Discovers provider-native history, including sessions started in CLIs, IDEs and first-party apps, without publishing them first |
 | Concurrency | One per interactive process; server mode defaults to 32 | All sessions on each server, in one inbox |
 | Worktrees | Optional per-session worktree in server mode | No managed worktrees; sessions can run in ones you create |
-| Scheduling | Claude Code has `/loop`, Desktop and cloud scheduled tasks | Project Queue; cron and one-shot Schedules are API-only and not in npm 0.15.1 |
+| Scheduling | Claude Code has `/loop`, Desktop and cloud scheduled tasks | Project Queue; alpha cron and one-shot Schedules are API/CLI-only (no web UI) |
 | Remote transport | Anthropic API over TLS; transcript stored on Anthropic servers | Direct LAN/Tailscale, or SRP-6a + NaCl end-to-end encrypted relay; relay is self-hostable |
 | Account | Claude subscription plan; no API keys | No YA account; provider CLI uses its own sign-in or API key |
 | Several machines | Discovery and messaging between eligible Claude sessions connected through Remote Control; replies across machines need the sending session connected too, and cloud sessions can't reply ([messaging docs][rc-messaging]) | Authorized cross-provider session commands across paired servers through Server Connections and the alpha HTTP v0 Agent API |

@@ -6,8 +6,6 @@ description: Coordinate sessions from one conversation, see who is working, and 
 Use a project boss when you want one place to ask “What still needs me?”
 while keeping each worker's conversation open for direct follow-up.
 
-*Project boss ships in upcoming 0.15.2 / source.*
-
 ![A boss session coordinating Claude Code and Codex workers, with each worker's live status](/screenshots/desktop-agent-coordination.png)
 
 ## Set up a boss

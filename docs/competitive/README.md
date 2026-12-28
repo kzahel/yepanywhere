@@ -128,15 +128,13 @@ The combination that most clearly distinguishes yepanywhere:
   T3 Connect and CosmoRemote do not appear to)
 - **Alternate/local provider variants** including CodexOSS for local models
   and the opt-in Claude Gateway; Antigravity replaced retired Gemini CLI
-  execution, whose history stays readable
-- **Optional multi-account pooling** through the separately installed Agent
-  Auth Router, with mid-session account switching for Claude and Codex
+  (including history viewing as of 0.16.0)
+- **Optional multi-account pooling** through one or more separately installed
+  Agent Auth Routers, with the `/routers` dashboard and mid-session account
+  switching for Claude, Codex, and routed Antigravity
 - **Cross-provider, cross-machine agent coordination** through Server
-  Connections and the alpha, opt-in HTTP v0 Agent API
-
-On `main` but not in npm 0.15.1 (2026-12-04): Fleet Inbox across paired servers,
-Project Boss, session labels, API-only Schedules and several routers at once.
-Describe these as unreleased until a stable release carries them.
+  Connections, Fleet Inbox across paired servers, Project Boss, session labels,
+  alpha API/CLI-only Schedules, and the alpha, opt-in HTTP v0 Agent API
 
 These describe a combination, not individually unique capabilities. The
 [bb source review](bb.md) confirms conversation forks, daemon-owned execution
@@ -170,11 +168,10 @@ Features competitors have that we should consider:
 - **Git worktree creation and exact workspace rollback** per session (YA runs
   sessions in worktrees the user creates)
 - **Integrated terminal/browser and full forge workflows** (T3 Code)
-- **Native mobile store distribution** (T3 Code, Happy, CosmoRemote)
 - **Offline mobile outbox** (T3 Code)
 - **Phone-driven simulator build/test loop** (CosmoRemote)
 - **A management UI for schedules, and event triggers** (T3 Code, Paseo,
-  Paradev, Warp, Codex App); YA Schedules are API-only and unreleased
+  Paradev, Warp, Codex App); YA Schedules are alpha and API/CLI-only
 - **Moving a session and its code to another machine** (T3 Code, Codex)
 - **Durable agent workflows and a general workbench plugin SDK** (bb)
 - **Messaging platform bots** as mobile proxy (AionUi — Telegram/Lark/DingTalk)

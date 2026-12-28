@@ -31,8 +31,7 @@ providers were already obsolete; do not use it as a gap list.
 YA cells follow the [feature](../../site/src/data/features.ts),
 [provider](../../site/src/data/providers.ts) and
 [distribution](../../site/src/data/distributions.ts) registries and the
-[roadmap](../roadmap/README.md). **Unreleased** marks a YA capability that is on
-`main` but not in the latest npm release, 0.15.1 (2026-12-04).
+[roadmap](../roadmap/README.md) as of Yep Anywhere 0.16.0 (2026-12-28).
 
 ## Execution and providers
 
@@ -41,7 +40,7 @@ YA cells follow the [feature](../../site/src/data/features.ts),
 | Where agents run | User's servers | Local `claude` process | ChatGPT desktop app on the host; SSH hosts it manages; `codex remote-control` daemon | User's machines; remote environments | Paseo daemon on user's hosts | Local terminal; hosted or self-hosted cloud runs | User's machines; paid cloud workspaces | Happy Agent daemon, local or server | Host daemons | Mac bridge |
 | Runtime model | Official provider CLIs/SDKs; provider-native transcripts | Claude Code itself | Codex app server | Provider drivers; T3 event store | Provider integrations plus generic ACP | Warp Agent; third-party CLIs in terminal | Terminal CLIs; ACP chat | Happy's own unified harness | Provider bridges; bb SQLite threads | Provider CLIs, one-shot or persistent |
 | Providers | Claude Code, Codex, Antigravity stable; Grok Build, pi, OpenCode experimental; Copilot CLI read-only | Claude Code | Codex | Ten named, including Claude, Codex, OpenCode, Grok, Antigravity and Copilot, plus any ACP agent | Ten documented at review, Mistral Vibe since, plus generic ACP | Warp Agent plus 15 advertised CLIs | Any CLI; chat for Claude, Codex, OpenCode, Pi, Antigravity | Claude, Codex, Grok | Claude, Codex, Pi, five ACP + custom | Claude, Codex, Cursor, terminal |
-| Multi-account | Optional Agent Auth Router pools for Claude, Codex and Antigravity; mid-session switch for Claude/Codex; several routers at once (unreleased) | Not established | Not established | Provider instances for separate accounts | Not established | Not established | Several logins per agent, switch at a usage limit; Managed logins route through Paradev | Not established | Experimental account pooler | Not established |
+| Multi-account | Optional Agent Auth Router pools for Claude, Codex and Antigravity; mid-session switch for Claude, Codex and routed Antigravity; several routers at once and `/routers` dashboard | Not established | Not established | Provider instances for separate accounts | Not established | Not established | Several logins per agent, switch at a usage limit; Managed logins route through Paradev | Not established | Experimental account pooler | Not established |
 | Survives client disconnect | Yes | Yes, while local process runs | Yes, while the desktop app stays open and the host awake | Yes | Yes | Viewer may leave; owner keeps running | Yes (host service / PTY daemon) | Yes | Yes | No: transport loss can end owned sessions |
 | Survives server reload | Provider Host on supported launches | N/A | N/A | Eligible threads can resume through the opt-in Continue threads after restarts setting | Opt-in resume prompt after restart | Not established for desktop PTY | Not established | Persisted sessions resume after daemon restart | Not established | No |
 
@@ -50,8 +49,8 @@ YA cells follow the [feature](../../site/src/data/features.ts),
 | | Yep Anywhere | Claude RC | Codex RC | T3 Code | Paseo | Warp | Paradev | Happy | bb | CosmoRemote |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Sessions started elsewhere | Automatic discovery across CLIs, IDEs, first-party apps | Published or server-created sessions | Start or continue chats in host projects | Imports projects and recent conversations, best-effort | Explicit Import Session | Native capture for managed runs | Per-workspace native history | Happy runtime sessions | bb threads with resume ids | Scans Claude/Codex/Cursor history |
-| Attention triage | Tiered Inbox, global activity; session labels (unreleased) | Session list; push when Claude needs a decision | Notifications when a task finishes or needs attention | Pin, snooze, settle, thread groups | Not established | Mailbox, tab status | Board, attention badges | Project grouping | Unread/pending, sections | Fleet status filters |
-| One view across machines | Fleet Inbox over paired servers (unreleased) | Sessions from connected machines in one list | Switch between connected hosts | Threads from every connected environment | Saved host profiles; merged view not established | Not established | Mobile Home **All hosts** view | Several machines per phone account | One server, enrolled hosts | Multi-Mac fleet (Pro) |
+| Attention triage | Tiered Inbox, global activity, session labels, visibility controls, Grouped view | Session list; push when Claude needs a decision | Notifications when a task finishes or needs attention | Pin, snooze, settle, thread groups | Not established | Mailbox, tab status | Board, attention badges | Project grouping | Unread/pending, sections | Fleet status filters |
+| One view across machines | Fleet Inbox over paired servers (with inline tool approvals) | Sessions from connected machines in one list | Switch between connected hosts | Threads from every connected environment | Saved host profiles; merged view not established | Not established | Mobile Home **All hosts** view | Several machines per phone account | One server, enrolled hosts | Multi-Mac fleet (Pro) |
 | Conversation forks | Native fork/clone from completed turn (provider-dependent) | Fork from claude.ai/code | Not established | Native and portable forks, `/fork`, checkpoint rollback | History-attachment forks | Earlier-turn Warp forks | Supported CLIs | Not implemented in new harness | Fork API/CLI/UI | Not established |
 | Project-directory writes | App-data-only by default | Optional worktrees | Optional managed worktrees | Hidden checkpoint refs | Managed worktrees | Worktree creation | Worktree per task by default | Managed worktrees | Managed worktrees | Not established |
 
@@ -59,8 +58,8 @@ YA cells follow the [feature](../../site/src/data/features.ts),
 
 | | Yep Anywhere | Claude RC | Codex RC | T3 Code | Paseo | Warp | Paradev | Happy | bb | CosmoRemote |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Agents working with agents | Alpha, opt-in HTTP v0 Agent API and `ya-v0` CLI: start, message, approve and follow sessions across providers; Project Boss (unreleased) | Messages between a user's own Claude sessions | One chat can hand another to a connected host | Delegation across providers and linked machines; MCP server and `t3 thread` CLI for outside agents | CLI, TypeScript SDK, opt-in MCP tools for mixed-provider workers | Coordinated multi-agent runs, API | CLI, SDK and MCP | Mixed-model delegation and agent messaging | CLI, SDK, delegation across harnesses | Not established |
-| Schedules | Project Queue when a project goes quiet; cron and one-shot Schedules through the v0 API, no management UI (unreleased) | Claude Code `/loop`, Desktop and cloud tasks | Scheduled tasks in the desktop app | Scheduled tasks on web, desktop and mobile | Cron schedules and heartbeats, in the app, CLI and MCP | Cron | Schedules (Pro) | Durable scheduling | Recurring and one-shot jobs | Not established |
+| Agents working with agents | Alpha, opt-in HTTP v0 Agent API and `ya-v0` CLI: start, resume, message, approve and follow sessions across providers; Project Boss | Messages between a user's own Claude sessions | One chat can hand another to a connected host | Delegation across providers and linked machines; MCP server and `t3 thread` CLI for outside agents | CLI, TypeScript SDK, opt-in MCP tools for mixed-provider workers | Coordinated multi-agent runs, API | CLI, SDK and MCP | Mixed-model delegation and agent messaging | CLI, SDK, delegation across harnesses | Not established |
+| Schedules | Project Queue when a project goes quiet; alpha cron and one-shot Schedules through the v0 API / `ya-v0`, no management UI | Claude Code `/loop`, Desktop and cloud tasks | Scheduled tasks in the desktop app | Scheduled tasks on web, desktop and mobile | Cron schedules and heartbeats, in the app, CLI and MCP | Cron | Schedules (Pro) | Durable scheduling | Recurring and one-shot jobs | Not established |
 | Event triggers | None | Channels push outside events into a session | App events on ChatGPT web and mobile, not on the host | Webhooks; Workflows (Labs) | GitHub, Linear, Slack, Discord and webhooks through Hub | Integration triggers | GitHub, Slack, Linear, Sentry, webhooks | Not established | Not established | Not established |
 
 ## Remote access and privacy
@@ -78,7 +77,7 @@ YA cells follow the [feature](../../site/src/data/features.ts),
 | | Yep Anywhere | Claude RC | Codex RC | T3 Code | Paseo | Warp | Paradev | Happy | bb | CosmoRemote |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Host OS | macOS, Windows, Linux (npm); signed desktop beta on macOS/Windows | Wherever Claude Code runs | macOS, Windows (ChatGPT desktop app); Linux used but not listed as supported ([note](codex-remote-control.md#linux-and-headless-hosts)) | macOS, Windows, Linux | macOS, Windows, Linux | macOS, Windows, Linux | macOS; Linux experimental | macOS, Windows, Linux | Apple Silicon; Linux and Windows alpha; WSL2 | macOS only |
-| Mobile | Browser; Android app on Google Play (177 countries and regions, excluding France); iOS internal TestFlight | Claude iOS/Android apps | ChatGPT iOS/Android apps; another Mac or Windows desktop where rolled out | iOS/Android store apps | iOS/Android store apps | Mobile browser | iOS/Android apps (Pro) | iOS/Android apps | Expo shell, early access | iOS/Android apps |
+| Mobile | Browser; iOS app on the Apple App Store (173 countries and regions, excluding France and China mainland; iOS 17+); Android app on Google Play (177 countries and regions, excluding France) | Claude iOS/Android apps | ChatGPT iOS/Android apps; another Mac or Windows desktop where rolled out | iOS/Android store apps | iOS/Android store apps | Mobile browser | iOS/Android apps (Pro) | iOS/Android apps | Expo shell, early access | iOS/Android apps |
 | Browser extension | Chrome Web Store side panel (GitHub, Jira, Slack) | N/A | N/A | Not established | Not established | Not established | Not established | Not established | Not established | Not established |
 | License | MIT | Proprietary | Proprietary | MIT | Apache-2.0 | AGPL client; hosted services | MIT source | MIT | MIT | MIT-labeled bridge; closed apps/relay |
 | Remote/mobile price | Free | Included in Claude plans | Requires Codex access in ChatGPT | Not established | Not established | Free and paid plans | Starts at Pro: $20/user/month monthly, $16 billed annually | Free core; paid voice allowance | Connect pricing not established | Free tier; Pro $2.99/month |
@@ -100,10 +99,9 @@ Design Mode and Pages are the closest competitor analogues.
 - Managed worktree lifecycle and integrated forge workflows (T3, Paseo,
   Paradev, bb). Both first-party tools also offer worktrees.
 - Integrated terminal and browser workbench (T3, Warp, bb).
-- Public native iOS App Store distribution (Android is live on Google Play in supported regions; iOS is in internal TestFlight; T3, Paseo, Happy, CosmoRemote, and Paradev ship public store apps on both platforms).
 - Scheduling with a management UI (T3, Paseo, Warp, Paradev, bb and both
   first-party vendors) and event-triggered automation (T3, Paseo Hub, Warp,
-  Paradev). YA Schedules are API-only and unreleased.
+  Paradev). YA Schedules are alpha and API/CLI-only.
 - Moving a session and its code to another machine (Codex Handoff, T3).
 - Agent coordination maturity: YA's v0 API is alpha and opt-in, while T3, Paseo
   and Paradev ship released MCP and CLI surfaces.

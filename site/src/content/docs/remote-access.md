@@ -70,8 +70,6 @@ password, limited users, and recovery.
 
 ### Direct-only Remote Access
 
-*Ships in upcoming 0.15.2 / source.*
-
 In **Settings → Remote Access**, set **Relay Server** to **None (Direct only)**.
 Enter a username and password if you are setting up the account, then save.
 This mode uses SRP and end-to-end encryption over `/api/ws` without a relay.
@@ -107,13 +105,17 @@ The responsive browser client supports the full workflow on phones and
 tablets, including approvals, diffs, uploads, voice input, notifications,
 session history, and new sessions.
 
-The Android app is live on
+The iOS app is live on the
+[Apple App Store](https://apps.apple.com/us/app/yep-anywhere/id6818832768) in
+173 countries and regions (excluding France and China mainland; iOS 17+), and
+the Android app is live on
 [Google Play](https://play.google.com/store/apps/details?id=com.yepanywhere.mobile)
-in 177 countries and regions (excluding France). The iOS companion is available
-to enrolled internal TestFlight testers (no public App Store release yet; on
-iPhone and iPad, use Safari and [add Yep Anywhere to your Home Screen](/docs/home-screen)).
-Both companions bundle the browser interface and provide native sign-in,
-saved hosts, and optional push notifications.
+in 177 countries and regions (excluding France). Both companions bundle the
+full client and provide native sign-in, Keychain/Keystore-protected saved
+hosts, and optional push notifications. If you are in an excluded region or
+prefer no install, the responsive mobile browser works anywhere—on iPhone and
+iPad, you can also [add Yep Anywhere to your Home Screen](/docs/home-screen)
+from Safari.
 
 ## Connection troubleshooting
 

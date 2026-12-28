@@ -20,9 +20,8 @@ provider harness or protocol and does not intercept OAuth tokens.
 
 For Antigravity, `agy` 1.5.13 or later is listed automatically (run `agy update`
 on older versions), and permission modes follow what `agy` advertises (Auto
-since 1.5.18). macOS and Linux x64 are qualified, and Windows support is new
-*(upcoming 0.15.2 / source; npm 0.15.1 is macOS and Linux only)*. Fork, rewind,
-and inline images or documents are not yet supported.
+since 1.5.18). macOS and Linux x64 are qualified, and Windows is also
+supported. Fork, rewind, and inline images or documents are not yet supported.
 
 ## Use your subscription plan
 
@@ -50,7 +49,7 @@ one of them.
 | Provider | Current shape |
 | --- | --- |
 | Grok Build | ACP-based sessions through the Grok Build CLI with approvals, prompt suggestions, effort, and steering where upstream supports them |
-| pi | Headless RPC sessions with streaming, tool rendering, model/thinking controls, compaction, forks, and durable history. Yep Anywhere permission modes, tool approvals, and steering ship in upcoming 0.15.2 / source (npm 0.15.1 runs pi tools without a Yep Anywhere approval bridge) |
+| pi | Headless RPC sessions with streaming, tool rendering, model/thinking controls, compaction, forks, durable history, permission modes, tool approvals, and steering |
 | OpenCode | Start/resume, history, permissions/questions, tools, thinking, and images through OpenCode's native server; capability parity varies |
 
 Experimental means the integration ships and can be used, but it may require
@@ -61,14 +60,13 @@ extra setup, expose fewer controls, or change as its upstream protocol evolves.
 **Claude Gateway** is an advanced, default-off route for an operator-configured,
 Anthropic-compatible endpoint. It runs the Claude Code harness against that
 endpoint without rerouting regular Claude sessions or editing your Claude
-settings. Gateway sessions stay separate from regular Claude sessions and use
-only the models the endpoint advertises. Per-endpoint API keys and a vision
-override ship in upcoming 0.15.2 / source.
+settings. Gateway sessions stay separate from regular Claude sessions, support
+per-endpoint API keys and a vision override, and use only the models the
+endpoint advertises.
 
 **CodexOSS** runs the Codex CLI against local models served by Ollama or
-LM Studio, or a configured compatible endpoint. Steering and permission-mode
-controls ship in upcoming 0.15.2 / source (npm 0.15.1 runs CodexOSS without
-steering or permission-mode controls).
+LM Studio, or a configured compatible endpoint, with steering and
+permission-mode controls.
 
 ## Read-only history
 
@@ -81,10 +79,10 @@ or drive them:
   assistant text, and follows new transcript writes. The Copilot CLI keeps
   owning the session; Yep Anywhere cannot send messages to it.
 
-Gemini CLI is no longer supported (and on `main` / upcoming 0.15.2, past
-Gemini CLI history viewing is also fully removed); use Antigravity instead. If
-your server sets `ENABLED_PROVIDERS`, replace any `gemini` or `gemini-acp`
-entries with `antigravity` and restart the server and its provider host.
+Gemini CLI is no longer supported (including past Gemini CLI history viewing);
+use Antigravity instead. If your server sets `ENABLED_PROVIDERS`, replace any
+`gemini` or `gemini-acp` entries with `antigravity` and restart the server and
+its provider host.
 
 ## Session interoperability
 
