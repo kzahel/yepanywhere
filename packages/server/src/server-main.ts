@@ -42,6 +42,7 @@ import { createFrontendProxy } from "./frontend/index.js";
 import { ensureSelfSignedCertificate } from "./https/self-signed.js";
 import {
   getLogger,
+  flushLogger,
   initLogger,
   interceptConsole,
   startResourceSampling,
@@ -301,6 +302,7 @@ async function gracefulShutdown(signal: string, source = signal) {
   closeDevWrapperControl?.();
   console.log("[Shutdown] Cleanup complete, exiting");
   if (shutdownVerified) queueRestartForShutdown?.commit();
+  await flushLogger();
   process.exit(0);
 }
 

@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { Writable } from "node:stream";
 import pino from "pino";
 import { createRotatingFileStream } from "./rotating-file-stream.js";
 
@@ -54,6 +55,7 @@ function getDefaultConfig(): LogConfig {
 }
 
 let logger: pino.Logger | null = null;
+let fileStream: Writable | undefined;
 /** Current console log level (for dynamic adjustment) */
 let currentConsoleLevel: LogLevel = getDefaultConfig().consoleLevel;
 /** Current file log level (for dynamic adjustment) */
@@ -106,14 +108,14 @@ export function initLogger(config: Partial<LogConfig> = {}): pino.Logger {
   }
 
   // File stream
+  fileStream = undefined;
   if (finalConfig.logToFile) {
     try {
       fs.mkdirSync(finalConfig.logDir, { recursive: true });
       const logPath = path.join(finalConfig.logDir, finalConfig.logFile);
-      const fileStream = createRotatingFileStream(logPath);
-      fileStream.on("error", () => {
-        fileStream.destroy();
-      });
+      const stream = createRotatingFileStream(logPath);
+      stream.on("error", () => stream.destroy());
+      fileStream = stream;
       streams.push({
         stream: fileStream,
         level: finalConfig.fileLevel as pino.Level,
@@ -147,6 +149,25 @@ export function initLogger(config: Partial<LogConfig> = {}): pino.Logger {
   }
 
   return logger;
+}
+
+/** Wait for queued file writes, bounded even if the disk stops responding. */
+export async function flushLogger(timeoutMs = 500): Promise<void> {
+  const stream = fileStream;
+  if (!stream?.writable || stream.errored || !stream.writableLength) return;
+  await new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timeout);
+      stream.off("close", finish);
+      stream.off("error", finish);
+      resolve();
+    };
+    const timeout = setTimeout(finish, timeoutMs);
+    stream.once("close", finish);
+    stream.once("error", finish);
+    // The rotating stream completes each callback after its underlying append.
+    stream.write("", finish);
+  });
 }
 
 /**

@@ -1,5 +1,6 @@
 export {
   initLogger,
+  flushLogger,
   getLogger,
   interceptConsole,
   getLogFilePath,

@@ -126,10 +126,21 @@ The supported non-watch `scripts/dev.js` path probes that descriptor before
 starting Hono. It attaches to a compatible host, starts one when absent, or
 performs verified bounded recovery when an identified host is nonresponsive.
 Hono receives the discovered endpoint and token through private environment
-state. A wrapper reload repeats the probe after the old Hono stops: a host
-still absent or nonresponsive after the bounded wait is stopped and replaced
-before the replacement Hono starts, and any other state is kept. A host started by the wrapper retains wrapper IPC as its terminal-owner
-channel; a separately started foreground host retains its terminal instead.
+state. After the old Hono stops, the wrapper repeats the probe alongside Vite
+teardown. A host still absent or nonresponsive after the bounded wait is
+stopped and replaced before the replacement Hono starts. Any other state is
+kept. A host started by the wrapper retains wrapper IPC as its terminal-owner
+channel. A separately started foreground host retains its terminal instead.
+
+The controller attach window defaults to 90 seconds on Windows and 30 seconds
+on Linux and macOS. The host accepts `YEP_PROVIDER_RUNTIME_ATTACH_TIMEOUT_MS`
+in whole milliseconds from 1 through 2,147,483,647. Invalid values use the
+platform default. During reload the owning wrapper sends
+`{ type: "reloadInProgress" }` after the old backend exits and again just
+before starting its replacement. Only the owning IPC channel accepts this
+message. Each message and each new server generation registration renew the
+window for identified, detached, non-auxiliary workers. Without further
+progress, the host still reaps workers whose window expires.
 Standalone `USE_MOCK_SDK=true` servers do not discover or start an ambient
 provider host. An explicitly supplied wrapper host remains available for
 simulated lifecycle tests; mock mode alone never acquires a real-provider owner.
@@ -401,7 +412,7 @@ durable provider id. The HTTP adapter deliberately has no launch authority. An
 auxiliary-launched worker returns to a one-hour idle teardown deadline after
 its last outstanding submission. `sessionTurn.idleTimeoutMs` selects 1,000 to
 86,400,000 milliseconds for an absent worker, including recent-runtime
-recovery; an incumbent retains its policy. The 30-second controller-attachment
+recovery; an incumbent retains its policy. The controller-attachment
 deadline remains separate. Retention reduces resume churn without promising
 provider cache preservation. An uncertain accepted result reaps an
 auxiliary-owned worker immediately, closing its other queued submissions too.
@@ -670,7 +681,7 @@ version, while the permanent capability ledger retains all prior assignments.
   queue-yield boundary preserves individual turns and admission against the
   live owner, while the host receipt ledger owns retry identity and observation.
 - **One-hour helper idle retention, separate from controller attachment**
-  (vs. reusing the 30-second attach deadline): user-directed to reduce resume
+  (vs. reusing the controller attach deadline): user-directed to reduce resume
   and possible cache costs; explicit idle overrides remain bounded to one day.
 - **Content-address the reachable provider-host source graph** (vs. hashing
   only entrypoints or the whole server tree): imported provider changes fence

@@ -76,8 +76,15 @@ const MAX_CONTROL_REQUEST_BYTES = 1024 * 1024;
 const COOPERATIVE_STOP_MS = 5_000;
 const TERM_GRACE_MS = 1_500;
 const KILL_VERIFY_MS = 1_000;
-const DEFAULT_ATTACH_TIMEOUT_MS = 30_000;
+const DEFAULT_ATTACH_TIMEOUT_MS = isWindows ? 90_000 : 30_000;
 const DEFAULT_AUXILIARY_IDLE_TIMEOUT_MS = 60 * 60_000;
+
+function configuredAttachTimeoutMs() {
+  const ms = Number(process.env.YEP_PROVIDER_RUNTIME_ATTACH_TIMEOUT_MS);
+  return Number.isInteger(ms) && ms > 0 && ms <= 0x7fffffff
+    ? ms
+    : DEFAULT_ATTACH_TIMEOUT_MS;
+}
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const rootDir = join(scriptDir, "..");
@@ -282,7 +289,7 @@ export class ProviderRuntimeHost {
     runtimeDir,
     controlSocketPath,
     token,
-    attachTimeoutMs = DEFAULT_ATTACH_TIMEOUT_MS,
+    attachTimeoutMs = configuredAttachTimeoutMs(),
     rolling = false,
     onIdleExit = (reason) => this.shutdown(reason),
     notifyWrapper = () => {},
@@ -452,6 +459,14 @@ export class ProviderRuntimeHost {
           this.onIdleExit("orphaned rolling host");
       }, 60_000);
     }
+  }
+
+  watchWrapper(channel, shutdown) {
+    channel.on("message", (message) => {
+      if (message?.type === "reloadInProgress")
+        this.refreshDetachedAttachDeadlines();
+    });
+    channel.on("disconnect", () => shutdown("wrapper IPC closed"));
   }
 
   notifyWrapper(message) {
@@ -2428,7 +2443,7 @@ async function main() {
     if (message?.type === "shutdown") shutdown(message.reason);
   });
   if (!headless && typeof process.send === "function") {
-    process.on("disconnect", () => shutdown("wrapper IPC closed"));
+    host.watchWrapper(process, shutdown);
   }
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));

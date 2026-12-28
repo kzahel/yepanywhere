@@ -204,6 +204,10 @@ archives (`packages/server/src/logging/rotating-file-stream.ts`). Client logs
 keep 14 days and stop a device's daily file at 32 MiB. The relay log is not
 capped yet.
 
+On graceful shutdown the server waits up to 500 ms for buffered `server.log`
+writes, including the final cleanup message. A disabled or failed file
+writer does not delay exit. Writes still pending at the deadline may be lost.
+
 ### Option D: Disk-Pressure Status
 
 Expose disk pressure and degraded writers in server status surfaces:

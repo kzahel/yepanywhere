@@ -14,6 +14,16 @@ import { spawn } from "node:child_process";
 
 const root = process.env.YA_HOST_TEST_ROOT;
 const target = (process.argv[1] ?? "").replaceAll("\\", "/");
+const record = (event) =>
+  appendFileSync(
+    join(root, "barriers.jsonl"),
+    `${JSON.stringify({ ...event, pid: process.pid, at: Date.now() })}\n`,
+  );
+if (root && target.endsWith("/provider-runtime-host.mjs")) {
+  process.on("message", (message) => {
+    if (message?.type === "reloadInProgress") record({ type: message.type });
+  });
+}
 if (
   root &&
   (target.endsWith("/src/index.ts") ||
@@ -23,11 +33,6 @@ if (
     "../../../src/sdk/providers/index.ts"
   );
   const { MessageQueue } = await import("../../../src/sdk/messageQueue.ts");
-  const record = (event) =>
-    appendFileSync(
-      join(root, "barriers.jsonl"),
-      `${JSON.stringify({ ...event, pid: process.pid, at: Date.now() })}\n`,
-    );
   record({ type: "module", target });
   if (target.endsWith("/src/index.ts") && process.env.YEP_DEV_WRAPPER_PID) {
     writeFileSync(

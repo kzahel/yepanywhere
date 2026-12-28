@@ -38,7 +38,6 @@ import {
 } from "./provider-runtime-discovery.mjs";
 import {
   isOwnedProcessGroupAlive,
-  processIdentityState,
   providerHostCapability,
   providerHostEnabled,
 } from "./provider-process-identity.mjs";
@@ -59,6 +58,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = join(__dirname, "..");
 const isWindows = process.platform === "win32";
 const windowsBackendStopMs = 15_000;
+const windowsIdentityIntervalMs = 200;
 const pnpmBin = isWindows ? "pnpm.cmd" : "pnpm";
 
 exitIfUnsafeHome({ entrypoint: "pnpm dev" });
@@ -374,18 +374,11 @@ function waitForChildExit(child, timeoutMs) {
 }
 
 function managedTargetAlive(child, target) {
-  if (!isWindows) return processTargetAlive(target);
+  if (!processTargetAlive(target)) return false;
+  if (!isWindows) return true;
   if (target === child.pid)
     return child.exitCode === null && child.signalCode === null;
-  if (target !== child.backendPid || !processTargetAlive(target)) return false;
-  if (child.backendStartTime)
-    return (
-      processIdentityState({
-        pid: target,
-        startTime: child.backendStartTime,
-      }) === "same"
-    );
-  return true;
+  return target === child.backendPid;
 }
 
 function sendBackendControl(child, op) {
@@ -403,16 +396,16 @@ function sendBackendControl(child, op) {
 }
 
 async function stopWindowsChild(child, targets, name) {
-  await child?.backendIdentityCapture;
   // Preserve the launcher's ancestry until taskkill has reaped its tree.
   for (const target of targets) {
-    // An unverified backend is eligible only for cleanup via the launcher tree.
-    if (
-      target !== child.pid &&
-      (target !== child.backendPid || !child.backendStartTime)
-    )
-      continue;
     if (!managedTargetAlive(child, target)) continue;
+    if (target !== child.pid) {
+      // Only a fresh identity match permits signaling outside the launcher tree.
+      const expected = await child.backendIdentityCapture;
+      if (!expected || !managedTargetAlive(child, target)) continue;
+      if ((await readWindowsProcessStartTimeAsync(target)) !== expected)
+        continue;
+    }
     try {
       await promisify(execFile)(
         "taskkill.exe",
@@ -477,17 +470,47 @@ async function stopManagedChild(child, name, firstWaitMs = 3_000) {
 
 async function waitForProcessTargetsExit(child, targets, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
-  if (isWindows && targets.includes(child?.backendPid)) {
-    await child?.backendIdentityCapture;
+  const pending = new Set(targets);
+  const backend = isWindows ? child?.backendPid : undefined;
+  let nextProbe = Date.now() + windowsIdentityIntervalMs;
+  let probe;
+  try {
+    for (;;) {
+      for (const target of pending) {
+        if (!managedTargetAlive(child, target)) pending.delete(target);
+      }
+      if (!pending.size) return true;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return false;
+      // Keep detecting exits even while PowerShell is starting. A failed
+      // probe cannot establish PID reuse, so retry while the PID is live.
+      if (
+        pending.has(backend) &&
+        !probe &&
+        child.backendStartTime &&
+        Date.now() >= nextProbe
+      ) {
+        const expected = child.backendStartTime;
+        probe = new AbortController();
+        void readWindowsProcessStartTimeAsync(backend, probe.signal)
+          .then(
+            (current) => {
+              if (current !== expected) pending.delete(backend);
+            },
+            () => {},
+          )
+          .finally(() => {
+            nextProbe = Date.now() + windowsIdentityIntervalMs;
+            probe = undefined;
+          });
+      }
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.min(25, remaining)),
+      );
+    }
+  } finally {
+    probe?.abort();
   }
-  while (targets.some((target) => managedTargetAlive(child, target))) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) return false;
-    await new Promise((resolve) =>
-      setTimeout(resolve, Math.min(25, remaining)),
-    );
-  }
-  return true;
 }
 
 async function reapRuntimeProcessGroup(reportedTarget) {
@@ -668,11 +691,8 @@ function ownProviderRuntimeHost(host, discovery) {
  * A verified Windows host that has stopped answering keeps its sessions.
  * Discovery reports unresponsive-live separately from a gone owner.
  */
-async function replaceUnresponsiveProviderRuntimeHost() {
-  if (!providerHostPaths) return;
-  const discovery = await waitForProviderHost(providerHostPaths, {
-    expectedIdentity: expectedProviderHostIdentity,
-  });
+async function replaceUnresponsiveProviderRuntimeHost(discovery) {
+  if (!discovery) return;
   if (discovery.state !== "absent" && discovery.state !== "unresponsive") {
     return;
   }
@@ -1100,6 +1120,11 @@ async function requestServerReload(source, authorizeSafeReload) {
   return { ok: true };
 }
 
+function notifyReloadInProgress() {
+  const host = providerRuntimeHostChild;
+  if (host?.connected) host.send({ type: "reloadInProgress" }, () => {});
+}
+
 async function completeServerReload(server, backendStopping = false) {
   if (!backendStopping) {
     // Allow the incumbent to send its HTTP restart response before signaling it.
@@ -1128,10 +1153,17 @@ async function completeServerReload(server, backendStopping = false) {
       await stopManagedChild(server, "backend reload", 2_000);
     }
     if (wrapperState !== "reloading") return;
+    notifyReloadInProgress();
     if (client) client.yaReloading = true;
-    await stopManagedChild(client, "Vite reload");
+    const [, discovery] = await Promise.all([
+      stopManagedChild(client, "Vite reload"),
+      providerHostPaths &&
+        waitForProviderHost(providerHostPaths, {
+          expectedIdentity: expectedProviderHostIdentity,
+        }),
+    ]);
     if (wrapperState !== "reloading") return;
-    await replaceUnresponsiveProviderRuntimeHost();
+    await replaceUnresponsiveProviderRuntimeHost(discovery);
   } catch (error) {
     console.error(`[Reload] ${errorMessage(error)}`);
     await shutdownWrapper("Development reload cleanup failed", 1);
@@ -1145,6 +1177,7 @@ async function completeServerReload(server, backendStopping = false) {
     `[Reload] Starting replacement ${builtClient ? "backend" : "Vite and backend"}`,
   );
   startClient();
+  notifyReloadInProgress();
   startServer();
   wrapperState = "running";
   await removeRetiredClientBuilds();

@@ -460,8 +460,10 @@ resolution files. A changed imported provider module therefore requires a host
 restart instead of silently attaching current Hono code to a stale owner.
 
 Intentional Hono detach, controller-socket loss, and an unconfirmed claim each
-start a bounded replacement attach deadline. When a new replacement server
-generation registers, the host refreshes the attach deadline once for each
+start a bounded replacement attach deadline. The owning wrapper reports
+reload progress over IPC after the backend exits and just before it starts
+the replacement. On each report and when a new server generation registers,
+the host refreshes the attach deadline once for each
 claimable non-auxiliary detached runtime (preserving its detach reason) so
 multi-session reattachment gets a fresh window instead of sharing one deadline
 with teardown and startup. Routine `list`/`inventory` or `claim` calls and
@@ -855,8 +857,9 @@ existing unsaved-field environment precedence remain unchanged. Older hosts
 should update or use their bundled client.
 
 Once Hono detaches or disappears for reload, its `Process` no longer owns the
-no-viewer timer. The host's 30-second replacement attach deadline becomes
-authoritative, so server absence cannot leave the runtime alive indefinitely.
+no-viewer timer. The host's [replacement attach deadline](provider-host-api.md#current-topology-and-protocols)
+becomes authoritative. It defaults to 90 seconds on Windows and 30 seconds
+elsewhere, so server absence cannot leave the runtime alive indefinitely.
 Terminal expiry terminates the app-server, verifies its owned process group is
 gone, removes its socket and registry entry, and leaves provider persistence as
 the later resume source.

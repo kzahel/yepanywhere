@@ -95,6 +95,8 @@ describe.skipIf(!["linux", "darwin", "win32"].includes(process.platform))(
         ENABLED_PROVIDERS: "claude",
         AUTH_DISABLED: "true",
         LOG_PRETTY: "false",
+        LOG_TO_FILE: "true",
+        LOG_FILE_LEVEL: "info",
         PORT: String(port),
         VITE_PORT: String(vitePort),
         YEP_VITE_CACHE_DIR: join(directory, "vite", "node_modules", ".vite"),
@@ -371,6 +373,14 @@ describe.skipIf(!["linux", "darwin", "win32"].includes(process.platform))(
         // Reattachment happens during startup, before Hono binds its HTTP
         // listener. Host ownership alone is not an HTTP readiness barrier.
         await waitFor(() => api("/project-queue"));
+        expect(
+          (await barriers()).filter(
+            (event) => event.type === "reloadInProgress",
+          ),
+        ).toHaveLength(2);
+        expect(
+          await readFile(join(dataDir, "logs/server.log"), "utf8"),
+        ).toContain("[Shutdown] Cleanup complete, exiting");
         expect((await api("/project-queue")).dispatchState).toEqual({
           status: "running",
         });
