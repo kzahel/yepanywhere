@@ -354,6 +354,8 @@
   "sourceEditorMixedNewlines": "This file has mixed or unsupported line endings. Use an external editor to preserve them.",
   "sourceEditorTooLarge": "This HTML is too large for direct text editing (1 MiB limit). Choose a mapped original source to edit instead.",
   "nonHumanUserTurnFlag": "Open message from another session",
+  "nonHumanUserTurnFlagTooltip": "Open message from another session (right-click to clear)",
+  "nonHumanUserTurnClearFailed": "Couldn’t clear this message flag. Right-click it again to retry.",
   "nonHumanUserTurnUnavailable": "Another session sent a message here. YA couldn’t locate it in the transcript.",
   "nonHumanUserTurnDismiss": "Dismiss",
   "nonHumanUserTurnAcknowledgeFailed": "Couldn’t mark this message as seen. Open it again to retry.",

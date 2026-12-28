@@ -640,6 +640,10 @@ The session flag and its Inbox row link to `?nonHumanTurn=<messageId>`. The
 client loads older history when needed, scrolls to the rendered turn, then
 acknowledges that exact ID with `nonHumanUserTurnMessageId` on the existing
 mark-seen request. The flag disappears across the sidebar and Inbox together.
+Right-clicking the envelope sends the same acknowledgement without opening the
+session: the flag hides at once and returns with an error toast if the write
+fails. Like opening the turn, this also marks the session read. A touch long
+press keeps the browser's link menu. Merged Multi-Host rows write to their own host.
 A normal mark-seen request does not acknowledge a delivery; an old-turn acknowledgement
 cannot erase a newer delivery. A missing/unrenderable turn or failed acknowledgement keeps the receipt and
 reports an error; an unavailable-turn toast offers an explicit Dismiss action

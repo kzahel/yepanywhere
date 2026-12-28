@@ -47,6 +47,12 @@ export interface SessionListItemProps {
    */
   onSetUnread?: (unread: boolean) => Promise<void>;
   /**
+   * Clears this row's delivered-turn flag by message id. Without it a
+   * source-isolated row leaves the flag alone instead of writing to the
+   * current host.
+   */
+  onAcknowledgeTurn?: (messageId: string) => Promise<void>;
+  /**
    * Writes star/archive/rename metadata for a source-isolated row. Without it
    * a source-isolated row hides those writes instead of mutating the current host.
    */

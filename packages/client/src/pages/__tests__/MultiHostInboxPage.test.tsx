@@ -394,6 +394,32 @@ describe("MultiHostInboxPage", () => {
       ["/sessions/s1/mark-seen", { method: "DELETE" }],
     ]);
     expect(hostWrites(alphaFetch)).toEqual([]);
+
+    // Right-clicking the envelope clears it on its own host, in place.
+    await act(async () => {
+      fireEvent.contextMenu(
+        within(alphaRow).getByRole("link", {
+          name: "Open message from another session",
+        }),
+      );
+    });
+    expect(hostWrites(alphaFetch)).toEqual([
+      [
+        "/sessions/s1/mark-seen",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            messageId: deliveredTurn.messageId,
+            nonHumanUserTurnMessageId: deliveredTurn.messageId,
+          }),
+        },
+      ],
+    ]);
+    expect(
+      within(alphaRow).queryByRole("link", {
+        name: "Open message from another session",
+      }),
+    ).toBeNull();
     expect(
       currentFetch.mock.calls.filter(([path]) =>
         String(path).includes("mark-seen"),

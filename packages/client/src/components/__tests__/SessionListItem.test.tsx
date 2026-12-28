@@ -1745,6 +1745,65 @@ describe("SessionListItem links", () => {
     }
   });
 
+  it("right-click clears the mail flag in place, restores it on failure, and shows a newer delivery", async () => {
+    const turn = (messageId: string) => ({
+      messageId,
+      timestamp: "2026-12-09T12:00:00.000Z",
+      sourceSessionId: "sender-1",
+    });
+    const observe = vi
+      .spyOn(turnHook, "useNonHumanUserTurn")
+      .mockReturnValue(turn("turn-1"));
+    const markSeen = vi
+      .spyOn(api, "markSessionSeen")
+      .mockResolvedValueOnce({ marked: true, acknowledged: false })
+      .mockResolvedValue({ marked: true, acknowledged: true });
+    const name = "Open message from another session";
+    const row = (title: string) => (
+      <I18nProvider>
+        <MemoryRouter>
+          <LocationProbe />
+          <ul>
+            <SessionListItem
+              sessionId="session-1"
+              projectId="project-1"
+              title={title}
+              mode="compact"
+            />
+          </ul>
+        </MemoryRouter>
+      </I18nProvider>
+    );
+    try {
+      const { rerender } = render(row("Build logs"));
+
+      // fireEvent returns false when the native menu was suppressed.
+      expect(fireEvent.contextMenu(screen.getByRole("link", { name }))).toBe(
+        false,
+      );
+      expect(screen.queryByRole("link", { name })).toBeNull();
+      await screen.findByRole("link", { name });
+
+      fireEvent.contextMenu(screen.getByRole("link", { name }));
+      await waitFor(() => expect(markSeen).toHaveBeenCalledTimes(2));
+      expect(markSeen).toHaveBeenLastCalledWith(
+        "session-1",
+        undefined,
+        "turn-1",
+        "turn-1",
+      );
+      expect(screen.queryByRole("link", { name })).toBeNull();
+      expect(screen.getByLabelText("location").textContent).toBe("/");
+
+      observe.mockReturnValue(turn("turn-2"));
+      rerender(row("Build logs again"));
+      expect(screen.getByRole("link", { name })).toBeTruthy();
+    } finally {
+      observe.mockRestore();
+      markSeen.mockRestore();
+    }
+  });
+
   it("renders unified v0 created children and native subagents with collapsed status pill, auto-expand, and navigation", () => {
     const onNavigate = vi.fn();
     const onSessionNavigate = vi.fn();

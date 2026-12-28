@@ -19,6 +19,7 @@ export interface SessionCardActionsProps {
     state?: unknown;
     onClick: (event: React.MouseEvent<HTMLAnchorElement>) => void;
     onAuxClick: (event: React.MouseEvent<HTMLAnchorElement>) => void;
+    onContextMenu: (event: React.MouseEvent<HTMLAnchorElement>) => void;
   } | null;
   /** Rendered SessionMenu control, if enabled for this row. */
   menu?: ReactNode;
@@ -75,10 +76,11 @@ export function SessionCardActions({
           to={mailFlag.to}
           state={mailFlag.state}
           className={styles.mailFlag}
-          title={t("nonHumanUserTurnFlag")}
+          title={t("nonHumanUserTurnFlagTooltip")}
           aria-label={t("nonHumanUserTurnFlag")}
           onClick={mailFlag.onClick}
           onAuxClick={mailFlag.onAuxClick}
+          onContextMenu={mailFlag.onContextMenu}
         >
           <svg
             width="15"

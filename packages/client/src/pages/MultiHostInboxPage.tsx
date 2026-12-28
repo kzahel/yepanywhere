@@ -5,6 +5,7 @@ import {
   SESSION_LABELS_CAPABILITY,
 } from "@yep-anywhere/shared";
 import { useCallback, useEffect, useMemo } from "react";
+import { createSessionApi } from "../api/sessionClient";
 import { Link, useSearchParams } from "react-router-dom";
 import { MULTI_HOST_STATUS_KEYS } from "../components/ActiveHostsDialog";
 import { BulkActionBar } from "../components/BulkActionBar";
@@ -57,6 +58,7 @@ import {
 } from "../hooks/useMultiHostWorkspaceUi";
 import { useI18n } from "../i18n";
 import { MainContent, useNavigationLayout } from "../layouts";
+import { acknowledgeDeliveredTurn } from "../lib/deliveredTurnAcknowledgement";
 import {
   collectInboxLabels,
   inboxViewFilterActive,
@@ -129,6 +131,14 @@ function MultiHostInboxSessionRow({
         : undefined,
     [runtime, sessionId],
   );
+  const onAcknowledgeTurn = useMemo(() => {
+    if (!runtime) return undefined;
+    const { markSessionSeen } = createSessionApi((path, init) =>
+      runtime.transport.fetch(path, init),
+    );
+    return (messageId: string) =>
+      acknowledgeDeliveredTurn(sessionId, messageId, markSessionSeen);
+  }, [runtime, sessionId]);
   const onUpdateMetadata = useMemo(
     () =>
       runtime
@@ -181,6 +191,7 @@ function MultiHostInboxSessionRow({
       hostInLinks={sharedRelayUsername}
       source={source}
       onSetUnread={onSetUnread}
+      onAcknowledgeTurn={onAcknowledgeTurn}
       onUpdateMetadata={onUpdateMetadata}
       isSelected={isSelected}
       isSelectionMode={isSelectionMode}

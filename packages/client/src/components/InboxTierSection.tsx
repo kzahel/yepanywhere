@@ -260,6 +260,7 @@ export interface InboxSessionRowProps {
   /** Row data from the row's own source; see SessionListItemSource. */
   source?: SessionListItemSource;
   onSetUnread?: (unread: boolean) => Promise<void>;
+  onAcknowledgeTurn?: (messageId: string) => Promise<void>;
   onUpdateMetadata?: (updates: {
     title?: string;
     archived?: boolean;
@@ -293,6 +294,7 @@ export function InboxSessionRow({
   hostInLinks,
   source,
   onSetUnread,
+  onAcknowledgeTurn,
   onUpdateMetadata,
   isSelected = false,
   isSelectionMode = false,
@@ -348,6 +350,7 @@ export function InboxSessionRow({
         hostInLinks={hostInLinks}
         source={source}
         onSetUnread={onSetUnread}
+        onAcknowledgeTurn={onAcknowledgeTurn}
         onUpdateMetadata={onUpdateMetadata}
         isSelected={isSelected}
         isSelectionMode={isSelectionMode}
