@@ -1,15 +1,8 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import {
-  lstatSync,
-  mkdirSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-} from "node:fs";
+import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
-import { retryWindowsFileContention } from "./windows-file-contention.mjs";
 
 export { retryWindowsFileContention } from "./windows-file-contention.mjs";
 
@@ -417,7 +410,7 @@ public sealed class YaWindowsJobs : IDisposable {
     using (YaWindowsJobs manager = new YaWindowsJobs())
     using (Process child = Process.Start(new ProcessStartInfo {
       FileName = Process.GetCurrentProcess().MainModule.FileName,
-      Arguments = "-NoProfile -NonInteractive -Command Start-Sleep -Seconds 20",
+      Arguments = "-NoLogo -NoProfile -NonInteractive -Command [Threading.Thread]::Sleep(20000)",
       UseShellExecute = false,
       CreateNoWindow = true
     })) {
@@ -454,6 +447,7 @@ try {
 `;
 
 const POWERSHELL_ARGS = [
+  "-NoLogo",
   "-NoProfile",
   "-NonInteractive",
   "-Command",
@@ -485,19 +479,119 @@ export function windowsPowerShellPath() {
   );
 }
 
-function helperInput(command, jobs = false) {
-  const source = `${PROCESS_SOURCE}${jobs ? JOB_SOURCE : ""}`;
-  const references = jobs
-    ? " -ReferencedAssemblies 'System.dll','System.Web.Extensions.dll'"
-    : "";
-  const script = `Add-Type${references} -TypeDefinition @'\n${source}\n'@\n${command}\n`;
+const PRIVATE_DIRECTORY = `
+function New-PrivateDirectory($path) {
+  $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+  $private = [Security.AccessControl.DirectorySecurity]::new()
+  $private.SetAccessRuleProtection($true, $false)
+  $private.SetOwner($sid)
+  $private.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+    $sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+  [void][IO.Directory]::CreateDirectory($path, $private)
+}
+`;
+
+// DPAPI authenticates the image for this account, source and ABI. Load
+// verified bytes rather than opening a checked path a second time. Any
+// cache failure leaves the original in-memory compiler as the fallback.
+const LOAD_INTEROP = `
+${PRIVATE_DIRECTORY}
+$source = @'
+${PROCESS_SOURCE}${JOB_SOURCE}
+'@
+$references = 'System.dll','System.Web.Extensions.dll'
+
+function Assert-CacheAccess($path, $directory, $parent = $false) {
+  $attributes = [IO.File]::GetAttributes($path)
+  if (($attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      [bool]($attributes -band [IO.FileAttributes]::Directory) -ne $directory) { throw 'Invalid cache path' }
+  if ($directory) { $acl = [IO.Directory]::GetAccessControl($path) }
+  else { $acl = [IO.File]::GetAccessControl($path) }
+  $raw = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+  if ($raw.Owner.Value -ne $user -or !$raw.DiscretionaryAcl.Count) { throw 'Invalid cache owner or DACL' }
+  if ($directory -and !$parent -and (!$acl.AreAccessRulesProtected -or
+      $raw.DiscretionaryAcl.Count -ne 1 -or
+      $raw.DiscretionaryAcl[0].AceFlags -ne 'ObjectInherit, ContainerInherit')) {
+    throw 'Cache files must inherit a private DACL'
+  }
+  foreach ($ace in $raw.DiscretionaryAcl) {
+    if ($ace.AceType -ne 'AccessAllowed') { throw 'Unexpected cache ACE' }
+    if ($ace.SecurityIdentifier.Value -eq $user) { continue }
+    if ($parent -and ($ace.SecurityIdentifier.Value -in 'S-1-5-18','S-1-5-32-544' -or
+        !($ace.AccessMask -band (-bnot [int][Security.AccessControl.FileSystemRights]'ReadAndExecute, Synchronize')))) { continue }
+    throw 'Shared cache path'
+  }
+}
+
+function Open-CompilerLock($path) {
+  $timer = [Diagnostics.Stopwatch]::StartNew()
+  while ($true) {
+    try {
+      return [IO.File]::Open($path, 'OpenOrCreate', 'Write', 'None')
+    } catch [IO.IOException] {
+      # Only a sharing violation means another cold start may be compiling.
+      if (($_.Exception.GetBaseException().HResult -band 65535) -ne 32 -or
+          $timer.ElapsedMilliseconds -ge 10000) { throw }
+      [Threading.Thread]::Sleep(50)
+    }
+  }
+}
+
+function Publish-Interop($dir, $file, $key) {
+  $lock = Open-CompilerLock ($file + '.lock')
+  try {
+    if ([IO.File]::Exists($file)) { return }
+    $tmp = [IO.Path]::Combine($dir, [Guid]::NewGuid().ToString() + '.dll')
+    try {
+      Add-Type -ReferencedAssemblies $references -TypeDefinition $source -OutputAssembly $tmp
+      Assert-CacheAccess $tmp $false
+      $sealed = [Security.Cryptography.ProtectedData]::Protect([IO.File]::ReadAllBytes($tmp), $key, 'CurrentUser')
+      [IO.File]::WriteAllBytes($tmp, $sealed)
+      [IO.File]::Move($tmp, $file)
+    } finally { [IO.File]::Delete($tmp) }
+  } finally { $lock.Dispose() }
+}
+
+function Import-CachedInterop {
+  $root = $env:LOCALAPPDATA
+  if ($root -notmatch '^[a-z]:[\\\\/]' -or [IO.DriveInfo]::new($root).DriveFormat -ne 'NTFS') { throw 'Not local NTFS' }
+  $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  Assert-CacheAccess $root $true $true
+  for ($ancestor = [IO.Directory]::GetParent($root); $ancestor; $ancestor = $ancestor.Parent) {
+    if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked cache path' }
+  }
+  $dir = [IO.Path]::Combine($root, 'yep-anywhere-provider-interop')
+  if (![IO.Directory]::Exists($dir)) { New-PrivateDirectory $dir }
+  Assert-CacheAccess $dir $true
+  [void][Reflection.Assembly]::Load('System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a')
+  $abi = [Environment]::Version.ToString() + ':' + [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture
+  $key = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($abi + ':' + $source))
+  $file = [IO.Path]::Combine($dir, [BitConverter]::ToString($key).Replace('-','') + '.dll.dpapi')
+  if (![IO.File]::Exists($file)) { Publish-Interop $dir $file $key }
+  Assert-CacheAccess $file $false
+  $image = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($file), $key, 'CurrentUser')
+  [void][Reflection.Assembly]::Load($image)
+}
+try { Import-CachedInterop }
+catch { Add-Type -ReferencedAssemblies $references -TypeDefinition $source }
+`;
+
+function helperInput(command) {
+  return scriptInput(LOAD_INTEROP + command);
+}
+
+function scriptInput(script) {
   return `${Buffer.from(script, "utf8").toString("base64")}\n`;
 }
 
-/** A PowerShell expression for the value, whatever quotes it contains. */
+const JSON_SERIALIZER = `
+[void][Reflection.Assembly]::Load('System.Web.Extensions, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35')
+$json = [Web.Script.Serialization.JavaScriptSerializer]::new()
+`;
+
 function decodedJson(value) {
   const encoded = Buffer.from(JSON.stringify(value)).toString("base64");
-  return `(ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'))))`;
+  return `$json.DeserializeObject([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}')))`;
 }
 
 function validatePid(pid) {
@@ -505,10 +599,48 @@ function validatePid(pid) {
     throw new Error("Invalid process id");
 }
 
+// Only the common, successful open needs no compiled code. PowerShell can
+// clobber last-error between native calls, so leave failed opens (including
+// protected processes and absent PIDs) to the C# reader in the same helper.
+const LIVE_IDENTITY = `
+function Read-HandleIdentity([uint32]$targetPid) {
+  $assembly = [AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('YaIdentity'), 'Run')
+  $type = $assembly.DefineDynamicModule('YaIdentity').DefineType('YaProcess', 'Public')
+  function Import-KernelMethod($name, $result, [Type[]]$arguments) {
+    $method = $type.DefinePInvokeMethod($name, 'kernel32.dll', 'Public, Static, PinvokeImpl',
+      'Standard', $result, $arguments, 'Winapi', 'Auto')
+    $method.SetImplementationFlags('PreserveSig')
+  }
+  $refTime = [uint64].MakeByRefType()
+  Import-KernelMethod OpenProcess ([IntPtr]) @([uint32],[bool],[uint32])
+  Import-KernelMethod WaitForSingleObject ([uint32]) @([IntPtr],[uint32])
+  Import-KernelMethod GetProcessTimes ([bool]) @([IntPtr],$refTime,$refTime,$refTime,$refTime)
+  Import-KernelMethod CloseHandle ([bool]) @([IntPtr])
+  $api = $type.CreateType()
+  # QUERY_LIMITED_INFORMATION | SYNCHRONIZE pins one handle for both calls.
+  $handle = $api::OpenProcess(0x101000, $false, $targetPid)
+  if ($handle -eq [IntPtr]::Zero) { return }
+  try {
+    $wait = $api::WaitForSingleObject($handle, 0)
+    if ($wait -eq 0) { return 'null' }
+    if ($wait -ne 258) { throw 'Process wait failed' }
+    $created = $exited = $kernel = $user = [uint64]0
+    if (!$api::GetProcessTimes($handle,[ref]$created,[ref]$exited,[ref]$kernel,[ref]$user)) {
+      throw 'GetProcessTimes failed'
+    }
+    return '"win32:' + $created.ToString([Globalization.CultureInfo]::InvariantCulture) + '"'
+  } finally { [void]$api::CloseHandle($handle) }
+}
+`;
+
 function identityInput(pid) {
   validatePid(pid);
-  return helperInput(`
+  return scriptInput(`
+${LIVE_IDENTITY}
 $targetPid = [uint32]${pid}
+$result = Read-HandleIdentity $targetPid
+if ($null -ne $result) { [Console]::WriteLine($result); return }
+${LOAD_INTEROP}
 $identity = [YaWindowsProcess]::Read($targetPid)
 if ($null -eq $identity) { [Console]::WriteLine('null') }
 else { [Console]::WriteLine('"' + $identity + '"') }
@@ -644,7 +776,6 @@ export function probeWindowsJobCapability() {
       stdio: ["pipe", "pipe", "pipe"],
       input: helperInput(
         `[YaWindowsJobs]::Probe('${name}')\n[Console]::WriteLine('verified')`,
-        true,
       ),
     });
     if (stdout.trim().split(/\r?\n/).at(-1) !== "verified")
@@ -664,7 +795,6 @@ export async function isNamedWindowsJobAlive(jobName) {
   const stdout = await runHelper(
     helperInput(
       `[Console]::WriteLine([YaWindowsJobs]::IsNamedAlive('${jobName}'))`,
-      true,
     ),
     JOB_START_TIMEOUT_MS,
   );
@@ -698,6 +828,7 @@ export async function reapRecordedWindowsJobs(targets, verifyMs = VERIFY_MS) {
   const stdout = await runHelper(
     helperInput(
       `
+${JSON_SERIALIZER}
 $records = ${decodedJson(records)}
 $failures = @()
 foreach ($record in $records) {
@@ -715,7 +846,6 @@ foreach ($record in $records) {
 if ($failures.Count) { throw ($failures -join '; ') }
 [Console]::WriteLine('reaped')
 `,
-      true,
     ),
     JOB_START_TIMEOUT_MS + 2 * verifyMs * targets.length,
   );
@@ -729,7 +859,6 @@ export async function terminateNamedWindowsJob(jobName, verifyMs = VERIFY_MS) {
   const stdout = await runHelper(
     helperInput(
       `[YaWindowsJobs]::TerminateNamed('${jobName}', ${verifyMs})\n[Console]::WriteLine('terminated')`,
-      true,
     ),
     JOB_START_TIMEOUT_MS + verifyMs,
   );
@@ -811,7 +940,7 @@ export class WindowsJobManager {
         0,
         "startup",
         timeoutMs,
-        helperInput("[YaWindowsJobs]::Run()", true),
+        helperInput("[YaWindowsJobs]::Run()"),
         () => {
           this.#ready = true;
         },
@@ -1184,42 +1313,31 @@ export function holdWorkerMessages(child) {
   };
 }
 
-function pathPresent(path) {
-  return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
-}
-
-// Reads each path's owner, reparse state and access rules by SID, which stay
-// the same under a localized Windows. The first form secures a new directory.
-const SECURE_DIRECTORY = `
-  $icacls = [IO.Path]::Combine($env:SystemRoot, 'System32', 'icacls.exe')
-  $output = & $icacls $path /inheritance:r /grant:r "*\${user}:(OI)(CI)F" /remove:g '*S-1-1-0' '*S-1-5-11' '*S-1-5-32-545' '*S-1-5-32-546' /Q
-  if ($LASTEXITCODE -ne 0) { throw "icacls failed ($LASTEXITCODE): $output" }
-`;
-const READ_ACCESS = `
+// The only strings in this JSON are Windows SIDs and ACE enum names. Paths
+// stay in the input, and a null DACL must remain distinct from an empty one.
+function readWindowsAccess(paths, { create = false } = {}) {
+  const encoded = paths.map((path) => Buffer.from(path).toString("base64"));
+  const script = `
+${create ? PRIVATE_DIRECTORY : ""}
+$user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$entries = foreach ($encoded in '${encoded.join("','")}') {
+  $path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))
+  ${create ? "New-PrivateDirectory $path" : ""}
   $attributes = [IO.File]::GetAttributes($path)
   if ($attributes -band [IO.FileAttributes]::Directory) { $acl = [IO.Directory]::GetAccessControl($path) }
   else { $acl = [IO.File]::GetAccessControl($path) }
-  $descriptor = New-Object Security.AccessControl.RawSecurityDescriptor($acl.GetSecurityDescriptorBinaryForm(), 0)
-  $rules = $null
+  $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+  $rules = 'null'
   if ($null -ne $descriptor.DiscretionaryAcl) {
-    $rules = @(foreach ($ace in $descriptor.DiscretionaryAcl) {
-      @{ type = [string]$ace.AceType; sid = $ace.SecurityIdentifier.Value }
-    })
+    $aces = foreach ($ace in $descriptor.DiscretionaryAcl) {
+      '{"type":"' + $ace.AceType + '","sid":"' + $ace.SecurityIdentifier.Value + '"}'
+    }
+    $rules = '[' + ($aces -join ',') + ']'
   }
-  @{
-    reparsePoint = [bool]($attributes -band [IO.FileAttributes]::ReparsePoint)
-    owner = $descriptor.Owner.Value
-    rules = $rules
-  }
-`;
-
-function readWindowsAccess(paths, { secure = false } = {}) {
-  const script = `
-$user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$paths = ${decodedJson(paths)}
-$entries = @(foreach ($path in $paths) {
-${secure ? SECURE_DIRECTORY : ""}${READ_ACCESS}})
-[Console]::WriteLine((ConvertTo-Json -Compress -Depth 5 -InputObject @{ user = $user; entries = $entries }))
+  $link = [bool]($attributes -band [IO.FileAttributes]::ReparsePoint)
+  '{"reparsePoint":' + $link.ToString().ToLowerInvariant() + ',"owner":"' + $descriptor.Owner.Value + '","rules":' + $rules + '}'
+}
+[Console]::WriteLine('{"user":"' + $user + '","entries":[' + ($entries -join ',') + ']}')
 `;
   let stdout;
   try {
@@ -1227,7 +1345,7 @@ ${secure ? SECURE_DIRECTORY : ""}${READ_ACCESS}})
       ...helperOptions(ACCESS_TIMEOUT_MS),
       maxBuffer: ACCESS_OUTPUT_LIMIT,
       stdio: ["pipe", "pipe", "pipe"],
-      input: `${Buffer.from(script, "utf8").toString("base64")}\n`,
+      input: scriptInput(script),
     });
   } catch (error) {
     throw reportedHelperError(error, error.stderr, ACCESS_TIMEOUT_MS);
@@ -1294,30 +1412,20 @@ export function assertPrivateWindowsStorage(
   verifiedDirectories.add(parent.key);
 }
 
-/**
- * Create the directory owner-only, or verify the one already there. An
- * existing directory is never repaired: someone else may have filled it. The
- * new one is secured under a private name first, so a concurrent start never
- * sees it before its access rules are in place.
- */
+/** CreateDirectory applies the protected DACL at creation and leaves an
+ * existing directory untouched, including a concurrent creator's winner. */
 export function ensurePrivateWindowsDirectory(directory) {
-  if (!pathPresent(directory)) {
-    mkdirSync(win32.dirname(directory), { recursive: true });
-    const staged = `${directory}.${process.pid}.${randomUUID()}.tmp`;
-    mkdirSync(staged);
-    try {
-      const { user, entries } = readWindowsAccess([staged], { secure: true });
-      if (!isPrivateWindowsAccess(user, entries[0]))
-        throw new Error(`Cannot make provider host path private: ${directory}`);
-      retryWindowsFileContention(() => {
-        if (!pathPresent(directory)) renameSync(staged, directory);
-      });
-    } finally {
-      // Present only if this failed or another start created the directory.
-      rmSync(staged, { recursive: true, force: true });
-    }
+  if (lstatSync(directory, { throwIfNoEntry: false })) {
+    assertPrivateWindowsStorage(directory);
+    return;
   }
-  assertPrivateWindowsStorage(directory);
+  const parent = win32.dirname(directory);
+  mkdirSync(parent, { recursive: true });
+  plainWindowsPath(parent, "directory");
+  const { user, entries } = readWindowsAccess([directory], { create: true });
+  if (!isPrivateWindowsAccess(user, entries[0]))
+    throw new Error(`Provider host path is not private: ${directory}`);
+  verifiedDirectories.add(plainWindowsPath(directory, "directory").key);
 }
 
 /** Forget verified directories, so the next check reads their access rules. */

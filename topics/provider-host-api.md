@@ -99,6 +99,13 @@ Windows) plus source/build identity without exposing the token value. On
 Windows v1, `project-services`, `retainProcessGroup`, and `--rolling` rollover
 are excluded and rejected explicitly.
 
+Windows helpers can reuse a compiled interop assembly under
+`%LOCALAPPDATA%\yep-anywhere-provider-interop`. The cache requires private
+NTFS permissions and no reparse points. Windows DPAPI binds each image to
+the current user, source, CLR version and architecture. If the cache is
+unavailable or fails verification, helpers compile in memory. Deleting the
+cache between launches is safe.
+
 Starting at the home default checks the previous location under the system
 temp directory. A live host there must be stopped first. An abandoned
 descriptor is recovered through verified ownership checks. Existing turn

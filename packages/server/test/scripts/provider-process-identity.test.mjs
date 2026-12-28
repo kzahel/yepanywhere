@@ -1,4 +1,4 @@
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import {
@@ -7,6 +7,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -15,6 +16,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   assertProviderSocketPath,
@@ -45,10 +47,12 @@ import {
 } from "../../../../scripts/provider-runtime-discovery.mjs";
 import {
   WindowsJobManager,
+  ensurePrivateWindowsDirectory,
   formatWindowsJobName,
   isNamedWindowsJobAlive,
   isPrivateWindowsAccess,
   readWindowsProcessStartTime,
+  readWindowsProcessStartTimeAsync,
   resetVerifiedWindowsDirectories,
   terminateNamedWindowsJob,
   windowsPowerShellPath,
@@ -678,7 +682,7 @@ describe.skipIf(process.platform !== "win32")(
       ).toThrow("probe timed out");
       expect(execFileSync).toHaveBeenLastCalledWith(
         windowsPowerShellPath(),
-        expect.arrayContaining(["-NoProfile", "-NonInteractive"]),
+        expect.arrayContaining(["-NoLogo", "-NoProfile", "-NonInteractive"]),
         expect.objectContaining({
           timeout: 15_000,
           maxBuffer: 4 * 1024,
@@ -901,6 +905,107 @@ describe.skipIf(process.platform !== "win32")(
         await closed;
       };
     }
+
+    it("races cold identity reads and private directory creation without compiling", async () => {
+      await withDirectory(async (root) => {
+        const appData = join(root, "local");
+        ensurePrivateWindowsDirectory(appData);
+        vi.stubEnv("LOCALAPPDATA", appData);
+        const directory = join(appData, "a 'shared' host");
+        const probe = `
+          import { assertPrivateWindowsStorage, ensurePrivateWindowsDirectory }
+            from "${new URL("../../../../scripts/provider-windows-process.mjs", import.meta.url).href}";
+          ensurePrivateWindowsDirectory(process.argv[1]);
+          assertPrivateWindowsStorage(process.argv[1], [], { fresh: true });
+        `;
+        const create = () =>
+          promisify(execFile)(
+            process.execPath,
+            ["--input-type=module", "-e", probe, directory],
+            { windowsHide: true },
+          );
+        const [first, second] = await Promise.all([
+          readWindowsProcessStartTimeAsync(process.pid),
+          readWindowsProcessStartTimeAsync(process.pid),
+          create(),
+          create(),
+        ]);
+        expect(first).toMatch(/^win32:\d+$/);
+        expect(second).toBe(first);
+        expect(readWindowsProcessStartTime(process.pid)).toBe(first);
+        expect(await readdir(appData)).toEqual(["a 'shared' host"]);
+        const input = vi.mocked(execFileSync).mock.calls[0][2].input;
+        expect(Buffer.from(input, "base64").toString()).not.toMatch(
+          /icacls|Convert(To|From)-Json|Add-Type/i,
+        );
+      });
+    }, 40_000);
+
+    it("shares one authenticated image and rejects tampering, shared ACLs and junctions", async () => {
+      await withDirectory(async (root) => {
+        const appData = join(root, "local");
+        ensurePrivateWindowsDirectory(appData);
+        vi.stubEnv("LOCALAPPDATA", appData);
+        const cache = join(appData, "yep-anywhere-provider-interop");
+        const name = formatWindowsJobName("cache", "test", randomUUID());
+        expect(
+          await Promise.all([
+            isNamedWindowsJobAlive(name),
+            isNamedWindowsJobAlive(name),
+          ]),
+        ).toEqual([false, false]);
+        const images = async () =>
+          (await readdir(cache)).filter((file) => file.endsWith(".dll.dpapi"));
+        const files = await images();
+        expect(files).toHaveLength(1);
+        const image = join(cache, files[0]);
+        const bytes = await readFile(image);
+
+        // Replay a real cold probe with compilation disabled. A successful
+        // fallback must not masquerade as a cache hit (or vice versa).
+        expect(windowsProviderHostCapability()).toEqual({ supported: true });
+        const [exe, args, options] = vi.mocked(execFileSync).mock.calls.at(-1);
+        const script = Buffer.from(options.input, "base64").toString();
+        function run(source) {
+          return execFileSync(exe, args, {
+            ...options,
+            input: `${Buffer.from(source).toString("base64")}\n`,
+          }).trim();
+        }
+        const cached = () =>
+          run("function Add-Type { throw 'cache miss' }\n" + script);
+        expect(cached()).toMatch(/verified$/);
+        expect(
+          run(
+            script.replace(
+              "class YaWindowsJobs",
+              "class /* v2 */ YaWindowsJobs",
+            ),
+          ),
+        ).toMatch(/verified$/);
+        const versions = await images();
+        expect(versions).toHaveLength(2);
+        const other = versions.find((file) => file !== files[0]);
+        await writeFile(image, await readFile(join(cache, other)));
+        expect(cached).toThrow("cache miss");
+        await expect(isNamedWindowsJobAlive(name)).resolves.toBe(false);
+        await writeFile(image, bytes);
+
+        const moved = join(appData, "moved");
+        await rename(cache, moved);
+        await symlink(moved, cache, "junction");
+        expect(cached).toThrow("cache miss");
+        await rm(cache);
+        await rename(moved, cache);
+        execFileSync("icacls.exe", [image, "/grant", `*${everyone}:R`]);
+        expect(cached).toThrow("cache miss");
+        execFileSync("icacls.exe", [image, "/remove:g", `*${everyone}`]);
+        expect(cached()).toMatch(/verified$/);
+        execFileSync("icacls.exe", [cache, "/grant", `*${everyone}:R`]);
+        expect(cached).toThrow("cache miss");
+        await expect(isNamedWindowsJobAlive(name)).resolves.toBe(false);
+      });
+    }, 40_000);
 
     it("accepts only this user, SYSTEM and Administrators", () => {
       const access = {
