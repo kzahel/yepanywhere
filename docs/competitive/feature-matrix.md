@@ -78,7 +78,7 @@ YA cells follow the [feature](../../site/src/data/features.ts),
 | | Yep Anywhere | Claude RC | Codex RC | T3 Code | Paseo | Warp | Paradev | Happy | bb | CosmoRemote |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Host OS | macOS, Windows, Linux (npm); signed desktop beta on macOS/Windows | Wherever Claude Code runs | macOS, Windows (ChatGPT desktop app); Linux used but not listed as supported ([note](codex-remote-control.md#linux-and-headless-hosts)) | macOS, Windows, Linux | macOS, Windows, Linux | macOS, Windows, Linux | macOS; Linux experimental | macOS, Windows, Linux | Apple Silicon; Linux and Windows alpha; WSL2 | macOS only |
-| Mobile | Browser; Android Open testing (177 countries and regions, excluding France); iOS internal TestFlight | Claude iOS/Android apps | ChatGPT iOS/Android apps; another Mac or Windows desktop where rolled out | iOS/Android store apps | iOS/Android store apps | Mobile browser | iOS/Android apps (Pro) | iOS/Android apps | Expo shell, early access | iOS/Android apps |
+| Mobile | Browser; Android app on Google Play (177 countries and regions, excluding France); iOS internal TestFlight | Claude iOS/Android apps | ChatGPT iOS/Android apps; another Mac or Windows desktop where rolled out | iOS/Android store apps | iOS/Android store apps | Mobile browser | iOS/Android apps (Pro) | iOS/Android apps | Expo shell, early access | iOS/Android apps |
 | Browser extension | Chrome Web Store side panel (GitHub, Jira, Slack) | N/A | N/A | Not established | Not established | Not established | Not established | Not established | Not established | Not established |
 | License | MIT | Proprietary | Proprietary | MIT | Apache-2.0 | AGPL client; hosted services | MIT source | MIT | MIT | MIT-labeled bridge; closed apps/relay |
 | Remote/mobile price | Free | Included in Claude plans | Requires Codex access in ChatGPT | Not established | Not established | Free and paid plans | Starts at Pro: $20/user/month monthly, $16 billed annually | Free core; paid voice allowance | Connect pricing not established | Free tier; Pro $2.99/month |
@@ -100,8 +100,7 @@ Design Mode and Pages are the closest competitor analogues.
 - Managed worktree lifecycle and integrated forge workflows (T3, Paseo,
   Paradev, bb). Both first-party tools also offer worktrees.
 - Integrated terminal and browser workbench (T3, Warp, bb).
-- Public native mobile store distribution (T3, Paseo, Happy, CosmoRemote,
-  Paradev).
+- Public native iOS App Store distribution (Android is live on Google Play in supported regions; iOS is in internal TestFlight; T3, Paseo, Happy, CosmoRemote, and Paradev ship public store apps on both platforms).
 - Scheduling with a management UI (T3, Paseo, Warp, Paradev, bb and both
   first-party vendors) and event-triggered automation (T3, Paseo Hub, Warp,
   Paradev). YA Schedules are API-only and unreleased.

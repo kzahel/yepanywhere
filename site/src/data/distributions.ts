@@ -83,18 +83,32 @@ export const distributions = [
     ],
   },
   {
-    id: "native-mobile",
-    name: "Android and iOS apps",
-    platform: "Android and iOS",
-    status: "beta",
+    id: "android-app",
+    name: "Android app",
+    platform: "Android · Google Play",
+    status: "available",
     summary:
-      "Android is publicly available through Google Play Open testing in 177 countries and regions (excluding France). iOS is in internal TestFlight.",
+      "Available on Google Play in supported regions (177 countries and regions, excluding France): bundles the full client with native sign-in, saved hosts, and optional push notifications.",
     docsPath: "/docs/remote-access",
-    downloadUrl: "https://play.google.com/apps/testing/com.yepanywhere.mobile",
-    actionLabel: "Join Android testing",
+    downloadUrl:
+      "https://play.google.com/store/apps/details?id=com.yepanywhere.mobile",
+    actionLabel: "Get on Google Play",
     sourceRefs: [
       "packages/android/package.json",
       "topics/android-fcm-push.md",
+      "docs/distribution/mobile/README.md",
+    ],
+  },
+  {
+    id: "ios-app",
+    name: "iOS app",
+    platform: "iOS · internal TestFlight",
+    status: "development",
+    summary:
+      "In internal TestFlight with no public App Store release yet. On iPhone and iPad, use the responsive browser client or add it to your Home Screen.",
+    docsPath: "/docs/home-screen",
+    sourceRefs: [
+      "packages/ios/README.md",
       "docs/distribution/mobile/README.md",
     ],
   },

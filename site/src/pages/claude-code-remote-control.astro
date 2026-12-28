@@ -1,77 +1,79 @@
 ---
+import { comparisonCheckedOn, comparisonRows } from "../data/comparison";
 import ArticleLayout from "../layouts/ArticleLayout.astro";
+
+const tableRowLabels = [
+  "Where agents run",
+  "Coding agents",
+  "Remote path and who can read it",
+  "Sessions started elsewhere",
+  "Host operating systems",
+  "Phone and tablet",
+  "Managed Git worktrees",
+  "Several machines",
+  "Seeing what needs you",
+  "Agents working with agents",
+  "Schedules and triggers",
+  "License and price of remote use",
+] as const;
+
+const claudeRows = tableRowLabels.map((label) => {
+  const row = comparisonRows.find((entry) => entry.label === label);
+  if (!row) throw new Error(`Missing comparison row: ${label}`);
+  return row;
+});
 ---
 
 <ArticleLayout
   title="Claude Code Remote Control vs Yep Anywhere"
-  description="Anthropic just shipped Remote Control for Claude Code. Here's how it compares to Yep Anywhere and what we add on top."
-  date="February 24, 2026"
+  description="Current comparison of Anthropic's Claude Code Remote Control and Yep Anywhere (checked December 28, 2026), followed by our original February 2026 launch write-up."
+  date={`Updated ${comparisonCheckedOn} · Originally published February 24, 2026`}
   publishedTime="2026-02-24"
 >
-  <p class="current-note"><strong>December 2026:</strong> this February post is kept as dated history, and Remote Control has changed since. See the <a href="/compare">current comparison</a> for how it stands today.</p>
+  <p class="current-note"><strong>Current comparison (checked {comparisonCheckedOn}):</strong> Anthropic has expanded Claude Code Remote Control substantially since its February 2026 launch—adding Pro support, server mode for concurrent sessions, session creation, effort controls, forking from <code>claude.ai/code</code>, and messaging between eligible Claude sessions. The table below is kept in sync with <a href="/compare">/compare</a>; the original February 24, 2026 launch post follows underneath as dated history.</p>
+
+  <div class="tldr">
+    <p><strong>Choose Claude Code Remote Control</strong> when you only use Claude Code on a supported Claude plan, want zero extra servers to install, and want Anthropic's built-in sync across terminal, <code>claude.ai/code</code>, and the Claude mobile apps.</p>
+    <p><strong>Choose Yep Anywhere</strong> when you want Claude Code alongside Codex and Antigravity in one workspace, automatic discovery of existing sessions without publishing them first, API-key support, direct LAN/Tailscale access or an end-to-end encrypted self-hostable relay (Anthropic stores Remote Control transcripts on Anthropic servers while connected), or cross-provider multi-machine coordination.</p>
+  </div>
+
+  <h2>Current comparison ({comparisonCheckedOn})</h2>
+
+  <p>Backed by our <a href="https://github.com/kzahel/yepanywhere/blob/main/docs/competitive/claude-code-remote-control.md">December 2026 Claude Code Remote Control review</a>. Also see <a href="/codex-remote-control">Codex Remote Control vs Yep Anywhere</a> and the <a href="/compare">full 9-tool comparison</a>.</p>
+
+  <div class="table-scroll">
+    <table class="rc-comparison-table current-table">
+      <thead>
+        <tr>
+          <th>Capability</th>
+          <th>Yep Anywhere</th>
+          <th>Claude Code Remote Control</th>
+        </tr>
+      </thead>
+      <tbody>
+        {claudeRows.map((row) => (
+          <tr>
+            <th scope="row">{row.label}</th>
+            <td>{row.cells.yep}</td>
+            <td>{row.cells["claude-rc"]}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+
+  <p><a href="/docs/getting-started" class="cta-link">Get started with Yep Anywhere →</a></p>
+
+  <hr class="history-divider" />
+
+  <h2>Original launch post (February 24, 2026 — historical)</h2>
+  <p class="history-note"><em>The text below is preserved from the day Anthropic launched Remote Control in February 2026. Specific feature limitations mentioned below reflect the initial launch preview and are superseded by the {comparisonCheckedOn} table above.</em></p>
 
   <p>Anthropic just <a href="https://x.com/noahzweben/status/2026371260805271615">announced Remote Control</a> &mdash; a new Claude Code feature that lets you continue terminal sessions from your phone. We're thrilled. This is exactly the workflow we've been building for, and having Anthropic validate it with a first-party feature is a good sign for the category.</p>
 
   <p>If you like what Remote Control offers and want to take it further, <a href="https://yepanywhere.com">try Yep Anywhere</a>.</p>
 
-  <div class="tldr">
-    <p><strong>Yep Anywhere</strong> is a "remote desktop" into all your AI agent sessions &mdash; resume, create, and control everything.</p>
-    <p><strong>Claude Remote Control</strong> is "interact with any currently running Claude CLI session." No ability to create new ones or review past sessions.</p>
-  </div>
-
-  <table class="rc-comparison-table">
-    <thead>
-      <tr>
-        <th>Feature</th>
-        <th>Yep</th>
-        <th>RC</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr class="section-row"><td colspan="3">Session Management</td></tr>
-      <tr><td>Create sessions from phone</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr><td>Queue messages mid-turn</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr><td>Steering messages mid-turn</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr><td>Multi-session dashboard</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr><td>Session starring &amp; archiving</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr><td>Resume VS Code sessions</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr><td>Resume Claude Desktop sessions</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr><td>Session cloning / forking</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr class="section-row"><td colspan="3">Agent Control</td></tr>
-      <tr><td>Tool approvals from mobile</td><td class="check">&#10003;</td><td class="check">&#10003;</td></tr>
-      <tr><td>Bypass / YOLO mode</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr><td>Thinking / effort control</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr><td>Plan mode</td><td class="check">&#10003;</td><td class="check">&#10003;</td></tr>
-      <tr class="section-row"><td colspan="3">Providers</td></tr>
-      <tr><td>Claude Code</td><td class="check">&#10003;</td><td class="check">&#10003;</td></tr>
-      <tr><td>Codex / Codex-OSS</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr><td>Antigravity / OpenCode</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr><td>Works with API keys (no subscription)</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr><td>Works with Max plans</td><td class="check">&#10003;</td><td class="check">&#10003;</td></tr>
-      <tr><td>Works with Pro plans</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr class="section-row"><td colspan="3">Mobile</td></tr>
-      <tr><td>Push notifications</td><td class="check">&#10003;</td><td class="check">&#10003;</td></tr>
-      <tr><td>Voice input</td><td class="check">&#10003;</td><td class="check">&#10003;</td></tr>
-      <tr><td>File uploads from phone</td><td class="check">&#10003;</td><td class="check">&#10003;</td></tr>
-      <tr><td>Native app integration</td><td class="cross">&mdash;</td><td class="check">&#10003;</td></tr>
-      <tr class="section-row"><td colspan="3">Connectivity</td></tr>
-      <tr><td>Free hosted relay</td><td class="check">&#10003;</td><td class="check">&#10003;</td></tr>
-      <tr><td>Self-hosted relay option</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr><td>E2E encryption (relay can't read traffic)</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr><td>Direct LAN / Tailscale</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr><td>No extra supervision telemetry to Anthropic</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr><td>No extra install needed</td><td class="cross">&mdash;</td><td class="check">&#10003;</td></tr>
-      <tr><td>Auto-reconnect</td><td class="check">&#10003;</td><td class="check">&#10003;</td></tr>
-      <tr class="section-row"><td colspan="3">Visibility</td></tr>
-      <tr><td>Conversation history</td><td class="check">&#10003;</td><td class="check">&#10003;</td></tr>
-      <tr><td>Global activity stream</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr><td>Source control / diffs</td><td class="check">&#10003;</td><td class="cross">&mdash;</td></tr>
-      <tr class="section-row"><td colspan="3">Misc</td></tr>
-      <tr><td>MCP server access</td><td class="check">&#10003;</td><td class="check">&#10003;</td></tr>
-    </tbody>
-  </table>
-
-  <h3>What Remote Control does</h3>
+  <h3>What Remote Control did at launch</h3>
   <p>Run <code>claude remote-control</code> or type <code>/rc</code> in an existing session. Claude Code opens an outbound connection to Anthropic's servers. Open the session URL or scan a QR code on your phone &mdash; in a browser or the Claude iOS/Android app &mdash; and you're connected.</p>
 
   <p>You can also enable it globally via <code>/config</code> so every session is remotely accessible without opting in.</p>
@@ -79,33 +81,29 @@ import ArticleLayout from "../layouts/ArticleLayout.astro";
   <p>It's simple and well-designed. The session runs locally, your files stay on your machine, and the mobile interface lets you send messages and see responses.</p>
 
   <h3>What Yep Anywhere adds</h3>
-  <p>Remote Control is a remote chat window into a single CLI session. Yep Anywhere is a supervisor that manages multiple agent processes:</p>
+  <p><strong>Multi-provider workspace.</strong> Remote Control is Claude Code only. Yep Anywhere runs Claude Code, Codex, and Antigravity (plus experimental Grok Build, pi, and OpenCode) in one browser workspace and inbox.</p>
 
-  <p><strong>Multi-session dashboard.</strong> Remote Control supports one remote session per CLI instance. To monitor three projects, you need three terminals. Yep Anywhere shows all your sessions &mdash; across projects and providers &mdash; in a single dashboard. Star the ones you care about, archive the rest.</p>
-
-  <p><strong>Start new sessions from your phone.</strong> Remote Control connects to sessions already running in a terminal. Yep Anywhere lets you create and launch new sessions on your dev machine from your phone.</p>
+  <p><strong>Automatic history discovery.</strong> Every Claude Code and Codex session on your host—whether started in a terminal, VS Code, or a first-party desktop app—appears automatically without publishing or importing it first.</p>
 
   <p><strong>Server-owned processes.</strong> Yep Anywhere's server manages agent processes &mdash; close your browser, close your laptop, the agents keep running. Reconnect whenever.</p>
 
-  <p><strong>Multiple providers.</strong> Remote Control is Claude Code only. Yep Anywhere also supports Codex CLI in the same interface.</p>
+  <p><strong>Self-hosted and end-to-end encrypted.</strong> Remote Control routes through Anthropic's API servers, where transcripts are stored while connected. Yep Anywhere runs your own server with an optional relay &mdash; Remote Access messages are end-to-end encrypted with SRP-6a and NaCl, so the relay sees only ciphertext. Opt-in public shares use a separate path that the relay operator can read. Or skip the relay entirely and connect over Tailscale or LAN.</p>
 
-  <p><strong>Self-hosted and encrypted.</strong> Remote Control routes through Anthropic's API servers. Yep Anywhere runs your own server with an optional relay &mdash; Remote Access messages are end-to-end encrypted with NaCl, so the relay sees only ciphertext. Opt-in public shares use a separate path that the relay operator can read. Or skip the relay entirely and connect over Tailscale or LAN.</p>
-
-  <p><strong>Works with API keys too.</strong> Remote Control requires a Pro or Max plan. Yep Anywhere works with Pro, Max, or API keys.</p>
+  <p><strong>Works with API keys too.</strong> Claude Code Remote Control requires a supported Claude subscription plan and does not work with API keys. Yep Anywhere works with Claude subscriptions, API keys, or optional Agent Auth Router account pools.</p>
 
   <h3>Where Remote Control wins</h3>
   <p><strong>Zero setup.</strong> If you already use Claude Code and have the Claude mobile app, it's one command. No server to install.</p>
 
-  <p><strong>Native app.</strong> The Claude iOS/Android app is already on millions of phones.</p>
+  <p><strong>Native apps and first-party sync.</strong> The Claude iOS and Android apps are already on millions of phones, and Anthropic keeps conversation, subagent, and workflow progress synced across terminal, web, and mobile.</p>
 
   <p><strong>Anthropic-backed.</strong> It'll keep improving and it'll always be compatible with the latest Claude Code features.</p>
 
   <h3>Our take</h3>
   <p>We genuinely welcome this. The hardest part of building Yep Anywhere has been explaining why you'd want to supervise coding agents from your phone. Anthropic's own PM is now <a href="https://x.com/noahzweben/status/2026371260805271615">making that case</a> &mdash; "take a walk, see the sun, walk your dog without losing your flow." That's our pitch, word for word.</p>
 
-  <p>Remote Control is a great starting point. If you try it and find yourself wanting multi-session oversight, push notifications, or always-on agent processes &mdash; that's what we built.</p>
+  <p>Remote Control is a great starting point. If you try it and find yourself wanting multi-provider oversight, Fleet Inbox across machines, end-to-end encrypted self-hosted remote access, or cross-provider agent coordination &mdash; that's what we built.</p>
 
-  <p><a href="https://yepanywhere.com" class="cta-link">Get started with Yep Anywhere</a></p>
+  <p><a href="/compare" class="cta-link">See the full comparison table →</a></p>
 </ArticleLayout>
 
 <style>
@@ -123,62 +121,72 @@ import ArticleLayout from "../layouts/ArticleLayout.astro";
   }
 
   .tldr p {
-    margin-bottom: 8px;
+    margin-bottom: 10px;
   }
 
   .tldr p:last-child {
     margin-bottom: 0;
   }
 
+  .table-scroll {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin: 20px 0 28px;
+    overflow-x: auto;
+  }
+
   .rc-comparison-table {
     width: 100%;
     border-collapse: collapse;
-    margin: 24px 0;
     font-size: 14px;
+    min-width: 560px;
   }
 
   .rc-comparison-table th,
   .rc-comparison-table td {
-    padding: 8px 12px;
+    padding: 12px 14px;
     border-bottom: 1px solid var(--border);
     text-align: left;
+    vertical-align: top;
   }
 
-  .rc-comparison-table th {
-    font-weight: 600;
+  .rc-comparison-table tbody tr:last-child th,
+  .rc-comparison-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  .rc-comparison-table thead th {
+    background: var(--bg-secondary);
+    font-weight: 650;
     color: var(--text-primary);
     font-size: 13px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
   }
 
-  .rc-comparison-table th:not(:first-child) {
-    text-align: center;
-    width: 80px;
-  }
-
-  .rc-comparison-table td:not(:first-child) {
-    text-align: center;
-  }
-
-  .rc-comparison-table td:first-child {
-    color: var(--text-secondary);
-  }
-
-  .rc-comparison-table tr.section-row td {
+  .rc-comparison-table tbody th {
     color: var(--text-primary);
     font-weight: 600;
-    padding-top: 20px;
-    border-bottom: 1px solid var(--border);
+    width: 24%;
   }
 
-  .rc-comparison-table .check {
-    color: var(--accent);
-    font-weight: 700;
-  }
-
-  .rc-comparison-table .cross {
+  .rc-comparison-table tbody td {
     color: var(--text-secondary);
+    width: 38%;
+  }
+
+  .rc-comparison-table tbody td:nth-child(2) {
+    background: color-mix(in srgb, var(--accent) 7%, transparent);
+    color: var(--text-primary);
+  }
+
+  .history-divider {
+    border: 0;
+    border-top: 1px solid var(--border);
+    margin: 44px 0 28px;
+  }
+
+  .history-note {
+    color: var(--text-secondary);
+    font-size: 14px;
   }
 
   .cta-link {

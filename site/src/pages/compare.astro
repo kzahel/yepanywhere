@@ -18,35 +18,35 @@ const differentiators = [
   {
     title: "The history you already have",
     body: "Yep Anywhere reads provider-native transcripts and lists sessions started in a terminal, VS Code or a first-party desktop app alongside its own—no import step and no separate thread store. Browsing and indexing are app-data-only by default, so your projects gain no extra directories or Git refs.",
-    note: "Paseo imports native sessions explicitly, T3 Code's October source adds scanner and importer modules, and Happy keeps sessions in its own runtime.",
+    note: "Paseo imports native sessions explicitly, T3 Code imports projects and conversations from the last 30 days, and Happy keeps sessions in its own runtime.",
   },
   {
     title: "Your subscriptions, many agents",
-    body: "Yep Anywhere launches the official local CLIs, so Claude Code, Codex and Antigravity use the sign-in you already have. Grok Build, pi and OpenCode are also available as experimental integrations, and existing Copilot CLI sessions are readable. The optional open-source Agent Auth Router pools accounts, shows cached quota and can move a Claude or Codex session to another account mid-session.",
-    note: "Pool selection applies to eligible local, unsandboxed Claude Code, Codex and Antigravity launches on macOS or Linux servers; Antigravity also needs a compatible router. Provider plan terms and limits still apply.",
+    body: "Yep Anywhere launches the official local CLIs, so Claude Code, Codex and Antigravity use the sign-in you already have. Grok Build, pi and OpenCode are also available as experimental integrations, and existing Copilot CLI sessions are readable. The optional open-source Agent Auth Router pools accounts, shows cached quota and can move a Claude, Codex or routed Antigravity session to another account mid-session.",
+    note: "Pool selection applies to eligible local, unsandboxed Claude Code, Codex and Antigravity launches. Local-socket routers need macOS or Linux; routed Antigravity account switching, multiple routers, the /routers dashboard and Windows hosted routers ship in upcoming 0.15.2 / source. Provider plan terms and limits still apply.",
   },
   {
     title: "Agents that coordinate across machines",
-    body: "Pair servers with Server Connections, then let authorized agents start, message, approve and follow sessions on another machine or provider through the HTTP v0 Agent API—over direct SRP with encrypted messages or the end-to-end encrypted relay.",
-    note: "The v0 API is alpha. Agent discovery and agent session commands are separate default-off settings.",
+    body: "Pair servers with Server Connections, watch every paired server in Fleet Inbox with inline tool approvals, appoint a Project Boss to track workers, and let authorized agents start, message, approve and follow sessions on another machine or provider through the HTTP v0 Agent API—over direct SRP with encrypted messages or the end-to-end encrypted relay.",
+    note: "The v0 API is alpha; agent discovery and agent session commands are separate default-off settings. Fleet Inbox and Project Boss ship in upcoming 0.15.2 / source.",
   },
   {
     title: "macOS, Windows and Linux, free remote access",
-    body: "The server runs on macOS, Windows and Linux, and signed desktop apps for macOS and Windows are in beta. Remote access, the full client in any modern browser and the Chrome Web Store extension's side panel for GitHub, Jira and Slack are free. Android is in Google Play Open testing in 177 countries and regions, excluding France; iOS is in internal TestFlight.",
-    note: "By comparison, CosmoRemote hosts are Mac-only, Paradev's supported desktop is macOS with remote and mobile starting at its Pro plan, and bb needs WSL2 on Windows.",
+    body: "The server runs on macOS, Windows and Linux, and signed desktop apps for macOS and Windows are in beta. Remote access, the full client in any modern browser, the Android app on Google Play (177 countries and regions, excluding France) and the Chrome Web Store extension's side panel for GitHub, Jira and Slack are free. iOS is in internal TestFlight.",
+    note: "By comparison, CosmoRemote hosts are Mac-only, and Paradev's supported desktop is macOS with remote and mobile starting at its Pro plan.",
   },
   {
     title: "Review surfaces around the agent",
     body: "Structured per-tool approvals from any device where the provider supports them; agent-built HTML in an isolated, credential-free origin, with interactive previews over encrypted remote connections on eligible hosted clients (verified in Chrome); experimental WebRTC streaming of Android devices, emulators and iOS Simulators; an opt-in hand-off to a separately installed, verified Machine Control app; and local speech-to-text for dictation.",
-    note: "pi tools currently run without a Yep Anywhere approval bridge. Device streaming needs ADB on the server.",
+    note: "pi permission modes, approvals and steering ship in upcoming 0.15.2 / source (npm 0.15.1 runs pi tools without a Yep Anywhere approval bridge). Device streaming needs ADB on the server.",
   },
 ];
 
 const tradeoffs = [
-  "No managed Git worktrees: sessions run in the folder you choose, and you create worktrees yourself.",
+  "No managed Git worktrees: Yep Anywhere discovers and switches linked worktrees you create under their main project (upcoming 0.15.2 / source), but does not create or remove worktrees.",
   "No integrated terminal, browser or full forge workflow. Source Control inspects, reviews and does explicit pull and push; the agent handles commits and merges.",
-  "Native Android and iOS apps are still in testing. The browser is the supported phone experience today.",
-  "No general scheduler or integration triggers. Project Queue waits for a project to go quiet; recurring automation is not shipped.",
+  "No public iOS App Store app yet: iOS is in internal TestFlight (Android is live on Google Play in supported regions, and the browser works on any phone or tablet).",
+  "No scheduling web UI or event triggers. Project Queue waits for a project to go quiet; cron and one-shot Schedules are alpha and API/CLI-only (upcoming 0.15.2 / source).",
   "Experimental integrations vary by capability, and the v0 Agent API is alpha and may change.",
   "The host has to stay on. Sessions survive a closed browser, not a sleeping or powered-off machine.",
 ];
@@ -67,6 +67,8 @@ const tradeoffs = [
         <div class="hero-actions">
           <a class="btn btn-primary" href="#at-a-glance">See the table</a>
           <a class="btn btn-secondary" href="#where-others-shine">Where others shine</a>
+          <a class="btn btn-secondary" href="/codex-remote-control">Codex remote control</a>
+          <a class="btn btn-secondary" href="/claude-code-remote-control">Claude Code remote control</a>
         </div>
       </div>
     </section>
@@ -169,7 +171,7 @@ const tradeoffs = [
         <div class="method-copy">
           <p>Each column comes from a dated review in our repository's <a href="https://github.com/kzahel/yepanywhere/tree/main/docs/competitive">competitive notes</a>. Those reviews read pinned source, public documentation, release notes, pricing pages and store listings. Most did not install the products or measure reliability, so they describe architecture and documented behavior, not quality.</p>
           <p>Products in this space ship weekly. If a cell is out of date or wrong, <a href="https://github.com/kzahel/yepanywhere/issues">open an issue</a> with a source and we will fix it.</p>
-          <p>Looking for a first-party comparison? Our <a href="/claude-code-remote-control">February 2026 Remote Control post</a> is kept as dated history; the table above reflects Claude Code and Codex Remote Control as documented in December 2026.</p>
+          <p>Looking for a focused comparison with a first-party remote option? See our current <a href="/codex-remote-control">Codex Remote Control comparison</a> and <a href="/claude-code-remote-control">Claude Code Remote Control comparison</a>, both kept in sync with the December 2026 table above.</p>
         </div>
       </div>
     </section>

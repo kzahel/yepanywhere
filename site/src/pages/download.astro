@@ -5,16 +5,16 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 ---
 
 <BaseLayout
-  title="Download Yep Anywhere for desktop"
-  description="Download the current Stable beta installer for macOS Apple Silicon, macOS Intel, or Windows."
+  title="Download Yep Anywhere — Desktop, Android, and npm"
+  description="Download Yep Anywhere: signed beta installers for macOS and Windows, the Android app on Google Play, the Chrome extension, or the npm server install."
 >
   <Header />
   <main id="main-content">
     <section class="download-hero">
       <div class="site-container">
-        <p class="eyebrow">Desktop app · Beta</p>
+        <p class="eyebrow">Desktop, mobile, and CLI</p>
         <h1>Download Yep Anywhere.</h1>
-        <p class="lede">Run your agents on your own computer, then pick up the full workspace from any browser. Signed desktop installers are available for macOS and Windows.</p>
+        <p class="lede">Run your agents on your own computer with a signed macOS or Windows desktop installer or npm, then pick up the full workspace from any browser or the Android app on Google Play.</p>
       </div>
     </section>
 
@@ -64,6 +64,22 @@ import BaseLayout from "../layouts/BaseLayout.astro";
           </div>
         </div>
 
+        <div class="mobile-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Android app</p>
+              <h2>Supervise from your Android phone</h2>
+            </div>
+            <span class="live-badge">Available</span>
+          </div>
+          <p class="mobile-copy">The Android app is live on Google Play in 177 countries and regions (excluding France). It bundles the full client with saved hosts, native sign-in, and optional push notifications. Requires your own Yep Anywhere server.</p>
+          <div class="mobile-actions">
+            <a class="btn btn-primary" href="https://play.google.com/store/apps/details?id=com.yepanywhere.mobile">Get on Google Play <span aria-hidden="true">↗</span></a>
+            <a class="text-action" href="/docs/remote-access#mobile-companion-apps">Mobile setup guide <span aria-hidden="true">→</span></a>
+          </div>
+          <p class="ios-note">On iPhone or iPad? iOS is in internal TestFlight with no public App Store app yet—use Safari and <a href="/docs/home-screen">add Yep Anywhere to your Home Screen</a>.</p>
+        </div>
+
         <div class="other-paths">
           <div>
             <h2>Use Chrome alongside your work?</h2>
@@ -76,8 +92,8 @@ import BaseLayout from "../layouts/BaseLayout.astro";
             <a href="/docs/install-npm">Install from npm <span aria-hidden="true">→</span></a>
           </div>
           <div>
-            <h2>Using a phone or tablet?</h2>
-            <p>The complete client works in your browser; no native mobile app is needed.</p>
+            <h2>Using a browser on any device?</h2>
+            <p>The complete client works in any modern browser—computer, tablet, or phone—with no extra app required.</p>
             <a href="/docs/remote-access">Connect from a browser <span aria-hidden="true">→</span></a>
           </div>
         </div>
@@ -289,12 +305,60 @@ import BaseLayout from "../layouts/BaseLayout.astro";
     padding-top: 20px;
   }
 
-  .download-help a, .other-paths a {
+  .download-help a, .other-paths a, .mobile-panel .text-action, .ios-note a {
     align-items: center;
+    color: var(--accent-hover);
     display: inline-flex;
     font-size: 14px;
     font-weight: 650;
     min-height: 44px;
+  }
+
+  .ios-note a {
+    display: inline;
+    font-size: inherit;
+    min-height: auto;
+  }
+
+  .mobile-panel {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    margin: 24px auto 0;
+    max-width: 830px;
+    padding: clamp(24px, 4vw, 32px);
+  }
+
+  .live-badge {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+    border-radius: 999px;
+    color: var(--accent-hover);
+    font-size: 12px;
+    font-weight: 700;
+    padding: 4px 10px;
+  }
+
+  .mobile-copy {
+    color: var(--text-secondary);
+    font-size: 15px;
+    margin-top: 16px;
+  }
+
+  .mobile-actions {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 24px;
+    margin-top: 20px;
+  }
+
+  .ios-note {
+    border-top: 1px solid var(--border);
+    color: var(--text-secondary);
+    font-size: 13px;
+    margin-top: 20px;
+    padding-top: 16px;
   }
 
   .other-paths {

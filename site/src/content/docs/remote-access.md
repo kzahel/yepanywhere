@@ -15,9 +15,9 @@ provider credentials, sessions, and agent processes.
 
 Claude Remote Control and Codex Remote Control provide useful first-party
 paths inside their respective products. Yep Anywhere is provider-neutral and
-browser-first: the same interface supervises Claude Code and Codex across the
-machines you control, without requiring a native controller app or a particular
-controller operating system.
+browser-first: the same interface supervises Claude Code, Codex, and
+Antigravity across the machines you control, without requiring a native
+controller app or a particular controller operating system.
 
 ## Choose a connection method
 
@@ -70,6 +70,8 @@ password, limited users, and recovery.
 
 ### Direct-only Remote Access
 
+*Ships in upcoming 0.15.2 / source.*
+
 In **Settings → Remote Access**, set **Relay Server** to **None (Direct only)**.
 Enter a username and password if you are setting up the account, then save.
 This mode uses SRP and end-to-end encryption over `/api/ws` without a relay.
@@ -105,11 +107,13 @@ The responsive browser client supports the full workflow on phones and
 tablets, including approvals, diffs, uploads, voice input, notifications,
 session history, and new sessions.
 
-Try the Android companion through
-[Google Play Open testing](https://play.google.com/apps/testing/com.yepanywhere.mobile).
-The iOS companion is available to enrolled internal TestFlight testers.
+The Android app is live on
+[Google Play](https://play.google.com/store/apps/details?id=com.yepanywhere.mobile)
+in 177 countries and regions (excluding France). The iOS companion is available
+to enrolled internal TestFlight testers (no public App Store release yet; on
+iPhone and iPad, use Safari and [add Yep Anywhere to your Home Screen](/docs/home-screen)).
 Both companions bundle the browser interface and provide native sign-in,
-saved hosts and optional push notifications.
+saved hosts, and optional push notifications.
 
 ## Connection troubleshooting
 

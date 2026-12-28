@@ -38,7 +38,7 @@ export const providers = [
     summary:
       "First-class Codex CLI support with live and replayed session parity.",
     notes:
-      "Sessions, streaming, approvals, apply-patch diffs, steering, recaps, and effort controls.",
+      "Sessions, streaming, approvals, apply-patch diffs, steering, recaps, and effort controls. CodexOSS adds steering and permission-mode controls in upcoming 0.15.2 / source.",
     runtimeIds: ["codex", "codex-oss"],
     sourceRefs: [
       "packages/server/src/sdk/providers/codex.ts",
@@ -52,7 +52,7 @@ export const providers = [
     summary:
       "First-class Antigravity support through agy acp, available automatically when agy 1.5.13 or later is installed.",
     notes:
-      "Paged native history with session/resume, reload survival via Provider Host, model and thinking controls, advertised permission modes (Auto since 1.5.18), subagents, detached work, /compact, agy usage quota (1.5.22+), and optional Agent Auth Router routing. macOS and Linux (macOS live-qualified); fork, rewind, and inline images are not yet supported.",
+      "Paged native history with session/resume, reload survival via Provider Host, model and thinking controls, advertised permission modes (Auto since 1.5.18), subagents, detached work, /compact, agy usage quota (1.5.22+), and optional Agent Auth Router routing. macOS and Linux x64 qualified; Windows support is new (upcoming 0.15.2 / source). Fork, rewind, and inline images are not yet supported.",
     runtimeIds: ["antigravity"],
     sourceRefs: [
       "topics/antigravity.md",
@@ -80,7 +80,7 @@ export const providers = [
     summary:
       "Drive pi's provider-agnostic coding agent through its supported headless RPC mode.",
     notes:
-      "Sessions, streaming, tool rendering, model and thinking controls, compaction, forks, and durable history are supported; tools currently run without a Yep Anywhere approval bridge.",
+      "Sessions, streaming, tool rendering, model and thinking controls, compaction, forks, and durable history. Yep Anywhere permission modes, tool approvals, and steering ship in upcoming 0.15.2 / source (npm 0.15.1 runs pi tools without a Yep Anywhere approval bridge).",
     runtimeIds: ["pi"],
     sourceRefs: [
       "packages/server/src/sdk/providers/pi.ts",

@@ -48,9 +48,11 @@ to update; those distributions do not currently expose this host mode.
 The host also provides a local scripting API. Scripts can send a turn to an
 existing session, queue it until current work finishes, and resume a stopped
 session when they supply the required launch information. This lets automation
-wake an agent without keeping a browser open. The authenticated HTTP API can
-submit turns to running sessions, but cannot launch or wake a stopped session.
-For request formats, feature negotiation and approval handling, see the
+wake an agent without keeping a browser open. For remote or agent-driven
+launches, the opt-in alpha [HTTP v0 Agent API](/docs/multi-server-and-agent-api)
+supports creating new sessions (and resuming stopped sessions in upcoming
+0.15.2 / source). For provider-host request formats, feature negotiation and
+approval handling, see the
 [provider host API](https://github.com/kzahel/yepanywhere/blob/main/topics/provider-host-api.md).
 
 Linux development launches enable it by default. To opt in on macOS, run from

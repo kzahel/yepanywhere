@@ -21,9 +21,13 @@ login exactly as before.
   **Manual**, **Round robin**, **Most remaining**, and **Weekly pace**.
 - **Quota at a glance.** See each account's usage windows, remaining
   percentage, reset times, and when that reading was taken.
-- **Change accounts mid-conversation.** Move an existing Claude or Codex
-  session to another account; the next message resumes the same transcript on
-  the new account.
+- **Change accounts mid-conversation.** Move an existing Claude, Codex, or
+  routed Antigravity session to another account; the next message resumes the
+  same transcript on the new account (routed Antigravity switching ships in
+  upcoming 0.15.2 / source).
+- **Standalone `/routers` dashboard.** Compare live streams, cache hit rate,
+  cost, and quota windows across connected routers in one place *(upcoming
+  0.15.2 / source)*.
 
 ## Requirements and limits
 
@@ -31,11 +35,12 @@ login exactly as before.
   routing needs a router version that supports it; the router reads each
   Antigravity account's quota with `agy usage`, which needs `agy` 1.5.22 or
   later on the router host.
-- The Yep Anywhere server runs on **macOS or Linux**. Router controls are not
-  available on Windows.
+- **Local-socket routers** require a **macOS or Linux** server. **Hosted HTTPS
+  routers** also work in New Session on **Windows** *(upcoming 0.15.2 /
+  source; on npm 0.15.1, router controls are macOS and Linux only)*.
 - Routed sessions must be **local, unsandboxed launches**. Remote executors
   and Yep Anywhere project-write sandboxes are refused.
-- Only the server owner configures the router or chooses accounts. Limited
+- Only the server owner configures routers or chooses accounts. Limited
   users cannot.
 
 ## Connect a router
@@ -79,42 +84,61 @@ helpers are refused for routed sessions in this release.
 
 ## Switch an existing session's account
 
-For Claude and Codex, open the session's model controls and choose the
-**Account** tab (on phones, tap the model pill, then **Account**). Pick a pool
-and account, or **This computer (direct login)**, then **Apply account
-change**.
+For Claude, Codex, and routed Antigravity sessions, open the session's model
+controls and choose the **Account** tab (on phones, tap the model pill, then
+**Account**). Pick a pool and account—or **This computer (direct login)** for
+Claude and Codex—then **Apply account change**.
 
-Applying stops the provider immediately, interrupting any active turn. The
-conversation resumes on the new account when you send the next message; only
-the prompt cache is lost. There is no automatic failover and no queued switch
-at the end of a turn. Antigravity sessions show their pinned account read-only.
+- **Routed Antigravity switching** *(upcoming 0.15.2 / source)* moves between
+  router accounts only. Moving directly to or from a direct local Antigravity
+  login is refused because direct and routed Antigravity sessions use separate
+  stores. (On npm 0.15.1, Antigravity sessions show their pinned account
+  read-only.)
+- **Not seamless / no automatic failover.** Applying a switch stops the
+  provider immediately and can interrupt an active turn. The conversation
+  resumes on the new account when you send the next message; prompt cache is
+  lost. There is no automatic failover and no queued switch at the end of a
+  turn.
 
-## Pools and usage
+## Standalone `/routers` dashboard and quota
 
-With a router that supports pools, **Settings → Providers** offers **Pools and
-usage**. It shows each granted account's windows, usage bars, remaining
-percentage, reset time, freshness, and why an account cannot serve a given
-model or policy. Opening it reads the router's cached evidence; **Refresh
-usage** on an account explicitly asks the router for fresh catalog and quota
-readings. Yep Anywhere does no background polling.
+*The `/routers` dashboard and multiple routers per server ship in upcoming
+0.15.2 / source.*
+
+![Router dashboard comparing remaining quota across Claude, Codex and Antigravity accounts](/screenshots/desktop-account-quota.png)
+
+*Agent Auth Router is optional and separately installed; ordinary direct
+provider sessions use no proxy.*
+
+Open `/routers` (or **Settings → Providers → Pools and usage**) to view live
+streams, cache hit rate, cost, quota windows, pace lines, reset times, and
+telemetry across every connected router when the router reports them. Pools are
+grouped by router when more than one router is connected.
+
+Opening the view reads the router's cached evidence; **Refresh usage** on an
+account explicitly asks the router for fresh catalog and quota readings. Yep
+Anywhere does no background polling.
 
 Automatic policies only pick accounts with fresh, applicable quota headroom.
 Displayed windows are the provider's account limits, not Yep Anywhere quotas,
-and a passed reset time does not prove quota was restored. Manage pools,
-membership, and grants in AAR itself.
+and a passed reset time does not prove quota was restored. Note also that
+Claude's model-scoped weekly limits are not currently read separately, so an
+account can look healthy overall even when one specific model is exhausted.
+Manage pools, membership, and grants in AAR itself.
 
 ## Status and disconnecting
 
-**Check status** tests the saved connection and rereads pools and usage. It
+**Check status** tests a saved connection and rereads pools and usage. It
 reports an unavailable, revoked, incompatible, or insecure router without
 showing raw router responses or file paths.
 
-**Disconnect** revokes this integration and its session credentials. If the
-router is offline, Yep Anywhere blocks new routed launches and offers **Finish
-disconnecting** until the router acknowledges. One router is configured per
-installation; disconnect before switching between local and hosted or changing
-the hosted address. Sessions started under an old pairing do not move to a new
-one.
+**Disconnect** revokes that router integration and its session credentials. If
+a router is offline, Yep Anywhere blocks new routed launches to it and offers
+**Finish disconnecting** until the router acknowledges. On `main` (upcoming
+0.15.2), a Yep Anywhere server can connect to **several routers at once**
+(for example, both a local router and a hosted team router), with pools grouped
+by router. (On npm 0.15.1, only one router is configured per installation.)
+Sessions started under an old pairing do not move to a new one.
 
 ## Security boundaries
 

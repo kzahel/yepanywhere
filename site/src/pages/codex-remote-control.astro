@@ -1,0 +1,599 @@
+---
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
+import { comparisonCheckedOn, comparisonRows } from "../data/comparison";
+import BaseLayout from "../layouts/BaseLayout.astro";
+
+const tableRowLabels = [
+  "Where agents run",
+  "Host operating systems",
+  "Phone and tablet",
+  "Coding agents",
+  "Remote path and who can read it",
+  "Sessions started elsewhere",
+  "Managed Git worktrees",
+  "Several machines",
+  "Schedules and triggers",
+  "License and price of remote use",
+] as const;
+
+const codexRows = tableRowLabels.map((label) => {
+  const row = comparisonRows.find((entry) => entry.label === label);
+  if (!row) throw new Error(`Missing comparison row: ${label}`);
+  return row;
+});
+
+const faqItems = [
+  {
+    question: "What is Codex Remote Control?",
+    answer:
+      "Codex Remote Control (OpenAI's Remote connections feature) lets you control Codex work on a paired Mac or Windows host running the ChatGPT desktop app from the ChatGPT mobile app or, where rolled out, another Mac or Windows desktop.",
+  },
+  {
+    question: "Does Codex remote control work on Linux and headless servers?",
+    answer:
+      "OpenAI's setup guide covers macOS and Windows hosts (and says mobile setup cannot be started from the Codex CLI or IDE extension), while Yep Anywhere installs on Linux and headless servers as a standard path via npm with CLI-only Remote Access setup.",
+  },
+  {
+    question: "Can I use Codex and Claude Code together?",
+    answer:
+      "OpenAI's Remote Control is Codex only. Yep Anywhere runs Codex, Claude Code, and Antigravity side by side in one browser workspace and inbox on the machines you control, plus experimental Grok Build, pi, and OpenCode integrations.",
+  },
+  {
+    question: "Is remote access end-to-end encrypted?",
+    answer:
+      "OpenAI describes a secure relay layer between authorized ChatGPT devices and does not describe end-to-end encryption. Yep Anywhere lets you connect directly over LAN or Tailscale, or through a free self-hostable relay where SRP-6a authentication and NaCl encryption keep Remote Access messages unreadable to the relay. Public share links are a separate opt-in path readable by the relay operator.",
+  },
+  {
+    question: "Can I control Codex from a web browser?",
+    answer:
+      "OpenAI's Remote connections documentation lists the ChatGPT iOS and Android apps and Mac or Windows desktop apps, not the web browser as a controller. Yep Anywhere gives you the complete Codex workspace in any modern browser on Linux, macOS, Windows, Chromebooks, tablets, or phones, alongside the Android app on Google Play.",
+  },
+  {
+    question: "Does my host computer have to stay on?",
+    answer:
+      "Yes, with both tools. Yep Anywhere's server owns the Codex process so closing your browser tab or switching devices does not interrupt active work, but the host machine itself must remain awake and online.",
+  },
+  {
+    question: "Can I continue a Codex session I started in the terminal?",
+    answer:
+      "Yes. Yep Anywhere automatically discovers Codex sessions already on your host, including conversations started in the Codex CLI, VS Code, or the first-party desktop app, without an import step.",
+  },
+  {
+    question: "Is Yep Anywhere affiliated with OpenAI?",
+    answer:
+      "No. Yep Anywhere is an independent, MIT-licensed open-source project. It runs the official local Codex CLI using your own ChatGPT sign-in or API key and never intercepts or stores provider credentials.",
+  },
+];
+
+const faqJsonLd = JSON.stringify({
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: faqItems.map((item) => ({
+    "@type": "Question",
+    name: item.question,
+    acceptedAnswer: {
+      "@type": "Answer",
+      text: item.answer,
+    },
+  })),
+});
+---
+
+<BaseLayout
+  title="Codex Remote Control from Any Browser — Yep Anywhere"
+  description="Control OpenAI Codex remotely from any browser, Linux server, or Android phone. Compare OpenAI's Codex Remote Control with self-hosted Yep Anywhere (checked December 28, 2026)."
+>
+  <script type="application/ld+json" set:html={faqJsonLd} is:inline />
+  <Header />
+
+  <main>
+    <section class="codex-hero">
+      <div class="site-container">
+        <p class="eyebrow">Codex remote control · checked {comparisonCheckedOn}</p>
+        <h1>Codex remote control from any browser.</h1>
+        <p class="lede">There are two main ways to control Codex remotely on your own computer: OpenAI's built-in Remote Control (Remote connections) inside the ChatGPT apps, and Yep Anywhere, an open-source self-hosted workspace. Choose OpenAI's when you use the ChatGPT desktop app on macOS or Windows and only need Codex; choose Yep Anywhere for Linux and headless servers, any web browser as a controller, end-to-end encrypted relay or Tailscale access, and Codex alongside Claude Code and Antigravity.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="/docs/getting-started">Get started with Yep Anywhere</a>
+          <a class="btn btn-secondary" href="#comparison">Compare both options</a>
+          <a class="btn btn-secondary" href="/compare">Full 9-tool comparison</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="codex-section alternate" id="choose">
+      <div class="site-container">
+        <header class="section-heading">
+          <div>
+            <p class="eyebrow">When to choose each</p>
+            <h2>Honest fit, side by side.</h2>
+          </div>
+          <p>Both tools keep Codex running on a machine you own. The difference is what hosts, controllers, providers, and network paths you want.</p>
+        </header>
+
+        <div class="choice-grid">
+          <article>
+            <h3>Choose OpenAI's Codex Remote Control when</h3>
+            <ul>
+              <li>You already run the ChatGPT desktop app on macOS or Windows and only need Codex.</li>
+              <li>You want zero extra servers to install and production ChatGPT iOS and Android apps.</li>
+              <li>You want built-in Handoff (moving a chat and its Git state between paired hosts), managed worktrees per chat, or a desktop scheduling UI.</li>
+            </ul>
+          </article>
+
+          <article class="ours">
+            <h3>Choose Yep Anywhere when</h3>
+            <ul>
+              <li>You run Codex on <strong>Linux or headless servers</strong>—OpenAI's setup guide covers macOS and Windows hosts, while Yep Anywhere installs via npm on Linux, macOS, and Windows as a standard path.</li>
+              <li>You want <strong>any modern browser</strong> (Linux desktop, Chromebook, tablet, phone) or the <a href="https://play.google.com/store/apps/details?id=com.yepanywhere.mobile">Android app on Google Play</a> without per-device pairing.</li>
+              <li>You use <strong>Codex alongside Claude Code and Antigravity</strong> and want every session, approval, and diff in one inbox (including Fleet Inbox across paired servers in upcoming 0.15.2 / source).</li>
+              <li>You want <strong>LAN/Tailscale direct access</strong> or an <strong>end-to-end encrypted, self-hostable relay</strong> with no hosted account.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="codex-section" id="comparison">
+      <div class="site-container">
+        <header class="section-heading">
+          <div>
+            <p class="eyebrow">Checked {comparisonCheckedOn}</p>
+            <h2>Codex Remote Control vs Yep Anywhere.</h2>
+          </div>
+          <p>Cells below are pulled from the same verified registry as <a href="/compare">/compare</a>, backed by our dated review of <a href="https://github.com/kzahel/yepanywhere/blob/main/docs/competitive/codex-remote-control.md">OpenAI's Remote connections docs</a>.</p>
+        </header>
+
+        <div class="table-scroll" role="region" aria-label="Codex Remote Control vs Yep Anywhere comparison table" tabindex="0">
+          <table class="compare-table">
+            <thead>
+              <tr>
+                <th scope="col" class="row-label">Capability</th>
+                <th scope="col" class="ours">Yep Anywhere</th>
+                <th scope="col">Codex Remote Control</th>
+              </tr>
+            </thead>
+            <tbody>
+              {codexRows.map((row) => (
+                <tr>
+                  <th scope="row" class="row-label">{row.label}</th>
+                  <td class="ours">{row.cells.yep}</td>
+                  <td>{row.cells["codex-rc"]}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="codex-section alternate" id="setup">
+      <div class="site-container setup-grid">
+        <div>
+          <p class="eyebrow">Two-minute setup</p>
+          <h2>Put Codex in your browser on Linux, macOS, or Windows.</h2>
+          <p class="setup-copy">Yep Anywhere uses your existing Codex CLI and ChatGPT plan or API key. On macOS or Windows you can also use the <a href="/download">beta desktop installer</a>.</p>
+          <ol class="setup-steps">
+            <li>Make sure the official <code>codex</code> CLI is installed and signed in on your host machine.</li>
+            <li>Install and start Yep Anywhere (Node.js <code>^22.16 || ^23.11 || &gt;=24.10</code>).</li>
+            <li>Enable Remote Access in <strong>Settings → Remote Access</strong> (or from the CLI on a headless server), then sign in at <a href="/remote">yepanywhere.com/remote</a> or over Tailscale/LAN.</li>
+          </ol>
+        </div>
+        <div class="command-panel" aria-label="Quick setup commands">
+          <p class="cmd-label">Install and start</p>
+          <pre><code>npm i -g yepanywhere
+yepanywhere</code></pre>
+          <p class="cmd-label">Optional: headless Remote Access setup</p>
+          <pre><code>yepanywhere --setup-remote-access \
+  --username myserver \
+  --password-file -</code></pre>
+          <p class="cmd-note">Open <code>http://localhost:3400</code> locally or <a href="/remote">yepanywhere.com/remote</a> from any browser.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="codex-section" id="codex-workflow">
+      <div class="site-container">
+        <header class="section-heading">
+          <div>
+            <p class="eyebrow">Full Codex workflow</p>
+            <h2>What you can do with Codex in Yep Anywhere.</h2>
+          </div>
+          <p>Everything runs through the official Codex CLI on your host, with provider-native session history preserved.</p>
+        </header>
+
+        <div class="capability-grid">
+          <article>
+            <h3>Approvals and apply-patch diffs</h3>
+            <p>Inspect syntax-highlighted apply-patch diffs and approve or deny tool calls from desktop, tablet, or phone.</p>
+          </article>
+          <article>
+            <h3>Steer, queue, and effort controls</h3>
+            <p>Steer an active Codex turn, queue verbatim follow-ups for the next safe boundary, and adjust model and reasoning effort from the session bar.</p>
+          </article>
+          <article>
+            <h3>Automatic history discovery</h3>
+            <p>Resume Codex sessions started in your terminal, VS Code, or the ChatGPT desktop app without importing them into a separate database.</p>
+          </article>
+          <article>
+            <h3>Coordinate with Claude Code &amp; Antigravity</h3>
+            <p>Supervise Codex beside Claude Code and Antigravity in one inbox, or enable the opt-in alpha HTTP v0 Agent API so agents can delegate across providers and paired servers (Codex callers require Bypass permissions mode).</p>
+          </article>
+          <article>
+            <h3>Worktree awareness</h3>
+            <p>Sessions started in linked Git worktrees you create are filed under their main project with a worktree badge and Source Control switcher (upcoming 0.15.2 / source). Yep Anywhere does not create or remove worktrees.</p>
+          </article>
+          <article>
+            <h3>Optional multi-account pools</h3>
+            <p>Connect the optional, separate <a href="/docs/agent-auth-router">Agent Auth Router</a> to pool Codex accounts, inspect cached quota, and switch a session's account (switching stops the active process and can interrupt a turn).</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="codex-section alternate" id="faq">
+      <div class="site-container faq-grid">
+        <header>
+          <p class="eyebrow">Frequently asked questions</p>
+          <h2>Codex remote control FAQ.</h2>
+          <p class="faq-links">
+            <a href="/compare">Full 9-tool comparison <span aria-hidden="true">→</span></a>
+            <a href="/claude-code-remote-control">Claude Code remote control <span aria-hidden="true">→</span></a>
+            <a href="/docs/remote-access">Remote access guide <span aria-hidden="true">→</span></a>
+            <a href="/docs/providers">Providers guide <span aria-hidden="true">→</span></a>
+          </p>
+        </header>
+        <div class="questions">
+          {faqItems.map((item, idx) => (
+            <details open={idx < 2}>
+              <summary>{item.question}</summary>
+              <p>{item.answer}</p>
+            </details>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <section class="codex-section final-cta">
+      <div class="site-container cta-panel">
+        <div>
+          <p class="eyebrow">MIT licensed · no hosted account</p>
+          <h2>Run Codex on your machines, open it anywhere.</h2>
+        </div>
+        <div class="cta-actions">
+          <a class="btn btn-primary" href="/docs/getting-started">Get started</a>
+          <a class="btn btn-secondary" href="/demo/">Try interactive demo</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <Footer />
+</BaseLayout>
+
+<style>
+  .codex-hero {
+    padding: 92px 0 70px;
+  }
+
+  .codex-hero h1 {
+    font-size: clamp(42px, 7vw, 72px);
+    letter-spacing: -0.055em;
+    line-height: 0.98;
+    margin-top: 14px;
+    max-width: 920px;
+  }
+
+  .lede {
+    color: var(--text-secondary);
+    font-size: 19px;
+    line-height: 1.6;
+    margin-top: 24px;
+    max-width: 820px;
+  }
+
+  .hero-actions,
+  .cta-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .hero-actions {
+    margin-top: 32px;
+  }
+
+  .codex-section {
+    border-top: 1px solid var(--border);
+    padding: 78px 0;
+  }
+
+  .codex-section.alternate {
+    background: var(--bg-secondary);
+  }
+
+  .section-heading {
+    align-items: end;
+    display: grid;
+    gap: 32px;
+    grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr);
+    margin-bottom: 34px;
+  }
+
+  .section-heading h2,
+  .setup-grid h2,
+  .faq-grid h2,
+  .cta-panel h2 {
+    font-size: clamp(30px, 4.5vw, 44px);
+    letter-spacing: -0.04em;
+    line-height: 1.06;
+    margin-top: 10px;
+  }
+
+  .section-heading > p {
+    color: var(--text-secondary);
+    font-size: 16px;
+  }
+
+  .section-heading a,
+  .choice-grid a,
+  .setup-copy a,
+  .setup-steps a,
+  .cmd-note a,
+  .capability-grid a,
+  .faq-links a {
+    color: var(--accent-hover);
+    font-weight: 600;
+  }
+
+  .choice-grid {
+    display: grid;
+    gap: 20px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .choice-grid article {
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 28px;
+  }
+
+  .choice-grid article.ours {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  }
+
+  .choice-grid h3 {
+    font-size: 20px;
+    letter-spacing: -0.02em;
+  }
+
+  .choice-grid ul {
+    display: grid;
+    gap: 12px;
+    margin-top: 16px;
+    padding-left: 20px;
+  }
+
+  .choice-grid li {
+    color: var(--text-secondary);
+    font-size: 14px;
+    line-height: 1.55;
+  }
+
+  .choice-grid strong {
+    color: var(--text-primary);
+  }
+
+  .table-scroll {
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow-x: auto;
+  }
+
+  .compare-table {
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 14px;
+    line-height: 1.5;
+    min-width: 680px;
+    width: 100%;
+  }
+
+  .compare-table th,
+  .compare-table td {
+    border-bottom: 1px solid var(--border);
+    padding: 14px 16px;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .compare-table tbody tr:last-child th,
+  .compare-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  .compare-table .row-label {
+    color: var(--text-primary);
+    font-weight: 650;
+    width: 24%;
+  }
+
+  .compare-table .ours {
+    background: color-mix(in srgb, var(--accent) 9%, var(--bg-primary));
+    color: var(--text-primary);
+    width: 38%;
+  }
+
+  .compare-table td {
+    color: var(--text-secondary);
+    width: 38%;
+  }
+
+  .setup-grid {
+    align-items: start;
+    display: grid;
+    gap: 48px;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .setup-copy {
+    color: var(--text-secondary);
+    font-size: 16px;
+    margin-top: 16px;
+  }
+
+  .setup-steps {
+    display: grid;
+    gap: 12px;
+    margin-top: 22px;
+    padding-left: 22px;
+  }
+
+  .setup-steps li {
+    color: var(--text-secondary);
+    font-size: 15px;
+    line-height: 1.55;
+  }
+
+  .setup-steps strong {
+    color: var(--text-primary);
+  }
+
+  .command-panel {
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 24px;
+  }
+
+  .cmd-label {
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    margin-bottom: 8px;
+    text-transform: uppercase;
+  }
+
+  .cmd-label + pre {
+    margin-bottom: 20px;
+  }
+
+  .command-panel pre {
+    background: #080808;
+    border: 1px solid #292929;
+    border-radius: 9px;
+    color: #e5e5e5;
+    font-size: 13px;
+    overflow-x: auto;
+    padding: 14px 16px;
+  }
+
+  .cmd-note {
+    color: var(--text-secondary);
+    font-size: 13px;
+    margin-top: 14px;
+  }
+
+  .capability-grid {
+    display: grid;
+    gap: 18px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .capability-grid article {
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 24px;
+  }
+
+  .capability-grid h3 {
+    font-size: 18px;
+    letter-spacing: -0.02em;
+  }
+
+  .capability-grid p {
+    color: var(--text-secondary);
+    font-size: 14px;
+    line-height: 1.55;
+    margin-top: 10px;
+  }
+
+  .faq-grid {
+    display: grid;
+    gap: 64px;
+    grid-template-columns: 0.72fr 1.28fr;
+  }
+
+  .faq-links {
+    display: grid;
+    gap: 10px;
+    margin-top: 24px;
+  }
+
+  .faq-links a {
+    font-size: 14px;
+    text-decoration: none;
+  }
+
+  .questions details {
+    border-top: 1px solid var(--border);
+    padding: 20px 0;
+  }
+
+  .questions details:last-child {
+    border-bottom: 1px solid var(--border);
+  }
+
+  .questions summary {
+    cursor: pointer;
+    font-size: 16px;
+    font-weight: 650;
+  }
+
+  .questions p {
+    color: var(--text-secondary);
+    font-size: 14px;
+    line-height: 1.6;
+    margin-top: 12px;
+  }
+
+  .cta-panel {
+    align-items: center;
+    display: flex;
+    gap: 32px;
+    justify-content: space-between;
+  }
+
+  @media (max-width: 960px) {
+    .capability-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 760px) {
+    .codex-hero {
+      padding: 56px 0 44px;
+    }
+
+    .codex-section {
+      padding: 56px 0;
+    }
+
+    .section-heading,
+    .choice-grid,
+    .setup-grid,
+    .capability-grid,
+    .faq-grid {
+      gap: 24px;
+      grid-template-columns: 1fr;
+    }
+
+    .cta-panel {
+      align-items: flex-start;
+      flex-direction: column;
+    }
+  }
+</style>

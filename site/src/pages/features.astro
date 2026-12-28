@@ -48,6 +48,7 @@ const providerNames = new Map(
     {featureCategories.map((category, categoryIndex) => {
       const categoryFeatures = publicFeatures.filter((feature) => feature.category === category.id);
       const illustratedFeature = categoryFeatures.find((feature) => feature.image);
+      const isLandscapeProof = Boolean(illustratedFeature?.image?.src.includes("desktop-"));
       return (
         <section class:list={["feature-section", { alternate: categoryIndex % 2 === 1 }]} id={category.id}>
           <div class="site-container">
@@ -60,9 +61,19 @@ const providerNames = new Map(
             </header>
 
             {illustratedFeature && (
-              <figure class="section-proof">
-                <img src={illustratedFeature.image?.src} alt={illustratedFeature.image?.alt} loading="lazy">
-                <figcaption>{illustratedFeature.title}</figcaption>
+              <figure class:list={["section-proof", { wide: isLandscapeProof }]}>
+                <img
+                  src={illustratedFeature.image?.src}
+                  alt={illustratedFeature.image?.alt}
+                  width={isLandscapeProof ? 1280 : 390}
+                  height={isLandscapeProof ? 800 : 844}
+                  loading="lazy"
+                >
+                <figcaption>
+                  {illustratedFeature.id === "agent-auth-router"
+                    ? `${illustratedFeature.title} (optional separate companion; ordinary sessions use no proxy)`
+                    : illustratedFeature.title}
+                </figcaption>
               </figure>
             )}
 
@@ -119,7 +130,7 @@ const providerNames = new Map(
             <p class="eyebrow">Install and access</p>
             <h2>Choose the surface that fits your host.</h2>
           </div>
-          <p>Desktop installers are available in beta. The full client works in a mobile browser. Android is publicly available through Google Play Open testing and iOS is in internal TestFlight.</p>
+          <p>Desktop installers are available in beta. The Android app is live on Google Play in supported regions, iOS is in internal TestFlight, and the full client works in any mobile browser.</p>
         </header>
         <div class="distribution-grid">
           {publicDistributions.map((distribution) => (
@@ -254,12 +265,23 @@ const providerNames = new Map(
     text-align: center;
   }
 
+  .section-proof.wide {
+    float: none;
+    margin: 0 auto 36px;
+    max-width: 780px;
+  }
+
   .section-proof img {
     border: 1px solid var(--border);
     border-radius: 16px;
     box-shadow: 0 18px 42px rgba(0, 0, 0, 0.28);
     display: block;
+    height: auto;
     width: 100%;
+  }
+
+  .section-proof.wide img {
+    border-radius: 12px;
   }
 
   .section-proof figcaption {

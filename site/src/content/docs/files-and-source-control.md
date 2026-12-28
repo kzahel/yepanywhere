@@ -28,6 +28,8 @@ Inspect the exact proposed change before approving or publishing it.
 
 ## Source Control page
 
+![Source Control showing changed files and a syntax-highlighted diff](/screenshots/desktop-diff.png)
+
 The Source Control page is a review workbench, not a complete Git client. It
 opens on the current working tree and can navigate recent commits and their
 changed files. The **Files** view searches tracked paths and adds line-by-line
@@ -49,6 +51,22 @@ Repository-mutating actions remain deliberately narrow and explicit:
 
 The page does not silently merge, rebase, force-push, discard changes, or
 resolve conflicts.
+
+## Linked Git worktrees
+
+*Ships in upcoming 0.15.2 / source.*
+
+If you create linked Git worktrees for a repository (including WSL Git
+worktrees on Windows), Source Control adds a worktree selector so you can
+inspect diffs, files, and blame in any worktree without leaving the project.
+Sessions started inside a linked worktree are filed under the main project with
+a worktree badge, and forks, clones, and restarts keep running in that
+worktree.
+
+If a worktree is deleted on disk, you can hand the session off to the main
+project (uncommitted changes that lived only in the deleted worktree are gone).
+**Yep Anywhere discovers and switches worktrees you create; it does not create
+or remove worktrees.**
 
 ## Remote device control
 

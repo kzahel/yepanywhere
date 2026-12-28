@@ -39,19 +39,85 @@ const experimentalProviderNames = formatProviderNames(
     .filter((provider) => provider.status === "experimental")
     .map((provider) => provider.name),
 );
+
+const faqItems = [
+  {
+    question: "What does Yep Anywhere add?",
+    answer:
+      "Claude Code Remote Control and Codex Remote Control in ChatGPT are useful first-party options. Yep Anywhere puts Claude Code, Codex, Antigravity, and other agents together in one complete browser workspace across all your connected hosts, with Fleet Inbox, Project Boss coordination, and the Android app on Google Play. You are not limited to one provider or a phone app.",
+  },
+  {
+    question: "Can agents work together across providers?",
+    answer:
+      "Yes. With Server Connections and the opt-in, alpha HTTP v0 Agent API, an authorized agent can start, message, approve, attach files to, and follow sessions across Claude Code, Codex, Antigravity, and paired servers. A Project Boss session can track workers across projects and tell you when something needs your input. Agent discovery and agent session commands are separate default-off settings, and Codex sessions receive API access only in Bypass permissions mode.",
+  },
+  {
+    question: "Which coding agents work?",
+    answer: `${stableProviderNames} are first-class providers, with experimental support for ${experimentalProviderNames}. Existing GitHub Copilot CLI sessions can be read but not driven.`,
+    link: { href: "/docs/providers", label: "Compare providers" },
+  },
+  {
+    question: "Does the browser have to stay open?",
+    answer:
+      "No. The server owns agent processes, so active work continues across browser disconnects. The host machine does need to stay running.",
+  },
+  {
+    question: "Is there a hosted version?",
+    answer:
+      "No hosted Yep Anywhere workspace or product account is required. Run the server yourself, then connect directly or through the optional relay.",
+  },
+  {
+    question: "Is there a mobile app?",
+    answer:
+      "Yes. The Android app is live on Google Play in 177 countries and regions (excluding France), and iOS is in internal TestFlight. The full product also works in any mobile browser.",
+  },
+];
+
+const softwareJsonLd = JSON.stringify({
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "Yep Anywhere",
+  applicationCategory: "DeveloperApplication",
+  operatingSystem: "macOS, Windows, Linux, Android, Web",
+  url: "https://yepanywhere.com/",
+  downloadUrl: "https://yepanywhere.com/download",
+  license: "https://opensource.org/licenses/MIT",
+  offers: {
+    "@type": "Offer",
+    price: "0",
+    priceCurrency: "USD",
+  },
+  description:
+    "Open-source, self-hosted browser workspace and Android app for supervising Claude Code, Codex, Antigravity, and other coding agents across machines you control.",
+});
+
+const faqJsonLd = JSON.stringify({
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: faqItems.map((item) => ({
+    "@type": "Question",
+    name: item.question,
+    acceptedAnswer: {
+      "@type": "Answer",
+      text: item.answer,
+    },
+  })),
+});
 ---
 
 <BaseLayout
   title="Yep Anywhere — All your coding agents on every device"
-  description="Access Claude Code, Codex, Antigravity, and more on your machines from any browser while using your existing Claude or ChatGPT subscription plan."
+  description="Run Claude Code, Codex, and Antigravity on your own machines. Supervise every paired server in Fleet Inbox, coordinate multi-provider workers with Project Boss, and connect from any browser or the Android app on Google Play."
 >
+  <script type="application/ld+json" set:html={softwareJsonLd} is:inline />
+  <script type="application/ld+json" set:html={faqJsonLd} is:inline />
   <Header activePage="home" />
 
   <div class="announcement">
     <div class="site-container announcement-content">
-      <span>Beta</span>
-      <p>Signed desktop apps for macOS and Windows are available in beta.</p>
-      <a href="/docs/desktop-apps">See what is ready <span aria-hidden="true">→</span></a>
+      <span>New</span>
+      <p>Android app live on Google Play, plus Fleet Inbox and Project Boss across paired servers.</p>
+      <a href="/download">Get the apps <span aria-hidden="true">→</span></a>
     </div>
   </div>
 
@@ -60,28 +126,28 @@ const experimentalProviderNames = formatProviderNames(
       <div class="site-container hero-copy">
         <p class="eyebrow">The full agent workspace, everywhere</p>
         <h1>All your agents.<br><span>Every device.</span></h1>
-        <p class="lede">Run Claude Code, Codex, Antigravity, and other agents on the machines you control. Then supervise every session from any modern browser—on a computer, tablet, or phone—with the full workflow intact.</p>
+        <p class="lede">Run Claude Code, Codex, and Antigravity on your own machines. Supervise every session from any modern browser or the Android app on Google Play, watch every paired server in one Fleet Inbox, and let one agent coordinate the rest.</p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="/docs/getting-started">Get started</a>
           <a class="btn btn-secondary" href="/demo/">Try interactive demo</a>
           <a class="btn btn-secondary" href="/features">Explore features</a>
           <a class="text-link" href="/remote">Log in to your server <span aria-hidden="true">→</span></a>
         </div>
-        <p class="hero-note">Use your existing Claude or ChatGPT subscription</p>
+        <p class="hero-note">Use your existing Claude or ChatGPT subscription · No Yep Anywhere account</p>
       </div>
 
       <div class="site-container product-stage" aria-label="Yep Anywhere on desktop and mobile">
         <figure class="desktop-frame">
           <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>localhost:3400</span></div>
-          <img src="/screenshots/desktop.png" alt="Yep Anywhere showing several coding agent sessions on desktop">
+          <img src="/screenshots/desktop.png" width="1280" height="800" alt="Desktop session view with the session sidebar">
         </figure>
         <figure class="phone-frame phone-primary">
           <div class="phone-bezel" aria-hidden="true"><span class="phone-speaker"></span></div>
-          <img src="/screenshots/mobile-approve-edit.png" alt="Approving a coding agent file edit from a phone">
+          <img src="/screenshots/mobile-approve-edit.png" width="390" height="844" alt="Approving a coding agent file edit from a phone">
         </figure>
         <figure class="phone-frame phone-secondary">
           <div class="phone-bezel" aria-hidden="true"><span class="phone-speaker"></span></div>
-          <img src="/screenshots/mobile-completed-session.png" alt="Reviewing a completed coding session from a phone">
+          <img src="/screenshots/mobile-completed-session.png" width="390" height="844" alt="Reviewing a completed coding session from a phone">
         </figure>
       </div>
     </section>
@@ -117,7 +183,13 @@ const experimentalProviderNames = formatProviderNames(
             <p>Agents, credentials, and history stay on your machines. Connect directly, self-host the infrastructure, or use end-to-end encrypted relay traffic the relay cannot read. Public shares are separate and opt-in.</p>
           </article>
         </div>
-        <p class="compare-link"><a class="text-link" href="/compare">See the dated comparison, including where other tools are ahead <span aria-hidden="true">→</span></a></p>
+        <p class="compare-link">
+          <a class="text-link" href="/compare">See the dated comparison, including where other tools are ahead <span aria-hidden="true">→</span></a>
+          <span class="compare-sep" aria-hidden="true">·</span>
+          <a class="text-link" href="/codex-remote-control">Codex remote control</a>
+          <span class="compare-sep" aria-hidden="true">·</span>
+          <a class="text-link" href="/claude-code-remote-control">Claude Code remote control</a>
+        </p>
       </div>
     </section>
 
@@ -128,7 +200,7 @@ const experimentalProviderNames = formatProviderNames(
             <p class="eyebrow">Built for real agent workflows</p>
             <h2>More than a remote terminal.</h2>
           </div>
-          <p>Coordinate sessions, steer active work, inspect changes, and control how each machine is exposed.</p>
+          <p>Coordinate sessions across paired servers, steer active work, inspect changes, and control how each machine is exposed.</p>
         </header>
 
         <div class="feature-grid">
@@ -150,8 +222,42 @@ const experimentalProviderNames = formatProviderNames(
         <header class="section-heading centered">
           <p class="eyebrow">Opt in when you need more</p>
           <h2>Beyond one host and one account.</h2>
-          <p>Pair servers, hand work between agents, pool provider accounts, and let agents see a screen. Each is optional and ready when you want to set it up.</p>
+          <p>Pair servers into one Fleet Inbox, let a Project Boss coordinate workers across Claude Code, Codex, and Antigravity, pool provider accounts with Agent Auth Router, and let agents see a screen.</p>
         </header>
+
+        <div class="showcase-stack">
+          <div class="showcase-row">
+            <div class="showcase-copy">
+              <p class="eyebrow">Fleet Inbox</p>
+              <h3>One inbox for every paired server.</h3>
+              <p>See live host load, attention counts, and active sessions across every machine you pair. Allow or deny tool approvals inline without leaving the list—on desktop or from your phone.</p>
+              <a class="text-link" href="/docs/multi-server-and-agent-api">Read the multi-server guide <span aria-hidden="true">→</span></a>
+            </div>
+            <div class="showcase-media fleet-media">
+              <figure class="workflow-shot">
+                <img src="/screenshots/desktop-fleet-inbox.png" width="1280" height="800" loading="lazy" alt="Fleet Inbox grouping coding agent sessions from three servers, with approvals to allow or deny inline">
+                <figcaption>One inbox for every machine: approve work on any paired server.</figcaption>
+              </figure>
+              <figure class="phone-inset">
+                <div class="phone-bezel" aria-hidden="true"><span class="phone-speaker"></span></div>
+                <img src="/screenshots/mobile-fleet-inbox.png" width="390" height="844" loading="lazy" alt="Fleet Inbox on a phone with approvals from several servers">
+              </figure>
+            </div>
+          </div>
+
+          <div class="showcase-row reverse">
+            <div class="showcase-copy">
+              <p class="eyebrow">Project Boss &amp; HTTP v0 Agent API</p>
+              <h3>One agent supervises the rest.</h3>
+              <p>Promote any session to Project Boss, or let authorized agents launch, message, approve, and follow workers across Claude Code, Codex, Antigravity, and paired servers through the opt-in, alpha HTTP v0 API.</p>
+              <a class="text-link" href="/docs/project-boss">Read the Project Boss guide <span aria-hidden="true">→</span></a>
+            </div>
+            <figure class="workflow-shot">
+              <img src="/screenshots/desktop-agent-coordination.png" width="1280" height="800" loading="lazy" alt="A boss session coordinating Claude Code and Codex workers, with each worker's live status">
+              <figcaption>One agent supervises the rest, across providers and projects.</figcaption>
+            </figure>
+          </div>
+        </div>
 
         <div class="promise-grid extend-grid">
           {extendFeatures.map((feature) => (
@@ -180,7 +286,7 @@ const experimentalProviderNames = formatProviderNames(
           <a class="text-link" href="/docs/remote-access">Compare connection options <span aria-hidden="true">→</span></a>
         </div>
         <figure class="workflow-shot">
-          <img src="/screenshots/desktop-remote-access.png" alt="Remote Access settings with the free end-to-end encrypted relay connected">
+          <img src="/screenshots/desktop-remote-access.png" width="1280" height="800" loading="lazy" alt="Remote Access settings with the free end-to-end encrypted relay connected">
           <figcaption>Remote Access over the free end-to-end encrypted relay.</figcaption>
         </figure>
       </div>
@@ -258,7 +364,7 @@ const experimentalProviderNames = formatProviderNames(
         <aside class="mobile-status">
           <h3>Mobile companion apps</h3>
           <p>The responsive browser already provides the complete Yep Anywhere workflow on phones and tablets: approvals, diffs, uploads, voice input, and notifications.</p>
-          <p>The Android companion is available through <a href="https://play.google.com/apps/testing/com.yepanywhere.mobile">Google Play Open testing</a> in 177 countries and regions (France excluded). The iOS companion is in internal TestFlight. See the <a href="/docs/remote-access#mobile-companion-apps">mobile access guide</a> for details.</p>
+          <p>The Android app is live on <a href="https://play.google.com/store/apps/details?id=com.yepanywhere.mobile">Google Play</a> in 177 countries and regions (France excluded). The iOS companion is in internal TestFlight. See the <a href="/docs/remote-access#mobile-companion-apps">mobile access guide</a> for details.</p>
         </aside>
       </div>
     </section>
@@ -271,26 +377,20 @@ const experimentalProviderNames = formatProviderNames(
           <a href="/docs">Browse all documentation <span aria-hidden="true">→</span></a>
         </header>
         <div class="questions">
-          <details open>
-            <summary>What does Yep Anywhere add?</summary>
-            <p>Claude Code Remote Control and Codex in the ChatGPT mobile app are useful first-party options. Yep Anywhere puts Claude Code, Codex, Antigravity, and other agents together in one complete browser workspace across all your connected hosts. You are not limited to one provider or a phone app.</p>
-          </details>
-          <details>
-            <summary>Which coding agents work?</summary>
-            <p>{stableProviderNames} are first-class providers, with experimental support for {experimentalProviderNames}. Existing GitHub Copilot CLI sessions can be read but not driven. <a href="/docs/providers">Compare providers</a>.</p>
-          </details>
-          <details>
-            <summary>Does the browser have to stay open?</summary>
-            <p>No. The server owns agent processes, so active work continues across browser disconnects. The host machine does need to stay running.</p>
-          </details>
-          <details>
-            <summary>Is there a hosted version?</summary>
-            <p>No hosted Yep Anywhere workspace or product account is required. Run the server yourself, then connect directly or through the optional relay.</p>
-          </details>
-          <details>
-            <summary>Is there a mobile app?</summary>
-            <p>Yes. Android is available through Google Play Open testing in supported regions, and iOS is in internal TestFlight. The full product also works in a mobile browser.</p>
-          </details>
+          {faqItems.map((item, idx) => (
+            <details open={idx === 0}>
+              <summary>{item.question}</summary>
+              <p>
+                {item.answer}
+                {item.link && (
+                  <>
+                    {" "}
+                    <a href={item.link.href}>{item.link.label}</a>.
+                  </>
+                )}
+              </p>
+            </details>
+          ))}
         </div>
       </div>
     </section>
@@ -655,6 +755,79 @@ const experimentalProviderNames = formatProviderNames(
     text-align: center;
   }
 
+  .compare-link {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    justify-content: center;
+  }
+
+  .compare-sep {
+    color: var(--text-secondary);
+  }
+
+  .showcase-stack {
+    display: grid;
+    gap: 72px;
+    margin-bottom: 64px;
+  }
+
+  .showcase-row {
+    align-items: center;
+    display: grid;
+    gap: 48px;
+    grid-template-columns: 0.78fr 1.22fr;
+  }
+
+  .showcase-row.reverse {
+    grid-template-columns: 1.22fr 0.78fr;
+  }
+
+  .showcase-row.reverse .showcase-copy {
+    order: 2;
+  }
+
+  .showcase-copy h3 {
+    font-size: clamp(26px, 3.2vw, 36px);
+    letter-spacing: -0.035em;
+    line-height: 1.08;
+    margin-top: 10px;
+  }
+
+  .showcase-copy > p:not(.eyebrow) {
+    color: var(--text-secondary);
+    font-size: 16px;
+    line-height: 1.6;
+    margin: 16px 0 22px;
+  }
+
+  .fleet-media {
+    padding-bottom: 24px;
+    padding-right: 28px;
+    position: relative;
+  }
+
+  .phone-inset {
+    background: #0a0a0a;
+    border: 4px solid #0a0a0a;
+    border-radius: 24px;
+    bottom: 0;
+    box-shadow: 0 22px 60px #000b;
+    overflow: hidden;
+    position: absolute;
+    right: 0;
+    width: min(176px, 26%);
+  }
+
+  .phone-inset img {
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    display: block;
+    height: auto;
+    width: 100%;
+  }
+
   .workflow-grid {
     align-items: center;
     display: grid;
@@ -1013,9 +1186,25 @@ const experimentalProviderNames = formatProviderNames(
 
     .section-heading.split,
     .workflow-grid,
+    .showcase-row,
+    .showcase-row.reverse,
     .faq-grid {
       gap: 32px;
       grid-template-columns: 1fr;
+    }
+
+    .showcase-row.reverse .showcase-copy {
+      order: 0;
+    }
+
+    .fleet-media {
+      padding-bottom: 18px;
+      padding-right: 14px;
+    }
+
+    .phone-inset {
+      border-radius: 18px;
+      width: 112px;
     }
 
     .promise-grid,

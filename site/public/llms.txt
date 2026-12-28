@@ -1,0 +1,48 @@
+# Yep Anywhere
+
+> Open-source (MIT), self-hosted browser workspace and Android app for coding agents. It runs Claude Code, Codex, and Antigravity on your own macOS, Windows, or Linux machines and lets you supervise and coordinate sessions from any modern browser or the Android app on Google Play.
+
+- **Providers:** Stable: Claude Code, Codex, Antigravity (`agy` 1.5.13+). Experimental: Grok Build, pi, OpenCode. Read-only viewer: GitHub Copilot CLI. Advanced routes: Claude Gateway, CodexOSS.
+- **Subscriptions & auth:** Uses each provider's official CLI and your existing Claude or ChatGPT sign-in (or API key). No Yep Anywhere account. Optional separate [Agent Auth Router](https://github.com/kzahel/agent-auth-router) pools accounts, shows cached quota, and supports mid-session switching (stops the active process; no automatic failover).
+- **Remote access:** Direct over LAN or Tailscale, Direct-only Remote Access (SRP + E2E without a relay, upcoming 0.15.2 / source), or the free end-to-end encrypted public relay (SRP-6a + NaCl secretbox; self-hostable). Public read-only share links are a separate opt-in path readable by the relay operator.
+- **Quick start:** Requires Node.js `^22.16 || ^23.11 || >=24.10`. Run `npm i -g yepanywhere && yepanywhere`, then open `http://localhost:3400` (or install the beta desktop app for macOS or Windows).
+- **Mobile & browser:** Works in any modern browser on desktop, tablet, or phone. Android app is live on Google Play in 177 countries and regions (excluding France). iOS is in internal TestFlight (no public App Store release yet; Safari Home Screen is supported). Free Chrome extension on the Chrome Web Store.
+- **Multi-machine & multi-agent coordination:** Server Connections pairs servers directionally; the opt-in, alpha HTTP v0 Agent API (`ya-v0`) lets authorized agents start, message, approve, attach files to, and follow sessions across providers and paired servers. Fleet Inbox (one inbox across paired servers with inline tool approvals), Project Boss, Session Labels, Inbox Visibility, Grouped Inbox, Git worktree discovery/switching, and API/CLI-only Schedules (no web UI, no event triggers) are on `main` (upcoming 0.15.2; npm `latest` is 0.15.1).
+- **Limits to note:** The host computer must stay on. Yep Anywhere discovers and switches linked Git worktrees you create but does not create or remove them. Session sandboxing is Linux-only (Bubblewrap).
+
+## Start & Download
+- [Home](https://yepanywhere.com/)
+- [Interactive demo (no install)](https://yepanywhere.com/demo/)
+- [Download desktop apps & Android](https://yepanywhere.com/download)
+- [Features catalog](https://yepanywhere.com/features)
+- [Getting started](https://yepanywhere.com/docs/getting-started)
+- [Install from npm](https://yepanywhere.com/docs/install-npm)
+- [Desktop apps](https://yepanywhere.com/docs/desktop-apps)
+
+## Compare
+- [Compare Yep Anywhere with 8 other tools](https://yepanywhere.com/compare)
+- [Codex Remote Control vs Yep Anywhere](https://yepanywhere.com/codex-remote-control)
+- [Claude Code Remote Control vs Yep Anywhere](https://yepanywhere.com/claude-code-remote-control)
+
+## Coordinate Agents & Servers
+- [Multiple servers, Fleet Inbox, and the Agent API (alpha)](https://yepanywhere.com/docs/multi-server-and-agent-api)
+- [Project boss](https://yepanywhere.com/docs/project-boss)
+- [Agent Auth Router](https://yepanywhere.com/docs/agent-auth-router)
+- [Project Queue](https://yepanywhere.com/docs/project-queue)
+
+## Core Guides
+- [All documentation](https://yepanywhere.com/docs)
+- [Providers](https://yepanywhere.com/docs/providers)
+- [Remote access](https://yepanywhere.com/docs/remote-access)
+- [Sessions and approvals](https://yepanywhere.com/docs/sessions-and-approvals)
+- [Files and source control](https://yepanywhere.com/docs/files-and-source-control)
+- [Chrome extension](https://yepanywhere.com/docs/chrome-extension)
+- [Notifications and voice](https://yepanywhere.com/docs/notifications-and-voice)
+- [Artifacts and sharing](https://yepanywhere.com/docs/artifacts-and-sharing)
+- [Machine Control and device streaming](https://yepanywhere.com/docs/machine-control)
+- [Limited users (preview)](https://yepanywhere.com/docs/limited-users)
+
+## Trust & Source
+- [Security and privacy](https://yepanywhere.com/docs/security-and-privacy)
+- [Privacy policy](https://yepanywhere.com/privacy)
+- [GitHub repository](https://github.com/kzahel/yepanywhere)

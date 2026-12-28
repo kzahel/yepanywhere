@@ -4,11 +4,56 @@ All notable changes to the Yep Anywhere website and remote relay client will be 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [site-v1.20.0] - 2026-12-28
+
+### Added
+- Publish `/codex-remote-control`, an evergreen comparison and setup guide for
+  controlling OpenAI Codex from any browser, Linux/headless servers, or
+  Android, kept in sync with `comparison.ts` and including `FAQPage` JSON-LD.
+- Publish `site/public/llms.txt` summarizing Yep Anywhere, supported providers,
+  quick start, multi-agent coordination, and verified documentation routes.
+- Add `SoftwareApplication` and `FAQPage` structured data to the homepage, plus
+  a new FAQ covering multi-provider agent coordination.
+- Add five new marketing screenshots (`desktop-fleet-inbox.png`,
+  `desktop-agent-coordination.png`, `desktop-account-quota.png`,
+  `mobile-fleet-inbox.png`, `mobile-agent-coordination.png`) and refresh 11
+  existing screenshots across the homepage, `/features`, docs, and `README.md`.
+- Add `fleet-inbox`, `session-labels`, `scheduled-sessions`, and
+  `git-worktrees` to the `/features` catalog, with honest upcoming `0.15.2` /
+  source availability notes alongside npm `0.15.1`.
+- Add a Google Play download section for the Android app on `/download` and
+  split mobile distributions into Android (`available`) and iOS (`development`,
+  internal TestFlight) in `distributions.ts`.
 
 ### Changed
-- Refresh the `/compare` table to December 28, 2026, with new rows for attention
-  views, agent coordination, schedules and multiple accounts.
+- Refresh the homepage hero, announcement bar, workflow showcases (Fleet Inbox
+  and Project Boss), and featured catalog grid to highlight multi-machine Fleet
+  Inbox, Project Boss and HTTP v0 Agent API coordination, and Android on Google
+  Play.
+- Refresh `/compare` and `comparison.ts` to December 28, 2026 (including rows
+  for attention views, agent coordination, schedules, and multiple accounts),
+  fix stale notes on `bb`, T3 Code, pi approvals, routed Antigravity switching,
+  and API/CLI schedules, and cross-link `/codex-remote-control` and
+  `/claude-code-remote-control`.
+- Replace the stale February 2026 comparison table at the top of
+  `/claude-code-remote-control` with a current December 28, 2026 comparison
+  sourced from `comparison.ts`, clearly separating the original February launch
+  write-up below as historical context.
+- Update public documentation (`multi-server-and-agent-api`,
+  `agent-auth-router`, `sessions-and-approvals`, `project-boss`,
+  `files-and-source-control`, `providers`, `machine-control`, `updating`,
+  `project-queue`, `getting-started`, `desktop-apps`, `remote-access`,
+  `notifications-and-voice`, `security-and-privacy`, `install-npm`) and
+  `topics/website-product-communication.md` for Fleet Inbox, Schedules,
+  worktrees, `/routers`, multiple routers, routed Antigravity switching,
+  Windows hosted routers, pi approvals/steering, CodexOSS controls, Antigravity
+  Windows, 14-day relay abuse IP logs, and Android Google Play launch.
+- Add dated December 28, 2026 update notes to `google-openclaw-crackdown.astro`,
+  `public-relay.astro`, and `winter-2026.astro`, and fix stale `navigation.png`
+  alt text across the site and `README.md`.
+- Reorganize `README.md` with an above-the-fold Quick Start, prominent Fleet
+  Inbox and Project Boss highlights, new screenshots, Google Play links, and
+  concise link to `install-npm` for SQLite local-disk guidance.
 
 ## [site-v1.19.1] - 2026-12-06
 

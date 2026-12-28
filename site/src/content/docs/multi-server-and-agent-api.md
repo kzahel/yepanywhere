@@ -1,23 +1,61 @@
 ---
 title: Multiple servers and the Agent API
-description: Pair Yep Anywhere servers with Server Connections and let agents start, message, approve, and follow sessions across providers and machines through the alpha HTTP v0 API.
+description: Pair Yep Anywhere servers with Server Connections, monitor every machine in Fleet Inbox, schedule runs, and let agents start, message, approve, and follow sessions across providers and machines through the alpha HTTP v0 API.
 ---
 
-Yep Anywhere can run on several machines at once. Two features connect them:
+Yep Anywhere can run on several machines at once. Three features connect them:
 
 - **Server Connections** pairs one server with another so it can act there on
   your behalf.
+- **Fleet Inbox** (upcoming 0.15.2 / source) combines this server and every
+  paired server into one Inbox with inline tool approvals.
 - The **Agent API (HTTP v0)** lets an agent running inside a Yep Anywhere
-  session discover projects and providers, start new sessions, send messages,
-  answer approvals, attach files, and follow results, on this server or a
-  paired one.
+  session discover projects and providers, start new sessions, resume stopped
+  ones, send messages, answer approvals, attach files, schedule work, and
+  follow results, on this server or a paired one.
 
-Together they let one agent hand work to another provider or another machine
-without you copying prompts between windows.
+Together they let you monitor every host at once and let one agent hand work to
+another provider or another machine without you copying prompts between windows.
 
 > **The Agent API is alpha.** `/v0` is deliberately unstable: routes, fields,
 > and behavior may change or disappear between releases. Pair servers running
 > the same release when you can.
+
+## Fleet Inbox
+
+*Ships in upcoming 0.15.2 / source.*
+
+Once you have paired at least one server, switch the Inbox toolbar from
+**Local** to **Fleet** to watch this server and all paired servers in one
+view. A host strip at the top shows each server's connection state, attention
+and active counts, and CPU load.
+
+![Fleet Inbox grouping coding agent sessions from three servers, with approvals to allow or deny inline](/screenshots/desktop-fleet-inbox.png)
+
+- **Inline tool approvals.** Allow or deny pending tool approval requests on
+  paired servers without leaving the Inbox. Questions cannot be answered inline
+  and still open on that server.
+- **Grouped or Flat.** Fleet Inbox starts **Grouped** (nesting worker sessions
+  under the session that created them) and can switch to **Flat**.
+- **Stale row retention.** If a paired server temporarily disconnects, Fleet
+  Inbox keeps its last known rows and marks them stale instead of wiping the
+  list.
+- **Peer links.** Selecting a session on a paired server opens that server's
+  own page in a new tab; Fleet Inbox does not merge remote transcripts into one
+  local view.
+
+![Fleet Inbox on a phone with approvals from several servers](/screenshots/mobile-fleet-inbox.png)
+
+Limits to keep in mind:
+
+- Fleet Inbox is **owner-only** and requires at least one paired server.
+  Limited users cannot see it.
+- Fleet view does not include the label filter, **Started via** filter, row
+  menu, or multi-select.
+- A paired server running an older release that lacks an operation shows
+  `unsupported`.
+- Fleet Inbox is separate from the older browser-side **Multi-Host Workspace
+  (Experimental)** toggle.
 
 ## Pair servers with Server Connections
 
@@ -91,15 +129,20 @@ settings in **Settings → Local Access**, both off by default:
 - **Agent API discovery** gives new eligible agent launches a private,
   per-launch connection to the read-only catalog: servers, projects,
   providers, sessions, and compact conversations.
-- **Agent session commands** additionally allows creating sessions, sending
-  input, answering requests, cancelling, stopping, and uploading attachments.
+- **Agent session commands** additionally allows creating and resuming
+  sessions, sending input, answering requests, updating metadata, switching
+  router accounts, scheduling runs, cancelling, stopping, and uploading
+  attachments.
 
-Eligible launches are local Claude-family, Antigravity and Pi sessions, and
-Codex sessions in Bypass permissions mode. Sandboxed and remote-executor
-launches receive no connection, and limited users cannot use
-the command surface. Turning a setting off revokes access for running
-sessions; turning it on applies to new launches. A paired server's own
-settings decide what it accepts.
+Eligible launches on `main` (upcoming 0.15.2) are local Claude-family,
+Antigravity, and pi sessions in any mode, and Codex sessions in Bypass
+permissions mode. (On npm 0.15.1, Antigravity also requires Bypass permissions
+and pi is not eligible.) Grok Build and OpenCode sessions can be launched as
+workers on `main`, but do not receive the API themselves. Sandboxed and
+remote-executor launches never receive a connection, and limited users cannot
+use the command surface. Turning a setting off revokes access for running
+sessions; turning it on applies to new launches. A paired server's own settings
+decide what it accepts.
 
 The agent receives connection details in its environment
 (`AGENT_YA_V0_URL`, `AGENT_YA_V0_AUTHORIZATION`, and on macOS and Linux
@@ -133,28 +176,100 @@ Every resource names its target server, so the same calls work locally
   not know, so read the target's own
   `/v0/servers/<serverId>/help` and `/v0/servers/<serverId>/schema` before
   calling it.
-- **Create sessions** for Claude Code, Codex, or Antigravity in a catalog
-  project, with model, thinking, and permission mode. Send an
-  `Idempotency-Key`; retrying with the same key and an identical body returns
-  the original receipt instead of starting a second session, for as long as
-  the target retains that receipt. A target restart or receipt eviction can
-  make the same key a new request, so check the session list before retrying
-  after one.
+- **Create sessions** in a catalog project for Claude Code, Codex, or
+  Antigravity—and on `main` (upcoming 0.15.2), also direct-only providers
+  (pi, Grok Build, OpenCode, Claude Gateway, and CodexOSS)—with model (including
+  short model names like `opus` or `sol`), thinking, and permission mode. Pass
+  `worktreePath` (or `ya-v0 new --worktree <path>`, upcoming 0.15.2 / source)
+  to target an **existing** linked Git worktree; Yep Anywhere does not create
+  or remove worktrees. Send an `Idempotency-Key`; retrying with the same key
+  and an identical body returns the original receipt instead of starting a
+  second session, for as long as the target retains that receipt. A target
+  restart or receipt eviction can make the same key a new request, so check the
+  session list before retrying after one.
+- **Resume a stopped session** *(upcoming 0.15.2 / source)* via
+  `POST /v0/servers/<serverId>/sessions/<sessionId>/resume` using the session's
+  saved provider, model, permission mode, sandbox, and router pin.
 - **Send input** to a running session: a prompt queued for the next turn,
   a steer into the current turn where the provider supports it, or an
   explicit compaction. Pending input can be listed and cancelled.
+- **Update metadata and router account** *(upcoming 0.15.2 / source)*: rename a
+  session (`ya-v0 title`), set labels (`ya-v0 label`), set Inbox visibility
+  (`ya-v0 inbox-visibility`), manage boss rosters, or switch a running or
+  stopped Claude, Codex, or routed Antigravity session's router account
+  (`ya-v0 router-account`).
 - **Answer approvals and questions**, cancel a turn, or stop a session.
 - **Attach files** by uploading them to a project and passing the returned
   attachment IDs with a new session or prompt.
 - **Follow** a conversation with bounded long-polling until prose, pending
-  attention, or activity changes, without streaming every token.
+  attention, or activity changes, without streaming every token—or use
+  lightweight transcript-free **session-state follow** (`GET .../follow`) and
+  **Inbox snapshots and following** (`ya-v0 inbox`) *(upcoming 0.15.2 / source)*.
+- **Check direct-login subscription limits** *(upcoming 0.15.2 / source)* with
+  `ya-v0 usage [--provider <id>]`.
 - **Trace work.** Sessions record who created them; the `relationships`
-  resource shows creation provenance and related sessions.
+  resource shows creation provenance and related sessions. Boss sessions can
+  also query `?boss=caller` over v0 (there is no boss filter in the Inbox web UI).
 
 Yep Anywhere includes `ya-v0.mjs` (in `scripts/` in the source repository, in
-`dist/agent-api/` in the npm package), a small command-line driver for these calls (`status`, `servers`, `projects`, `models`, `new`,
-`send`, and more). It uses the same environment variables and never guesses a
-port.
+`dist/agent-api/` in the npm package), a small command-line driver for these
+calls (`status`, `servers`, `projects`, `models`, `new`, `send`, `follow`,
+`inbox`, `label`, `inbox-visibility`, `router-account`, `usage`, `schedule`,
+and more). On `main` (upcoming 0.15.2), new eligible agents are pointed at the
+CLI automatically when discovery is enabled. It uses the same environment
+variables and never guesses a port.
+
+## Schedules
+
+*Alpha · ships in upcoming 0.15.2 / source.*
+
+Schedules run user-requested one-shot (`once`) or recurring (`cron`) work on
+the target server, either starting a new session or sending a prompt to an
+already running session.
+
+**There is no Schedules web UI and no event triggers.** Schedules are created,
+inspected, paused, resumed, run manually, and deleted solely through the HTTP
+v0 API and the `ya-v0 schedule` CLI:
+
+```sh
+ya-v0 schedule create <<'EOF'
+{
+  "name": "Morning dependency check",
+  "reason": "User asked to check outdated dependencies every weekday morning",
+  "when": {
+    "kind": "cron",
+    "expression": "0 9 * * 1-5",
+    "timeZone": "America/Los_Angeles"
+  },
+  "target": {
+    "kind": "new_session",
+    "projectId": "<projectId>",
+    "prompt": "Check for outdated dependencies and summarize any security advisories."
+  }
+}
+EOF
+
+ya-v0 schedules
+ya-v0 schedule runs <scheduleId> --limit 10
+```
+
+Key boundaries:
+
+- **Authority.** Requires both **Agent session commands** and the
+  `agentApiSchedulingEnabled` server setting (defaults to `true`, so it takes
+  effect once session commands are on; can be toggled independently via
+  `/api/settings`).
+- **Cadence and limits.** IANA time zone aware, at least 5 minutes between
+  runs, and at most 50 active schedules per server.
+- **Missed and overlapping runs.** Missed ticks while offline or paused are
+  recorded as `missed` and never backfilled. A tick while the previous run is
+  still pending or busy is recorded as `skipped_overlap`.
+- **Existing sessions.** An `existing_session` target must already have a live
+  process; a schedule never resumes a stopped session.
+- **Worktrees.** Schedules do not accept `worktreePath`.
+
+For queue-based follow-ups that wait for a project to go quiet instead of a
+clock, see [Project Queue](/docs/project-queue).
 
 With session management access, use `ya-v0 new --title "Parser tests"`
 when starting a worker, or `ya-v0 title ID "Parser tests"` to rename one.

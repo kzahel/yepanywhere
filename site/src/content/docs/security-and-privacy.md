@@ -29,7 +29,11 @@ to their own product and privacy terms.
 Normal Remote Access authenticates the browser and server with SRP, then uses
 end-to-end encrypted application messages. The relay can observe connection
 metadata such as the username, timing, and traffic sizes, but not session
-contents or the password.
+contents or the password. Normal relay telemetry does not store client IP
+addresses; if a connection trips rate-limit or abuse-detection thresholds, the
+relay may record the offending IP address and event details in short-lived
+security logs (retained up to 14 days) and operator alerts for network security
+and abuse prevention.
 
 Use a long, unique remote-access password. Anyone who can authenticate receives
 the authority exposed by your Yep Anywhere server.

@@ -52,9 +52,10 @@ request refuses to launch.
 
 ### Which sessions can use it
 
-Local Claude-family sessions outside plan mode and unrestricted local Codex
-sessions. Remote executors, Yep Anywhere sandboxes, and other providers are
-not eligible.
+Local Claude-family sessions outside plan mode, unrestricted local Codex
+sessions, and local pi sessions *(pi eligibility ships in upcoming 0.15.2 /
+source)*. Remote executors, Yep Anywhere sandboxes, and other providers are not
+eligible.
 
 ### What it does and does not grant
 

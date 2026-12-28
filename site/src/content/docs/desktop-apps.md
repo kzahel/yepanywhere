@@ -14,8 +14,9 @@ The installer bundles the Yep Anywhere server, web client, and a private Bun
 runtime as one tested unit. First launch opens the local dashboard without
 running npm or a package manager.
 
-Claude Code and Codex are managed separately. If neither provider is detected,
-the dashboard still opens and links to the providers' official setup pages.
+Claude Code, Codex, and Antigravity are managed separately. If no provider is
+detected, the dashboard still opens and links to the providers' official setup
+pages.
 
 ## macOS
 
@@ -57,6 +58,9 @@ credentials or session contents.
 
 ## Mobile app status
 
-The Android companion is in Google Play testing and the iOS companion is in
-internal TestFlight. See [mobile companion apps](/docs/remote-access#mobile-companion-apps)
-for access options, including the full browser client.
+The Android app is live on
+[Google Play](https://play.google.com/store/apps/details?id=com.yepanywhere.mobile)
+in supported regions (177 countries and regions, excluding France), and the iOS
+companion is in internal TestFlight. See
+[mobile companion apps](/docs/remote-access#mobile-companion-apps) for access
+options, including the full browser client.

@@ -9,9 +9,9 @@ the server keeps active agent processes and session history on the host.
 
 ## Before you install
 
-You need Claude or Codex installed and signed in on the same computer. The
-easiest path is the provider's desktop app; existing Claude Code or Codex CLI
-installs work too.
+You need Claude Code, Codex, or Antigravity (`agy` 1.5.13+) installed and
+signed in on the same computer. The easiest path is the provider's desktop app
+or official CLI.
 
 Yep Anywhere's desktop app does not install or sign in to a provider for you.
 
@@ -28,8 +28,10 @@ see [Providers](/docs/providers#use-your-subscription-plan) for details.
 | [npm install](/docs/install-npm) | Linux, servers, terminals, and full configuration control | Available |
 | Source checkout | Contributors and anyone who wants to fork, customize, or follow `main` | Available, development-oriented |
 
-The complete client works in a mobile browser. For the Android beta and iOS
-internal TestFlight status, see
+The complete client works in a mobile browser, and the Android app is live on
+[Google Play](https://play.google.com/store/apps/details?id=com.yepanywhere.mobile)
+in supported regions (177 countries and regions, excluding France). For iOS
+internal TestFlight status and mobile setup, see
 [mobile companion apps](/docs/remote-access#mobile-companion-apps).
 
 ## Open Yep Anywhere
@@ -44,9 +46,9 @@ yepanywhere
 Then open `http://localhost:3400` on the host computer. A desktop installation
 opens its bundled dashboard for you.
 
-Yep Anywhere detects installed providers. If Claude Code or Codex is missing,
-install and authenticate it using that provider's official setup, then restart
-or recheck Yep Anywhere.
+Yep Anywhere detects installed providers. If Claude Code, Codex, or Antigravity
+is missing, install and authenticate it using that provider's official setup,
+then restart or recheck Yep Anywhere.
 
 ## Start or resume a session
 

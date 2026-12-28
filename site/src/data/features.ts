@@ -90,9 +90,8 @@ export const features = [
     providers: ["claude", "codex", "antigravity"],
     image: {
       src: "/screenshots/mobile-approve-edit.png",
-      alt: "A file edit approval shown on a phone",
+      alt: "Approving a coding agent file edit from a phone",
     },
-    featured: true,
     sourceRefs: [
       "README.md",
       "packages/client/src/components/ToolApprovalPanel.tsx",
@@ -106,7 +105,6 @@ export const features = [
     category: "supervise",
     status: "stable",
     docsPath: "/docs/sessions-and-approvals",
-    featured: true,
     sourceRefs: [
       "packages/client/src/components/MessageList.tsx",
       "packages/client/src/i18n/en.json",
@@ -131,7 +129,7 @@ export const features = [
     status: "stable",
     docsPath: "/docs/notifications-and-voice",
     availability:
-      "Browser Web Push, with native push available to Android beta and internal iOS testers.",
+      "Browser Web Push, with native push in the Android app on Google Play and internal iOS TestFlight.",
     sourceRefs: ["topics/notifications.md"],
   },
   {
@@ -168,6 +166,27 @@ export const features = [
     ],
   },
   {
+    id: "fleet-inbox",
+    title: "Fleet Inbox",
+    summary:
+      "Watch this server and every paired server in one Inbox, see host load and attention counts, and allow or deny tool approvals inline without leaving the list.",
+    category: "coordinate",
+    status: "experimental",
+    docsPath: "/docs/multi-server-and-agent-api",
+    availability:
+      "Owner-only; requires at least one paired server. Inline actions cover tool approvals (not questions). Ships in upcoming 0.15.2 / source.",
+    image: {
+      src: "/screenshots/desktop-fleet-inbox.png",
+      alt: "Fleet Inbox grouping coding agent sessions from three servers, with approvals to allow or deny inline",
+    },
+    featured: true,
+    sourceRefs: [
+      "topics/inbox.md",
+      "packages/server/src/routes/fleet-inbox.ts",
+      "packages/client/src/components/FleetInboxView.tsx",
+    ],
+  },
+  {
     id: "multi-session-inbox",
     title: "Multi-session inbox",
     summary:
@@ -177,10 +196,24 @@ export const features = [
     docsPath: "/docs/sessions-and-approvals",
     image: {
       src: "/screenshots/navigation.png",
-      alt: "The inbox grouping sessions that need attention, active work and recent activity",
+      alt: "Inbox showing sessions that need attention and active work",
     },
     featured: true,
     sourceRefs: ["README.md", "topics/inbox.md"],
+  },
+  {
+    id: "session-labels",
+    title: "Session labels and Inbox visibility",
+    summary:
+      "Tag sessions with up to 16 labels, filter by label, hide noisy workers with active-only or attention-only visibility, nest child sessions in Grouped view, and run bulk actions with Undo.",
+    category: "coordinate",
+    status: "stable",
+    docsPath: "/docs/sessions-and-approvals",
+    availability: "Ships in upcoming 0.15.2 / source.",
+    sourceRefs: [
+      "topics/inbox.md",
+      "packages/shared/src/server-capabilities-session-labels.ts",
+    ],
   },
   {
     id: "search-and-recaps",
@@ -200,7 +233,9 @@ export const features = [
     category: "coordinate",
     status: "stable",
     docsPath: "/docs/sessions-and-approvals",
-    providers: ["claude", "codex"],
+    providers: ["claude", "codex", "antigravity", "grok", "pi"],
+    availability:
+      "pi steering ships in upcoming 0.15.2 / source.",
     featured: true,
     sourceRefs: [
       "topics/message-control-steer-queue-btw-later-interrupt.md",
@@ -211,23 +246,45 @@ export const features = [
     id: "project-boss",
     title: "Project boss",
     summary:
-      "Coordinate workers from one session, see who needs input, and fold away sessions you have finished using.",
+      "Coordinate workers across providers and projects from one session, see who needs input, and fold away sessions you have finished using.",
     category: "coordinate",
     status: "stable",
     docsPath: "/docs/project-boss",
+    availability:
+      "Ships in upcoming 0.15.2 / source. Starting or messaging workers requires Agent session commands.",
+    image: {
+      src: "/screenshots/desktop-agent-coordination.png",
+      alt: "A boss session coordinating Claude Code and Codex workers, with each worker's live status",
+    },
+    featured: true,
     sourceRefs: ["topics/project-boss.md"],
   },
   {
     id: "project-queue",
     title: "Project Queue",
     summary:
-      "Schedule durable project-level follow-ups that start only after the entire project becomes quiet.",
+      "Queue durable project-level follow-ups that start only after the entire project becomes quiet.",
     category: "coordinate",
     status: "stable",
     docsPath: "/docs/project-queue",
     availability:
       "Optional: entry controls are opt-in and capability-gated for hosted clients.",
     sourceRefs: ["topics/project-queue.md"],
+  },
+  {
+    id: "scheduled-sessions",
+    title: "Scheduled sessions",
+    summary:
+      "Create durable one-shot or cron schedules that start a new session or prompt an active one on a time-zone-aware cadence.",
+    category: "coordinate",
+    status: "experimental",
+    docsPath: "/docs/multi-server-and-agent-api",
+    availability:
+      "Alpha; HTTP v0 API and ya-v0 schedule CLI only (no web UI and no event triggers). Ships in upcoming 0.15.2 / source.",
+    sourceRefs: [
+      "topics/http-api-v0.md",
+      "packages/server/src/schedules",
+    ],
   },
   {
     id: "server-connections-agent-api",
@@ -239,6 +296,10 @@ export const features = [
     docsPath: "/docs/multi-server-and-agent-api",
     availability:
       "Server Connections and operator /v0 reads are available by default, but no server gains access until you pair it. Private agent discovery and agent session commands are separate default-off settings. The HTTP v0 API is alpha.",
+    image: {
+      src: "/screenshots/mobile-fleet-inbox.png",
+      alt: "Fleet Inbox on a phone with approvals from several servers",
+    },
     sourceRefs: [
       "topics/peer-access.md",
       "topics/http-api-v0.md",
@@ -263,7 +324,7 @@ export const features = [
     category: "coordinate",
     status: "experimental",
     docsPath: "/docs/sessions-and-approvals",
-    providers: ["claude", "codex"],
+    providers: ["claude", "codex", "pi"],
     sourceRefs: [
       "README.md",
       "topics/fork-from-turn.md",
@@ -348,13 +409,17 @@ export const features = [
     id: "agent-auth-router",
     title: "Multi-account pools with Agent Auth Router",
     summary:
-      "Connect the open-source Agent Auth Router to pool accounts, compare quota, pin each new session to an account, and switch Claude or Codex sessions between accounts.",
+      "Connect one or more optional open-source Agent Auth Routers to pool accounts, compare quota on the /routers dashboard, pin each new session to an account, and switch Claude, Codex, or routed Antigravity sessions between accounts.",
     category: "providers",
     status: "experimental",
     docsPath: "/docs/agent-auth-router",
     providers: ["claude", "codex", "antigravity"],
     availability:
-      "Optional companion app; macOS and Linux servers, local unsandboxed sessions.",
+      "Optional separate companion app; ordinary sessions use no proxy. Local-socket routers need macOS or Linux; multiple routers, /routers, routed Antigravity switching, and Windows hosted routers ship in upcoming 0.15.2 / source.",
+    image: {
+      src: "/screenshots/desktop-account-quota.png",
+      alt: "Router dashboard comparing remaining quota across Claude, Codex and Antigravity accounts",
+    },
     sourceRefs: [
       "topics/agent-auth-router.md",
       "packages/server/src/routes/agent-auth-router.ts",
@@ -396,11 +461,30 @@ export const features = [
     category: "review",
     status: "stable",
     docsPath: "/docs/files-and-source-control",
+    image: {
+      src: "/screenshots/desktop-diff.png",
+      alt: "Source Control showing changed files and a syntax-highlighted diff",
+    },
     featured: true,
     sourceRefs: [
       "topics/source-control.md",
       "topics/source-review-to-session.md",
       "site/src/pages/spring-2026.astro",
+    ],
+  },
+  {
+    id: "git-worktrees",
+    title: "Git worktree support",
+    summary:
+      "Automatically file sessions started in linked Git worktrees under their main project with a worktree badge, switch worktrees in Source Control, and hand off sessions if a worktree is deleted.",
+    category: "review",
+    status: "stable",
+    docsPath: "/docs/files-and-source-control",
+    availability:
+      "Discovers and switches worktrees you create; Yep Anywhere does not create or remove worktrees. Ships in upcoming 0.15.2 / source.",
+    sourceRefs: [
+      "topics/project-paths.md",
+      "packages/client/src/pages/SourceWorktreeSelector.tsx",
     ],
   },
   {
@@ -438,13 +522,13 @@ export const features = [
     id: "machine-control",
     title: "Machine Control for agents",
     summary:
-      "Offer a verified Machine Control installation to eligible Claude or Codex sessions so agents can operate the host's desktop and browser under that app's own approvals.",
+      "Offer a verified Machine Control installation to eligible Claude, Codex, or pi sessions so agents can operate the host's desktop and browser under that app's own approvals.",
     category: "review",
     status: "experimental",
     docsPath: "/docs/machine-control",
-    providers: ["claude", "codex"],
+    providers: ["claude", "codex", "pi"],
     availability:
-      "Off by default; requires the separately installed Machine Control app on macOS, Windows, or Linux.",
+      "Off by default; requires the separately installed Machine Control app on macOS, Windows, or Linux. pi eligibility ships in upcoming 0.15.2 / source.",
     sourceRefs: [
       "topics/optional-computer-control.md",
       "packages/server/src/routes/machine-control.ts",
@@ -472,6 +556,10 @@ export const features = [
     category: "connect",
     status: "stable",
     docsPath: "/docs/remote-access",
+    image: {
+      src: "/screenshots/desktop-remote-access.png",
+      alt: "Remote Access settings with the free end-to-end encrypted relay connected",
+    },
     featured: true,
     sourceRefs: [
       "docs/project/relay-design.md",

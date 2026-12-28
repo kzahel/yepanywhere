@@ -24,9 +24,10 @@ If notifications do not arrive:
 3. Send a test notification from Settings.
 4. Check that the service worker is active and the server has VAPID keys.
 
-The Android beta and internal iOS TestFlight build also support optional
-native push. See [mobile companion apps](/docs/remote-access#mobile-companion-apps)
-for access.
+The Android app on
+[Google Play](https://play.google.com/store/apps/details?id=com.yepanywhere.mobile)
+and the internal iOS TestFlight build also support optional native push. See
+[mobile companion apps](/docs/remote-access#mobile-companion-apps) for access.
 
 ## Browser voice input
 

@@ -17,6 +17,39 @@ The inbox groups sessions by attention and activity so a waiting approval does
 not disappear among recent but idle work. Star or archive sessions to keep the
 working set useful.
 
+### Inbox labels, visibility, grouping, and bulk actions
+
+*Ships in upcoming 0.15.2 / source.*
+
+- **Session labels.** Attach up to 16 labels per session (the editor suggests
+  `implementor`, `reviewer`, and `supervisor`, and accepts any lowercase label
+  you type). Labels appear as pills on session cards and can be filtered with
+  the multi-select label filter. Note: there is no "boss filter" in the Inbox
+  UI—filtering by boss is an [HTTP v0 Agent API](/docs/multi-server-and-agent-api)
+  query (`?boss=caller`) for boss sessions.
+- **Inbox visibility.** Keep background or worker sessions out of your way
+  with per-session visibility: `default` (every tier), `active-only` ("Hide
+  when done": only Needs Attention and Active), or `attention-only` (only Needs
+  Attention). Turn on **Show hidden** in the Inbox toolbar whenever you want to
+  inspect hidden sessions.
+- **Grouped Inbox.** Switch the single-host Inbox toolbar from **Flat** (the
+  default) to **Grouped** to nest worker sessions under the session that
+  created them. Trees with a waiting child expand automatically.
+- **Multi-select and bulk actions.** Select multiple Inbox rows to mark read,
+  star, or archive in one step, with **Undo** if you change your mind.
+
+### Linked Git worktrees
+
+*Ships in upcoming 0.15.2 / source.*
+
+Sessions started inside a linked Git worktree appear under their main project
+with a **worktree badge**, and forks, clones, and restarts stay in that
+worktree. If the worktree is later deleted on disk, Yep Anywhere offers a
+one-step handoff to move the session back to the main project (changes that
+existed only inside the deleted worktree are gone). Yep Anywhere discovers and
+switches worktrees you create; it does not create or remove worktrees. See
+[Files and source control](/docs/files-and-source-control).
+
 ## Continue in another desktop app
 
 ### Claude Desktop

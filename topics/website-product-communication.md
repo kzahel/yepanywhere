@@ -66,12 +66,12 @@ Related:
   experimental integrations by name), access from any modern web browser and
   server-owned sessions. Native apps follow with their platform and
   distribution limits:
-  desktop beta for macOS and Windows, Android Open testing in supported
-  regions, iOS internal TestFlight. Do not claim every coding agent or every
-  device. "No provider proxy" is scoped to ordinary direct provider sessions,
-  because the optional Agent Auth Router forwards inference for routed
-  sessions. The provider table labels each integration Stable, Experimental or
-  Read-only.
+  desktop beta for macOS and Windows, Android live on Google Play in supported
+  regions (177 countries and regions, excluding France), iOS internal TestFlight.
+  Do not claim every coding agent or every device. "No provider proxy" is scoped
+  to ordinary direct provider sessions, because the optional Agent Auth Router
+  forwards inference for routed sessions. The provider table labels each
+  integration Stable, Experimental or Read-only.
 
 Green uppercase eyebrow labels use the platform system sans at real 700 weight
 with one shared restrained-tracking rule. Individual pages may own their local
@@ -131,8 +131,9 @@ provider lists and documentation.
 
 Pi is a shipped experimental provider. Public copy names its headless RPC
 sessions, durable history, tools, models, thinking, compaction, and fork support.
-It states that pi's tools run without a Yep Anywhere approval bridge until a
-release carries `ccaff87d0`, which added one.
+Permission modes, tool approvals, and steering (`ccaff87d0`, `d9f311f26`) ship
+in upcoming 0.15.2 / source, while npm 0.15.1 runs pi tools without a Yep
+Anywhere approval bridge.
 
 Antigravity is a first-class (`stable`) ACP provider, listed by default when
 `agy` 1.5.13 or later is installed. The catalog and provider guide state its
@@ -141,18 +142,19 @@ subagents, detached work, `/compact` and optional Agent Auth Router routing,
 with their runtime limits: reload survival where the Provider Host is
 available, permission modes as advertised by `agy` (Auto since 1.5.18), and
 direct `agy usage` quota from 1.5.22. Fork, rewind and inline images or
-documents are noted as not yet supported, alongside macOS live qualification,
-Linux support, and unavailable Windows. It replaces the Gemini CLI
-provider, which is removed: public copy offers neither Gemini CLI sessions nor
-their history.
+documents are noted as not yet supported, alongside macOS and Linux x64
+qualification and new Windows support in upcoming 0.15.2 / source (npm 0.15.1
+is macOS and Linux only). It replaces the Gemini CLI provider, which is removed
+(including past history viewing on `main` / upcoming 0.15.2): public copy offers
+neither Gemini CLI sessions nor their history.
 
 The provider guide also documents two non-runtime or advanced paths. GitHub
 Copilot CLI sessions are a read-only viewer: YA lists and follows existing
 Copilot CLI transcripts and never starts or drives them. CodexOSS is an
 advanced route for local Ollama/LM Studio models or a configured compatible
-endpoint, grouped under the public Codex integration. It is described as
-having no steering or permission-mode controls until a release carries
-`15198b1b2`, which added both ([copy to change with that release](../gaps/website-understates-pi-and-codexoss-controls.md)).
+endpoint, grouped under the public Codex integration. Steering and
+permission-mode controls (`15198b1b2`) ship in upcoming 0.15.2 / source (npm
+0.15.1 runs CodexOSS without steering or permission-mode controls).
 
 Subscription-plan access is a stable Claude Code and Codex capability. The
 feature registry and provider guide state that the official provider process
@@ -183,9 +185,12 @@ has a canonical guide, and public copy keeps these boundaries:
   (<https://github.com/kzahel/agent-auth-router>). Copy names native Claude,
   Codex and Antigravity routing, local socket or hosted HTTPS pairing,
   router-listed pool policies, cached quota with explicit refresh, and
-  mid-session switching for Claude and Codex only. It states macOS/Linux
-  servers, local unsandboxed launches, no Windows router controls, the
-  router-host `agy` 1.5.22 floor for Antigravity quota collection, and that
+  mid-session switching for Claude, Codex, and routed Antigravity (routed
+  Antigravity switching, multiple routers per server, the `/routers` dashboard,
+  and Windows hosted routers ship in upcoming 0.15.2 / source). It states
+  local-socket routers need macOS/Linux servers, local unsandboxed launches,
+  the router-host `agy` 1.5.22 floor for Antigravity quota collection, that
+  switching stops the active process and has no automatic failover, and that
   the browser never receives credentials. Never name real accounts or pools.
 - **Server Connections and the Agent API**
   (`/docs/multi-server-and-agent-api`) describe owner-initiated, directional
@@ -259,13 +264,14 @@ has a canonical guide, and public copy keeps these boundaries:
   nightly Latest builds. A visitor's platform chooses the prominent installer,
   while every supported installer and the GitHub Releases fallback remain
   reachable. With JavaScript disabled, all installer links remain visible.
-- The Android companion is publicly available through
-  [Google Play Open testing](https://play.google.com/apps/testing/com.yepanywhere.mobile)
-  in 177 countries and regions, excluding France; its distribution entry stays
-  `beta` and may link that page, as do the README and homepage. Copy states
-  availability in supported Google Play regions (177 countries and regions,
-  France excluded) and never says "anyone can join". The iOS companion is in
-  internal TestFlight and has no public installation path. The normal phone experience remains the
+- The Android app is live in Google Play production
+  ([Google Play listing](https://play.google.com/store/apps/details?id=com.yepanywhere.mobile))
+  in 177 countries and regions, excluding France; its distribution entry is
+  `available` and links that listing, as do the README, download page, and
+  homepage. Copy states availability in supported Google Play regions (177
+  countries and regions, France excluded) and never says "anyone can join". The
+  iOS companion is in internal TestFlight (`development`, with no download URL)
+  and has no public installation path. The normal phone experience remains the
   browser client.
 - Remote Android device control is a separate capability and must not be
   described as either native mobile client app.
@@ -311,7 +317,7 @@ has a canonical guide, and public copy keeps these boundaries:
 - The native Android and iOS apps should be described as companions that must
   add dependable native value—background notifications, deep links, trusted
   packaging, and multi-server triage—not as prerequisites for mobile use.
-  Android is in Google Play Open testing; iOS is in internal TestFlight.
+  Android is live on Google Play in supported regions; iOS is in internal TestFlight.
 
 ## Navigation and fallback behavior
 

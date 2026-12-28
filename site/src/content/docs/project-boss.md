@@ -6,6 +6,10 @@ description: Coordinate sessions from one conversation, see who is working, and 
 Use a project boss when you want one place to ask “What still needs me?”
 while keeping each worker's conversation open for direct follow-up.
 
+*Project boss ships in upcoming 0.15.2 / source.*
+
+![A boss session coordinating Claude Code and Codex workers, with each worker's live status](/screenshots/desktop-agent-coordination.png)
+
 ## Set up a boss
 
 1. In the session that will coordinate the work, open the session menu and
@@ -38,6 +42,8 @@ single boss for everything.
 When a worker runs in another project, **Boss of** shows that project's
 name beside the worker's status. You can ask the boss to start a worker
 in a different repository and still follow its progress here.
+
+![A boss session on a phone listing its Claude Code and Codex workers](/screenshots/mobile-agent-coordination.png)
 
 | Status | What it means |
 | --- | --- |

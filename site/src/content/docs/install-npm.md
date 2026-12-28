@@ -57,6 +57,20 @@ The default data directory is `~/.yep-anywhere/` on macOS and Linux and
 explicit location. `YEP_PROFILE=dev` uses the suffixed directory
 `.yep-anywhere-dev` under the same user home directory.
 
+### Keep the data directory on local disk
+
+Yep Anywhere keeps a SQLite database in its data directory, and SQLite takes a
+file lock per transaction. On local disk that lock is fast, whereas on a
+network home directory (NFS, SMB, or any mounted share) every lock is a network
+round trip and can stall the server. At startup Yep Anywhere checks the
+filesystem and leaves the database closed on a network share rather than
+stalling (which disables issue associations and learned speech vocabulary until
+moved). Point `YEP_DATA_DIR` at local disk:
+
+```bash
+YEP_DATA_DIR=/scratch/$USER/.yep-anywhere yepanywhere
+```
+
 ## Provider setup
 
 Authenticate providers using their official CLI. Yep Anywhere does not collect

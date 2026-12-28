@@ -1,11 +1,13 @@
 ---
 title: Project Queue
-description: Schedule durable follow-up work that starts after every session in a project becomes quiet.
+description: Queue durable follow-up work that starts after every session in a project becomes quiet.
 ---
 
 Project Queue is an optional, server-owned backlog for work that should start
 only after an entire project becomes quiet. It is different from the normal
-per-session queue.
+per-session queue and from clock-based
+[Schedules](/docs/multi-server-and-agent-api#schedules) (which run on a
+one-shot or cron timer through the alpha HTTP v0 API).
 
 ## When to use it
 
@@ -36,7 +38,7 @@ Project Queue waits behind:
 4. The server-computed project quiet window.
 5. Earlier Project Queue work for that project.
 
-One item promotes at each verified project-idle boundary. The scheduler does
+One item promotes at each verified project-idle boundary. The dispatcher does
 not dump the entire backlog into an agent at once.
 
 ## Manage the backlog
@@ -52,7 +54,7 @@ valid item also resumes the global dispatcher.
 ## Safety boundaries
 
 - Queued text is persisted and delivered verbatim.
-- The client does not hold an invisible local-only schedule.
+- The client does not hold an invisible local-only queue.
 - Normal project-idle detection is best-effort for externally owned provider
   work.
 - Force start overrides visible idle blockers, not per-project in-flight
