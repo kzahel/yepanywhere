@@ -112,4 +112,24 @@ remaining failure is the symlink-privilege family. Those two and the other
 families above keep this gap open.
 Contributing-model: claude-opus-5-6.
 
+Follow-up the same day: strict enforcement no longer starts processes per call.
+One idle-expiring PowerShell worker per server process replaces the owner and
+DACL through .NET and reads both back
+(`packages/server/src/utils/windowsOwnerOnlyAcl.ts`). On one Windows x64 host
+with Node 24.18.0, a strict file edit went from a 190 ms median (380 ms first,
+n=10) to 0.7 ms (173 ms first, n=300). Native runs at the default 5-second
+limit with `--maxWorkers=1`:
+
+| Suite | Before | After |
+| --- | --- | --- |
+| `PublicShareService.test.ts` | 29 passed, 35 failed, 5 skipped; 365.3 s | 63 passed, 1 failed, 5 skipped; 6.3 s |
+| `filePermissions.test.ts` and `PublicFileShareService.test.ts` | 18 passed, 2 skipped; 18.0 s | 25 passed, 2 skipped; 5.5 s |
+
+The remaining failure is "freezes project files only when the filesystem
+supports CoW". Its setup creates a file symbolic link, which fails `EPERM`
+without Developer Mode or the symlink privilege, so none of its assertions run
+on this host. It was left failing rather than skipped or weakened. The
+symlink-privilege family and the other families above keep this gap open.
+Contributing-model: claude-opus-5-6.
+
 Found 2026-09-12 while validating Windows directory-sync persistence fixes.

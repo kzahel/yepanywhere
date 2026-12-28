@@ -186,11 +186,12 @@ store root before trusting it. Every control file, temporary file, gzip body,
 revision directory, project clone, and retained legacy backup is created or
 opened through a strict owner-only path check: regular files are `0600` and
 directories are `0700` on POSIX with ownership and group/other access verified;
-Windows resolves the process principal and SID, assigns object ownership to that
-principal, removes inherited access and owner DENY entries before replacing the
-DACL owner grant, then queries and verifies both the object-owner SID and the
-resulting owner-only DACL. Mismatched ownership, a remaining owner DENY entry,
-or any application/verification failure fails readiness. The unrelated
+Windows rejects reparse points, assigns object ownership to the process SID, and
+replaces the DACL with one protected full-control entry for that SID, then reads
+the object back and verifies both. Any other owner or entry, whether inherited,
+denied or for an unresolved SID, or any application/verification failure fails
+readiness. One server process applies these edits one at a time through a helper
+that exits after 30 idle seconds or with the server. The unrelated
 best-effort secret-file permission API keeps its existing warning-only contract. No share state, index, snapshot,
 migration marker, cleanup journal, or garbage-collection record belongs in a
 selected project or its Git metadata.
