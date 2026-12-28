@@ -129,7 +129,10 @@ async function cliSummary(
   try {
     version = await antigravitySummariesVersion(path);
   } catch (error) {
-    await evictSummaryCachePath(path);
+    // Drop the cached snapshot without closing the shared reader so concurrent
+    // calls on a transient stat error (e.g. Windows delete-pending sidecar) do
+    // not fail or evict the tracker's open worker handle.
+    summaryCache.delete(path);
     throw error;
   }
   if (!version) {
@@ -148,7 +151,7 @@ async function cliSummary(
     try {
       version = await antigravitySummariesVersion(path);
     } catch (error) {
-      await evictSummaryCachePath(path);
+      summaryCache.delete(path);
       throw error;
     }
     if (!version) {

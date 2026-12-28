@@ -170,6 +170,7 @@ function entryFileIdentity(info) {
 function canReuseEntry(existing, info, stamp, immutable) {
   if (existing.immutable !== immutable) return false;
   if (existing.stamp === stamp) return true;
+  if (immutable) return false;
   if (!info || !existing.file) return false;
   // Filesystems without stable inode numbers fall back to exact stat stamps.
   if (info.ino === 0 || existing.file.ino === 0) return false;

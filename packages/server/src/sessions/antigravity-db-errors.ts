@@ -127,8 +127,8 @@ interface LatestStepErrorCacheEntry {
 }
 
 interface LatestStepErrorInFlight {
-  /** Stamp verified before dispatch, or undefined for an unprimed cold read. */
-  stamp: string | undefined;
+  /** Stamp verified before dispatch. */
+  stamp: string;
   promise: Promise<AntigravityDbErrorStep | undefined>;
 }
 
@@ -228,13 +228,10 @@ function fetchLatestStepError(
   scope: string,
   conversationId: string,
   workerHost: ProviderSqliteWorkerHost,
-  expectedStamp: string | undefined,
+  expectedStamp: string,
 ): Promise<AntigravityDbErrorStep | undefined> {
   const existing = cache.inFlight.get(key);
-  if (
-    existing &&
-    (expectedStamp === undefined || existing.stamp === expectedStamp)
-  ) {
+  if (existing && existing.stamp === expectedStamp) {
     return existing.promise;
   }
   const job: LatestStepErrorInFlight = {
@@ -303,19 +300,6 @@ export async function readAntigravityLatestStepError(
   if (!ANTIGRAVITY_SESSION_ID.test(conversationId)) return undefined;
   const cache = getLatestStepErrorCache(workerHost);
   const key = `${scope}\0${conversationId}`;
-  const cached = cache.entries.get(key);
-  if (!cached) {
-    return cloneStepError(
-      await fetchLatestStepError(
-        cache,
-        key,
-        scope,
-        conversationId,
-        workerHost,
-        undefined,
-      ),
-    );
-  }
   const currentStamp = await readConversationDbStamp(scope, conversationId);
   if (!currentStamp) {
     cache.entries.delete(key);

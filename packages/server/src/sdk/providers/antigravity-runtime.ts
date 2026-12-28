@@ -346,8 +346,9 @@ export function setAntigravityOpenLimitsForTests(
 }
 
 // Loaded Windows hosts with Defender can push taskkill past 3 seconds.
-// Keep within the shared Stop verifier's five-second abort budget.
-const WINDOWS_STOP_TIMEOUT_MS = 5_000;
+// Leave ~1s of headroom inside the shared Stop verifier's five-second abort
+// budget so the leader SIGKILL fallback can still settle.
+const WINDOWS_STOP_TIMEOUT_MS = 4_000;
 
 /** A request ID as JSON-RPC allows it. `agy` sends strings; YA sends numbers. */
 const isJsonRpcId = (id: unknown): id is JsonRpcId =>

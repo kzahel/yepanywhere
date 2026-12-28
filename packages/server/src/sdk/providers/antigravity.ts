@@ -321,8 +321,10 @@ export class AntigravityProvider implements AgentProvider {
       error = modelCatalogError(cause);
       this.catalogStatus = fallbackModelCatalog(error);
     } finally {
+      let closed = false;
       try {
         await runtime.close();
+        closed = true;
       } catch (closeError) {
         getLogger().warn(
           { err: closeError },
@@ -330,7 +332,12 @@ export class AntigravityProvider implements AgentProvider {
         );
       }
       // Reclaim only our blank native probe, after the owning child has exited.
-      if (sessionId && probeSessionsDir && /^[0-9a-f-]{36}$/i.test(sessionId)) {
+      if (
+        closed &&
+        sessionId &&
+        probeSessionsDir &&
+        /^[0-9a-f-]{36}$/i.test(sessionId)
+      ) {
         try {
           const sessionsDir = probeSessionsDir;
           const base = join(sessionsDir, sessionId);
