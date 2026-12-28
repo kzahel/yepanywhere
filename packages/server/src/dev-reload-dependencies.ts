@@ -73,6 +73,16 @@ export async function initializeDevDependencyDrift(): Promise<void> {
   await loading;
 }
 
+/** Loads the manual restart reader, and with it the TypeScript parser. */
+export async function initializeDevManualRestart(): Promise<void> {
+  if (!(await findDevReloadSourceRoot())) return;
+  try {
+    manualRestart ??= (await import(manualRestartUrl.href)) as ManualRestart;
+  } catch (error) {
+    console.warn("[Dev] Could not load manual restart detector:", error);
+  }
+}
+
 export function getDevManualRestartDescriptorPath() {
   return getModuleEnv("dev-wrapper").PROVIDER_HOST_OWNERSHIP === "none"
     ? undefined
@@ -105,31 +115,30 @@ export async function readDevManualRestartStatus(
   );
 }
 
-export async function isDevReloadPreflightSkippedAsync(
-  root: string,
-  signal?: AbortSignal,
-): Promise<boolean> {
-  return (
-    (await detector?.shouldSkipDevReloadPreflightAsync(root, signal)) ?? false
-  );
+interface DevDependencyCheck {
+  /** Whether the operator turned the check off, which reports no drift. */
+  skipped: boolean;
+  drift: DevDependencyDrift | undefined;
 }
 
-/** Reads the current files. A restart decision must not trust an older check. */
-export async function getDevDependencyDriftAsync(
+/** Reads the current files, `.env` included, as one numbered check. */
+export async function checkDevDependencies(
   signal?: AbortSignal,
-  preflightSkipped?: boolean,
-): Promise<DevDependencyDrift | undefined> {
+): Promise<DevDependencyCheck> {
   signal?.throwIfAborted();
   const root = configuredSourceRoot();
-  if (!root) return;
-  if (!detector) {
+  if (root && !detector) {
     await initializeDevDependencyDrift();
     signal?.throwIfAborted();
-    if (!detector) return;
   }
+  if (!root || !detector) return { skipped: false, drift: undefined };
+  // Numbered before its first read: anything read earlier would be older than
+  // the number claims.
   const check = ++startedChecks;
-  const skipped =
-    preflightSkipped ?? (await isDevReloadPreflightSkippedAsync(root, signal));
+  const skipped = await detector.shouldSkipDevReloadPreflightAsync(
+    root,
+    signal,
+  );
   signal?.throwIfAborted();
   const drift = skipped
     ? undefined
@@ -140,7 +149,14 @@ export async function getDevDependencyDriftAsync(
     latestCheck = check;
     latestDrift = drift;
   }
-  return drift;
+  return { skipped, drift };
+}
+
+/** Reads the current files. A restart decision must not trust an older check. */
+export async function getDevDependencyDriftAsync(
+  signal?: AbortSignal,
+): Promise<DevDependencyDrift | undefined> {
+  return (await checkDevDependencies(signal)).drift;
 }
 
 /** The newest finished check, for callers that cannot wait for another. */

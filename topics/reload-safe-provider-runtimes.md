@@ -1398,8 +1398,9 @@ Dependency, runtime-source and host-descriptor reads for these routes and
 watchers never block the server's event loop, including while Windows holds a
 file. The status routes answer from the last dependency check that began after
 the watches covered every input, so a stalled disk does not delay them. Without
-such a check, including after a watch fails with no parent watch to restore it,
-concurrent status requests share one check of the current files. On Windows,
+such a check, including while a replaced directory's watch reattaches or after a
+watch fails with no parent watch to restore it, concurrent status requests share
+one check of the current files. On Windows,
 where the installed lockfile cannot be watched, a status request also asks for
 a background check, and a difference it finds is announced like any other.
 Immediate and safe restarts always check the current files first. Cancelling a

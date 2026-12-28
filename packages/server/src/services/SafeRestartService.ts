@@ -148,6 +148,7 @@ export class SafeRestartService {
   }
 
   async schedule(): Promise<SafeRestartState> {
+    if (this.disposed) return this.getState();
     this.preflightFailure = undefined;
     this.handoffRetries = 0;
     if (this.status === "idle") {
@@ -262,7 +263,7 @@ export class SafeRestartService {
 
   private evaluateAndMaybeRestart(): Promise<void> {
     const signal = this.activeSchedule?.signal;
-    if (this.disposed || !signal || signal.aborted) return Promise.resolve();
+    if (!signal || signal.aborted) return Promise.resolve();
     if (this.evaluation) return this.evaluation.done;
     const evaluation: Evaluation = {
       done: Promise.resolve(),

@@ -12,11 +12,13 @@ import {
   type ServerAdminDeps,
 } from "../../src/routes/server-admin.js";
 import { SafeRestartService } from "../../src/services/SafeRestartService.js";
+import { DevDependencyBaseline } from "../../src/watcher/DevDependencyWatcher.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
 
 const check = vi.hoisted(() =>
   vi.fn<() => Promise<DevDependencyDrift | undefined>>(),
 );
+const skipCheck = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
 const syncRead = vi.hoisted(() =>
   vi.fn(() => {
     throw new Error("A server path read dependency inputs synchronously");
@@ -26,7 +28,7 @@ vi.mock("../../../../scripts/dev-reload-dependencies.mjs", () => ({
   shouldSkipDevReloadPreflight: syncRead,
   checkDevDependencyDrift: syncRead,
   loadDevDependencyParsers: async () => {},
-  shouldSkipDevReloadPreflightAsync: async () => false,
+  shouldSkipDevReloadPreflightAsync: skipCheck,
   checkDevDependencyDriftAsync: check,
 }));
 
@@ -46,6 +48,7 @@ beforeEach(() => {
     fileURLToPath(new URL("../../../..", import.meta.url)),
   );
   check.mockReset().mockResolvedValue(undefined);
+  skipCheck.mockReset().mockResolvedValue(false);
   const eventBus = new EventBus();
   safeRestartService = new SafeRestartService({
     eventBus,
@@ -128,6 +131,27 @@ it("does not let a slow check replace the result of a later one", async () => {
   slow.resolve(drift("older"));
   expect(await older).toEqual(drift("older"));
   expect(getLatestDevDependencyDrift()).toBeUndefined();
+});
+
+it("keeps a check that follows a gap over a watcher check that began before it", async () => {
+  const environment = Promise.withResolvers<boolean>();
+  skipCheck.mockReturnValueOnce(environment.promise);
+  const { signal } = new AbortController();
+  const baseline = new DevDependencyBaseline("/nonexistent", signal);
+  const older = baseline.takeChanges();
+  await vi.waitFor(() => expect(skipCheck).toHaveBeenCalledTimes(1));
+
+  releaseWatch = coverDevDependencyDrift();
+  check.mockResolvedValueOnce(drift("after the gap"));
+  expect((await get("/status")).dependencyDrift).toEqual(
+    drift("after the gap"),
+  );
+  environment.resolve(false);
+  await older;
+  expect((await get("/status")).dependencyDrift).toEqual(
+    drift("after the gap"),
+  );
+  expect(check).toHaveBeenCalledTimes(2);
 });
 
 it("refuses an immediate restart from the current files, not the watched result", async () => {

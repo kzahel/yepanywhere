@@ -12,7 +12,7 @@ import {
   shouldSkipDevReloadPreflightAsync,
   skipDevReloadPreflightEnv,
 } from "../../../../scripts/dev-reload-dependencies.mjs";
-import { getDevDependencyDriftAsync } from "../../src/dev-reload-dependencies.js";
+import { checkDevDependencies } from "../../src/dev-reload-dependencies.js";
 import { DevDependencyBaseline } from "../../src/watcher/DevDependencyWatcher.js";
 import {
   EventBus,
@@ -35,6 +35,7 @@ class SilentWatch extends EventEmitter {
 const DEBOUNCE_MS = 100;
 const SETTLED_MS = 30_000;
 const watches = new Set<SilentWatch>();
+const heldResolutions = new Map<string, Promise<void>>();
 const { adopt } = SourceTreeBaseline.prototype;
 const { takeChanges } = DevDependencyBaseline.prototype;
 const scans = vi.spyOn(SourceTreeBaseline.prototype, "scan");
@@ -51,6 +52,10 @@ let events: SourceChangeEvent[];
 let coverage: { recheck?: () => void } | undefined;
 
 vi.mock("../../src/watcher/SharedDirectoryWatcher.js", () => ({
+  resolveSharedDirectory: async (directory: string) => {
+    await heldResolutions.get(directory);
+    return { path: directory, identity: directory };
+  },
   watchSharedDirectory: (
     directory: string,
     _options: object,
@@ -64,9 +69,15 @@ vi.mock("../../src/watcher/SharedDirectoryWatcher.js", () => ({
 
 vi.mock("../../src/dev-reload-dependencies.js", () => ({
   getDevReloadSourceRoot: () => root,
-  getDevDependencyDriftAsync: vi.fn(async (signal, skipped) =>
-    skipped ? undefined : checkDevDependencyDriftAsync(root, signal),
-  ),
+  checkDevDependencies: vi.fn(async (signal) => {
+    const skipped = await shouldSkipDevReloadPreflightAsync(root, signal);
+    return {
+      skipped,
+      drift: skipped
+        ? undefined
+        : await checkDevDependencyDriftAsync(root, signal),
+    };
+  }),
   coverDevDependencyDrift: (recheck?: () => void) => {
     const covering = { recheck };
     coverage = covering;
@@ -74,7 +85,6 @@ vi.mock("../../src/dev-reload-dependencies.js", () => ({
       if (coverage === covering) coverage = undefined;
     };
   },
-  isDevReloadPreflightSkippedAsync: shouldSkipDevReloadPreflightAsync,
   getDevManualRestartDescriptorPath: () => undefined,
   readDevManualRestartStatus: async () => ({ files: ["scripts/*"] }),
 }));
@@ -136,7 +146,7 @@ beforeEach(() => {
     toFake: ["setTimeout", "clearTimeout", "Date", "performance"],
   });
   for (const read of reads) read.mockClear();
-  vi.mocked(getDevDependencyDriftAsync).mockClear();
+  vi.mocked(checkDevDependencies).mockClear();
   watches.clear();
   root = mkdtempSync(join(tmpdir(), "ya-source-watcher-"));
   sourceDir = join(root, "packages/server/src");
@@ -159,6 +169,7 @@ beforeEach(() => {
 
 afterEach(() => {
   watcher.stop();
+  heldResolutions.clear();
   vi.useRealTimers();
   vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
@@ -174,14 +185,14 @@ it("drops the dependency baseline result when stopped during an async drift chec
   write(".env", `${skipDevReloadPreflightEnv}=1`);
   write(rootLock, staleLock);
   const check = vi
-    .mocked(getDevDependencyDriftAsync)
+    .mocked(checkDevDependencies)
     .mockImplementationOnce(async () => {
       controller.abort();
-      return checkDevDependencyDrift(root);
+      return { skipped: true, drift: checkDevDependencyDrift(root) };
     });
   expect(await baseline.takeChanges()).toEqual([]);
   expect(baseline.currentDrift).toBeUndefined();
-  expect(check).toHaveBeenCalledWith(controller.signal, true);
+  expect(check).toHaveBeenCalledWith(controller.signal);
   check.mockClear();
   expect(await baseline.takeChanges()).toEqual([]);
   expect(check).not.toHaveBeenCalled();
@@ -402,7 +413,7 @@ it("batches native dependency notices and publishes the async baseline drift", a
     for (const watch of watches)
       if (watch.directory === root) watch.emit("change", "change", file);
   };
-  const check = vi.mocked(getDevDependencyDriftAsync);
+  const check = vi.mocked(checkDevDependencies);
 
   write(".env", "UNRELATED=1");
   notifyRoot(".env");
@@ -473,17 +484,70 @@ describe("dependency coverage", () => {
     fail("packages/server", "ENOSPC");
     expect(coverage).toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(2);
-    const reappear = (name: string) =>
+    const reappear = async (name: string) => {
       emitAt("packages", "change", "rename", name);
-    reappear("client");
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    await reappear("client");
     expect(coverage).toBeUndefined();
-    reappear("server");
+    await reappear("server");
     // Only a check that starts from here on may be trusted again.
     expect(coverage).toBeDefined();
     expect(coverage).not.toBe(before);
-    const check = vi.mocked(getDevDependencyDriftAsync).mockClear();
+    const check = vi.mocked(checkDevDependencies).mockClear();
     await advance(DEBOUNCE_MS);
     expect(check).toHaveBeenCalled();
+  });
+
+  it("is withheld while a replaced directory attaches, then compares it", async () => {
+    await watcher.start();
+    await settle();
+    const client = join(root, "packages/client");
+    const resolution = Promise.withResolvers<void>();
+    heldResolutions.set(client, resolution.promise);
+    emitAt("packages", "change", "rename", "client");
+    expect(coverage).toBeUndefined();
+    await advance(10 * DEBOUNCE_MS);
+    // No watch exists yet to report this write.
+    write("packages/client/package.json", '{"dependencies":{"a":"1"}}');
+    resolution.resolve();
+    await advance(DEBOUNCE_MS);
+    expect(coverage).toBeDefined();
+    expect(events).toMatchObject([
+      {
+        files: ["packages/client/package.json"],
+        ...drift("manifest-specifiers"),
+      },
+    ]);
+  });
+
+  it("attaches one watch when a directory is replaced again meanwhile", async () => {
+    await watcher.start();
+    const client = join(root, "packages/client");
+    const slow = Promise.withResolvers<void>();
+    heldResolutions.set(client, slow.promise);
+    emitAt("packages", "change", "rename", "client");
+    heldResolutions.delete(client);
+    emitAt("packages", "change", "rename", "client");
+    await vi.advanceTimersByTimeAsync(0);
+    slow.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([...watches].filter((w) => w.directory === client)).toHaveLength(1);
+    expect(coverage).toBeDefined();
+  });
+
+  it("attaches nothing after a stop during an attachment", async () => {
+    const resolution = Promise.withResolvers<void>();
+    heldResolutions.set(join(root, "packages"), resolution.promise);
+    const started = watcher.start();
+    await vi.waitFor(() =>
+      expect([...watches].some((w) => w.directory === root)).toBe(true),
+    );
+    watcher.stop();
+    resolution.resolve();
+    await started;
+    expect(watches.size).toBe(0);
+    expect(coverage).toBeUndefined();
   });
 
   it("restarts at an observation gap", async () => {
@@ -506,7 +570,7 @@ describe("dependency coverage", () => {
     write(installedLock, staleLock);
     await advance(10 * DEBOUNCE_MS);
     expect(events).toEqual([]);
-    const check = vi.mocked(getDevDependencyDriftAsync).mockClear();
+    const check = vi.mocked(checkDevDependencies).mockClear();
     // Frequent reads must not postpone the check they ask for.
     for (let read = 0; read < 4; read++) {
       coverage?.recheck?.();

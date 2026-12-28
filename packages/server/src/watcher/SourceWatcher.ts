@@ -5,6 +5,7 @@ import {
   coverDevDependencyDrift,
   getDevReloadSourceRoot,
   initializeDevDependencyDrift,
+  initializeDevManualRestart,
 } from "../dev-reload-dependencies.js";
 import {
   DevDependencyBaseline,
@@ -13,7 +14,10 @@ import {
 import { watchDevManualRestart } from "./DevManualRestartWatcher.js";
 import type { EventBus, SourceChangeEvent } from "./EventBus.js";
 import { rescanUntilSettled } from "./SettlingRescan.js";
-import { watchSharedDirectory } from "./SharedDirectoryWatcher.js";
+import {
+  resolveSharedDirectory,
+  watchSharedDirectory,
+} from "./SharedDirectoryWatcher.js";
 import {
   isBackendSourceFile,
   SourceTreeBaseline,
@@ -63,9 +67,11 @@ export class SourceWatcher {
   static async startManual(
     options: SourceWatcherOptions,
   ): Promise<SourceWatcher | undefined> {
+    // Every mode checks dependencies before a requested restart.
+    await initializeDevDependencyDrift();
     const backend = process.env.NO_BACKEND_RELOAD === "true";
     if (!backend && process.env.NO_FRONTEND_RELOAD !== "true") return;
-    await initializeDevDependencyDrift();
+    await initializeDevManualRestart();
     const watcher = new SourceWatcher(options);
     await watcher.start(backend);
     return watcher;
@@ -104,17 +110,16 @@ export class SourceWatcher {
       signal,
     );
     if (root) {
-      this.stopWatchingDependencies = this.watchDependencies(
-        root,
-        signal,
-        onGap,
-      );
+      await this.watchDependencies(root, signal, onGap);
+      if (signal.aborted) return;
     }
 
     try {
+      const resolved = await resolveSharedDirectory(this.watchDir);
+      if (signal.aborted) return;
       const watcher = watchSharedDirectory(
         this.watchDir,
-        { recursive: true },
+        { recursive: true, resolved },
         (_eventType, filename) => {
           if (this.watcher !== watcher) return;
           if (!filename) onGap();
@@ -132,15 +137,18 @@ export class SourceWatcher {
         `[SourceWatcher] Watching ${this.watchDir} for source changes`,
       );
     } catch (error) {
+      if (signal.aborted) return;
       console.error("[SourceWatcher] Failed to start:", error);
     }
+    // Compare once more for writes made while the watches attached.
+    onGap();
   }
 
   private watchDependencies(
     root: string,
     signal: AbortSignal,
     onGap: () => void,
-  ): () => void {
+  ): Promise<unknown> {
     const check = () => {
       if (signal.aborted) return;
       this.pendingDependencyCheck = true;
@@ -159,8 +167,7 @@ export class SourceWatcher {
       release?.();
       release = covered ? coverDevDependencyDrift(recheck) : undefined;
     };
-    setCoverage(true);
-    const stopWatching = watchDevDependencies(
+    const { ready, stop } = watchDevDependencies(
       root,
       check,
       () => {
@@ -170,10 +177,11 @@ export class SourceWatcher {
       },
       setCoverage,
     );
-    return () => {
+    this.stopWatchingDependencies = () => {
       release?.();
-      stopWatching();
+      stop();
     };
+    return ready;
   }
 
   /**

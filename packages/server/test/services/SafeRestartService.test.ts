@@ -194,9 +194,32 @@ describe("SafeRestartService", () => {
     });
     await service.schedule();
     expect(committed).toHaveBeenCalledExactlyOnceWith(false);
-    committed.mockClear();
-    await service.schedule();
-    expect(committed).not.toHaveBeenCalled();
+  });
+
+  it("leaves dispatch alone when scheduled after disposal", async () => {
+    const callbacks = {
+      restart: vi.fn(),
+      pauseProjectQueueDispatch: vi.fn(async () => true),
+      preparePreservedWork: vi.fn(),
+    };
+    const eventBus = new EventBus();
+    const service = new SafeRestartService({
+      eventBus,
+      getWorkerActivity: () => ({
+        activeWorkers: 0,
+        queueLength: 0,
+        hasActiveWork: false,
+      }),
+      ...callbacks,
+    });
+    const events = vi.fn();
+    eventBus.subscribe(events);
+    service.dispose();
+    const state = await service.schedule();
+    expect(state.status).toBe("idle");
+    expect(state).not.toHaveProperty("scheduledAt");
+    for (const callback of [...Object.values(callbacks), events, checkDrift])
+      expect(callback).not.toHaveBeenCalled();
   });
 
   it("reports dependencies that went stale during a refused handoff and stops retrying", async () => {

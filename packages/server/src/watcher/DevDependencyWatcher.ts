@@ -4,11 +4,11 @@ import { readFile } from "node:fs/promises";
 import { posix, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { DevDependencyDrift } from "@yep-anywhere/shared/safe-restart";
+import { checkDevDependencies } from "../dev-reload-dependencies.js";
 import {
-  getDevDependencyDriftAsync,
-  isDevReloadPreflightSkippedAsync,
-} from "../dev-reload-dependencies.js";
-import { watchSharedDirectory } from "./SharedDirectoryWatcher.js";
+  resolveSharedDirectory,
+  watchSharedDirectory,
+} from "./SharedDirectoryWatcher.js";
 import { readFileFingerprint } from "./SourceTreeBaseline.js";
 
 const inputs = [
@@ -25,12 +25,18 @@ const inputs = [
     : "node_modules/.pnpm/lock.yaml",
 ];
 
+interface DevInputWatch {
+  /** Settles once every directory is watched or known not to be. */
+  ready: Promise<unknown>;
+  stop: () => void;
+}
+
 export function watchDevDependencies(
   root: string,
   onChange: (file: string) => void,
   onGap?: () => void,
   onCoverage?: (covered: boolean) => void,
-): () => void {
+): DevInputWatch {
   return watchDevInputs(root, inputs, onChange, onGap, onCoverage);
 }
 
@@ -88,12 +94,7 @@ export class DevDependencyBaseline {
     if (this.signal.aborted) return changed;
     const previousDrift = this.drift;
     try {
-      const skipped = await isDevReloadPreflightSkippedAsync(
-        this.root,
-        this.signal,
-      );
-      if (this.signal.aborted) return changed;
-      const drift = await getDevDependencyDriftAsync(this.signal, skipped);
+      const { skipped, drift } = await checkDevDependencies(this.signal);
       if (this.signal.aborted) return changed;
       this.drift = drift;
       if (skipped !== this.skipPreflight) {
@@ -125,50 +126,62 @@ export class DevDependencyBaseline {
   }
 }
 
+/**
+ * Watches fixed input paths, attaching without holding the event loop. Writes
+ * made before `ready` can go unreported, so compare the inputs after it.
+ */
 export function watchDevInputs(
   root: string,
   inputs: readonly string[],
   onChange: (file: string) => void,
   /** A write to the inputs may have gone unreported. */
   onGap?: () => void,
-  /** Whether later writes to every input will be reported, when that changes. */
+  /** Whether later writes to every input will be reported; false at first. */
   onCoverage?: (covered: boolean) => void,
-): () => void {
+): DevInputWatch {
   // One lease per ancestor of the fixed input paths. Watching the parent of
   // each directory also covers missing or atomically replaced directories.
-  const watchers = new Map<string, FSWatcher>();
+  // A lease has no watcher while it attaches, and is current while listed.
+  const leases = new Map<string, { watcher?: FSWatcher }>();
   /** Directories without a watch that no other watch here will restore. */
   const uncovered = new Set<string>();
+  let covered = false;
   const isWithin = (path: string, directory: string) =>
     directory === "." || path === directory || path.startsWith(`${directory}/`);
-  const lose = (directory: string, error: unknown) => {
+  const reportCoverage = () => {
+    const next =
+      uncovered.size === 0 &&
+      [...leases.values()].every(({ watcher }) => watcher);
+    if (next === covered) return;
+    covered = next;
+    onCoverage?.(covered);
+  };
+  const lose = (directory: string, error: unknown, warning: string) => {
+    release(directory);
+    const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+    if (!missing) console.warn(`[SourceWatcher] ${warning}:`, error);
     // A live parent watch reattaches a directory that is merely missing.
-    if (
-      (error as NodeJS.ErrnoException).code === "ENOENT" &&
-      directory !== "." &&
-      watchers.has(posix.dirname(directory))
-    )
-      return;
-    uncovered.add(directory);
-    onCoverage?.(false);
+    if (!missing || !leases.get(posix.dirname(directory))?.watcher)
+      uncovered.add(directory);
+    reportCoverage();
   };
   const release = (directory: string) => {
-    const closing = [...watchers].filter(([path]) => isWithin(path, directory));
+    const closing = [...leases].filter(([path]) => isWithin(path, directory));
     // Closing one watch reports a gap on its siblings, so disown them all first.
-    for (const [path] of closing) watchers.delete(path);
-    for (const [, watcher] of closing) watcher.close();
+    for (const [path] of closing) leases.delete(path);
+    for (const [, { watcher }] of closing) watcher?.close();
   };
 
-  function reattach(directory: string, paths: string[]) {
-    const wasCovered = uncovered.size === 0;
+  /** Resolves to whether this attachment was still wanted when it settled. */
+  async function attach(directory: string, paths: string[]): Promise<boolean> {
     release(directory);
     for (const path of uncovered)
       if (isWithin(path, directory)) uncovered.delete(path);
-    attach(directory, paths);
-    if (!wasCovered && uncovered.size === 0) onCoverage?.(true);
-  }
+    const lease: { watcher?: FSWatcher } = {};
+    leases.set(directory, lease);
+    reportCoverage();
+    const isCurrent = () => leases.get(directory) === lease;
 
-  function attach(directory: string, paths: string[]) {
     const children = new Map<string, string[]>();
     for (const file of paths) {
       const child = posix.relative(directory, file).split("/")[0]!;
@@ -179,55 +192,52 @@ export function watchDevInputs(
 
     let watcher: FSWatcher;
     try {
-      watcher = watchSharedDirectory(
-        join(root, directory),
-        {},
-        (event, name) => {
-          if (watchers.get(directory) !== watcher) return;
-          for (const [child, files] of children) {
-            if (child === "*") {
-              onChange(posix.join(directory, name ?? child));
-              continue;
-            }
-            if (name && name !== child) continue;
-            const full = posix.join(directory, child);
-            if (!files.includes(full)) {
-              if (name && event !== "rename") continue;
-              reattach(full, files);
-            }
-            for (const file of files) onChange(file);
+      const absolute = join(root, directory);
+      const resolved = await resolveSharedDirectory(absolute);
+      if (!isCurrent()) return false;
+      watcher = watchSharedDirectory(absolute, { resolved }, (event, name) => {
+        if (!isCurrent()) return;
+        for (const [child, files] of children) {
+          if (child === "*") {
+            onChange(posix.join(directory, name ?? child));
+            continue;
           }
-        },
-      );
+          if (name && name !== child) continue;
+          const full = posix.join(directory, child);
+          if (files.includes(full)) {
+            onChange(full);
+          } else if (!name || event === "rename") {
+            // Report after attaching, so the comparison that follows also
+            // finds writes made meanwhile.
+            void attach(full, files).then((wanted) => {
+              if (wanted) for (const file of files) onChange(file);
+            });
+          }
+        }
+      });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        console.warn("[SourceWatcher] Cannot watch development inputs:", error);
-      }
-      lose(directory, error);
-      return;
+      if (!isCurrent()) return false;
+      lose(directory, error, "Cannot watch development inputs");
+      return true;
     }
-    watchers.set(directory, watcher);
+    lease.watcher = watcher;
     watcher.on("observation-gap", () => {
-      if (watchers.get(directory) === watcher) onGap?.();
+      if (isCurrent()) onGap?.();
     });
     watcher.on("error", (error) => {
-      if (watchers.get(directory) !== watcher) return;
-      release(directory);
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        console.warn(
-          "[SourceWatcher] Development input watcher failed:",
-          error,
-        );
-      }
-      lose(directory, error);
+      if (!isCurrent()) return;
+      lose(directory, error, "Development input watcher failed");
       for (const file of paths) onChange(file);
     });
+    const attaching: Promise<boolean>[] = [];
     for (const [child, files] of children) {
       const full = posix.join(directory, child);
-      if (!files.includes(full)) attach(full, files);
+      if (!files.includes(full)) attaching.push(attach(full, files));
     }
+    reportCoverage();
+    await Promise.all(attaching);
+    return isCurrent();
   }
 
-  attach(".", [...inputs]);
-  return () => release(".");
+  return { ready: attach(".", [...inputs]), stop: () => release(".") };
 }

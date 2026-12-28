@@ -1,6 +1,14 @@
 import { EventEmitter } from "node:events";
-import { type FSWatcher, realpathSync, statSync, watch } from "node:fs";
+import {
+  type FSWatcher,
+  realpath,
+  realpathSync,
+  statSync,
+  watch,
+} from "node:fs";
+import { stat } from "node:fs/promises";
 import { sep } from "node:path";
+import { promisify } from "node:util";
 import { runOutsideRequestContext } from "../lib/outsideRequestContext.js";
 import { FocusedDirectoryWorker } from "./FocusedDirectoryWorker.js";
 
@@ -19,7 +27,33 @@ interface WatchEntry {
   leases: Set<DirectoryWatchLease>;
 }
 
+export interface ResolvedDirectory {
+  /** Canonical path. */
+  path: string;
+  identity: string;
+}
+
+/**
+ * Finds what a watch needs to know about its directory without holding the
+ * event loop. The directory can be replaced before the result is used, so the
+ * caller must watch its parent first or compare its contents afterwards.
+ */
+export async function resolveSharedDirectory(
+  directory: string,
+): Promise<ResolvedDirectory> {
+  // Like `realpathSync`; `fs/promises` has only the native variant, which can
+  // spell a Windows path differently and so miss an existing shared watch.
+  const path = await promisify(realpath)(directory);
+  return { path, identity: directoryIdentity(await stat(path)) };
+}
+
+function directoryIdentity({ dev, ino }: { dev: number; ino: number }): string {
+  return `${dev}:${ino}`;
+}
+
 export interface SharedDirectoryWatchOptions {
+  /** From `resolveSharedDirectory`; without it the watch resolves in place. */
+  resolved?: ResolvedDirectory;
   recursive?: boolean;
   persistent?: boolean;
   /** Off-thread macOS lease that bridges async attachment via `("rename", null)`. */
@@ -157,9 +191,9 @@ export class SharedDirectoryWatcher {
     options: SharedDirectoryWatchOptions,
     listener: Listener,
   ): FSWatcher {
-    const path = realpathSync(directory);
-    const { dev, ino } = statSync(path);
-    const identity = `${dev}:${ino}`;
+    const path = options.resolved?.path ?? realpathSync(directory);
+    const identity =
+      options.resolved?.identity ?? directoryIdentity(statSync(path));
     let entry = this.entries.get(path);
     if (!entry) {
       entry = {

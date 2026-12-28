@@ -56,19 +56,22 @@ export function watchDevManualRestart(
     else if (!timer || !timerScansSources || timerAt > watchedAt + debounceMs)
       schedule(debounceMs, true);
   };
+  const watchInputs = (parent: string, inputs: string[]) => {
+    const { ready, stop } = watchDevInputs(parent, inputs, onChange, onGap);
+    // Writes made while attaching went unreported.
+    void ready.then(onGap);
+    return stop;
+  };
   const unsubscribeHost = onActiveHostChange(onChange);
-  let stopSource = watchDevInputs(root, files, onChange, onGap);
+  let stopSource = watchInputs(root, files);
   const descriptorPath = getDevManualRestartDescriptorPath();
   const descriptorParent = descriptorPath && dirname(dirname(descriptorPath));
   const stopDescriptor =
     descriptorPath &&
     descriptorParent &&
-    watchDevInputs(
-      descriptorParent,
-      [relative(descriptorParent, descriptorPath).split(sep).join("/")],
-      onChange,
-      onGap,
-    );
+    watchInputs(descriptorParent, [
+      relative(descriptorParent, descriptorPath).split(sep).join("/"),
+    ]);
 
   function schedule(delay: number, scanSources: boolean) {
     if (signal.aborted) return;
@@ -100,7 +103,7 @@ export function watchDevManualRestart(
       if (!isDeepStrictEqual(files, next.files)) {
         stopSource();
         files = next.files;
-        stopSource = watchDevInputs(root, files, onChange, onGap);
+        stopSource = watchInputs(root, files);
         watchedAt = performance.now();
       }
 

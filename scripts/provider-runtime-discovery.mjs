@@ -121,12 +121,18 @@ async function assertPrivateOwnedFileAsync(path, signal) {
   return stat;
 }
 
-// On Windows, libuv can report the volume of a path and of an open handle
-// differently. The verified directory already fixes the volume there.
-function isSameFile(checked, opened) {
-  return (
-    opened.ino === checked.ino && (isWindows || opened.dev === checked.dev)
-  );
+/**
+ * One name for a file, whether its bigint stat came from a path or a handle.
+ * Before 1.51, libuv reported a Windows path's full 64-bit volume serial but
+ * only the low 32 bits for a handle, so compare the bits every version reports.
+ */
+export function providerHostFileIdentity(stat, platform = process.platform) {
+  const windows = platform === "win32";
+  const volume = windows ? BigInt.asUintN(32, stat.dev) : stat.dev;
+  // Windows file systems without volume or file IDs report zero.
+  if (stat.ino === 0n || (windows && volume === 0n))
+    throw new Error("Provider host path has no usable file identity");
+  return `${volume}:${stat.ino}`;
 }
 
 const MAX_REPLACED_OPENS = 5;
@@ -138,14 +144,17 @@ const MAX_REPLACED_OPENS = 5;
 async function readPrivateOwnedFileAsync(path, signal) {
   for (let attempt = 1; attempt <= MAX_REPLACED_OPENS; attempt++) {
     signal?.throwIfAborted();
-    const checked = await assertPrivateOwnedFileAsync(path, signal);
+    const checked = providerHostFileIdentity(
+      await assertPrivateOwnedFileAsync(path, signal),
+    );
     signal?.throwIfAborted();
     const file = await open(
       path,
       constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
     );
     try {
-      if (isSameFile(checked, await file.stat({ bigint: true })))
+      const opened = await file.stat({ bigint: true });
+      if (providerHostFileIdentity(opened) === checked)
         return await file.readFile({ encoding: "utf8", signal });
     } finally {
       await file.close();

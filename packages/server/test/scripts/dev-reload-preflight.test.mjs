@@ -359,8 +359,11 @@ it("reads the wrapper fingerprint after the server harvests its private environm
 
 it("observes an install that creates and replaces the watched metadata", async () => {
   const paths = new Set();
-  const stop = watchDevDependencies(directory, (path) => paths.add(path));
+  const { ready, stop } = watchDevDependencies(directory, (path) =>
+    paths.add(path),
+  );
   try {
+    await ready;
     const metadata =
       process.platform === "win32"
         ? "node_modules/.modules.yaml"

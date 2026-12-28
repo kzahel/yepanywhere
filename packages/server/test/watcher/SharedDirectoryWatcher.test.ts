@@ -54,6 +54,18 @@ it("shares one canonical directory watch and closes it only after the last lease
   expect(watcher.close).toHaveBeenCalledTimes(1);
 });
 
+it("shares a watch with a caller that resolved the directory ahead", () => {
+  native.watch.mockImplementation(() => new NativeWatch());
+  const registry = new SharedDirectoryWatcher();
+  const first = registry.watch("/project", {}, vi.fn());
+  // Resolving this name in place would open a second watch.
+  const resolved = { path: "/project", identity: "1:1" };
+  const second = registry.watch("/unresolved", { resolved }, vi.fn());
+  expect(native.watch).toHaveBeenCalledTimes(1);
+  first.close();
+  second.close();
+});
+
 it("changes recursive coverage without overlapping native watches and invalidates the observation gap", () => {
   const watches: NativeWatch[] = [];
   let live = 0;

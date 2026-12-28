@@ -1,5 +1,6 @@
 import {
   chmod,
+  mkdir,
   mkdtemp,
   readFile,
   realpath,
@@ -21,10 +22,12 @@ import {
   captureProcessIdentity,
   createControlPipePath,
   createProviderHostSourceIdentity,
+  providerHostFileIdentity,
   readProviderHostDescriptor,
   readProviderHostDescriptorAsync,
   writeProviderHostDescriptor,
 } from "../../../../scripts/provider-runtime-discovery.mjs";
+import { watchDevInputs } from "../../src/watcher/DevDependencyWatcher.js";
 import { retryWindowsFileContentionAsync } from "../../../../scripts/windows-file-contention.mjs";
 
 const files = vi.hoisted(() => ({
@@ -46,9 +49,13 @@ vi.mock("node:fs", async (original) => {
   return {
     ...actual,
     ...Object.fromEntries(
-      ["readFileSync", "realpathSync", "lstatSync", "existsSync"].map(
-        (name) => [name, recorded(name)],
-      ),
+      [
+        "readFileSync",
+        "realpathSync",
+        "lstatSync",
+        "statSync",
+        "existsSync",
+      ].map((name) => [name, recorded(name)]),
     ),
   };
 });
@@ -242,6 +249,46 @@ it("reads a replacement that lands between the path checks and the open", async 
     descriptorId: "replacement",
   });
   expect(files.opens).toBe(2);
+});
+
+it("names a file by volume and ID for every libuv's Windows stat", () => {
+  const ino = (1n << 60n) + 1n;
+  const windows = (dev, id = ino) =>
+    providerHostFileIdentity({ dev, ino: id }, "win32");
+  // Before libuv 1.51 only a path reported the upper half of the serial.
+  expect(windows(0x1234_5678_9abc_def0n)).toBe(windows(0x9abc_def0n));
+  expect(windows(0x9abc_def1n)).not.toBe(windows(0x9abc_def0n));
+  // Doubles cannot tell these two IDs apart.
+  expect(windows(1n, ino + 1n)).not.toBe(windows(1n));
+  const posix = (dev) => providerHostFileIdentity({ dev, ino }, "linux");
+  expect(posix((1n << 32n) + 1n)).not.toBe(posix(1n));
+  for (const ambiguous of [() => windows(0n), () => windows(1n, 0n)])
+    expect(ambiguous).toThrow("no usable file identity");
+});
+
+it("attaches and reattaches input watches with no synchronous I/O", async () => {
+  const input = "scripts/provider-runtime-host.mjs";
+  const changed = vi.fn();
+  const { ready, stop } = watchDevInputs(root, [input], changed);
+  try {
+    await ready;
+    await rename(join(root, "scripts"), join(root, "previous"));
+    await mkdir(join(root, "scripts"));
+    await expect.poll(() => changed.mock.calls.length).toBeGreaterThan(0);
+    // The new directory's own watch reports this, at the latest by the
+    // comparison its attachment asks for.
+    await writeFile(join(root, input), "export const next = 1;");
+    changed.mockClear();
+    await expect
+      .poll(async () => {
+        await writeFile(join(root, input), `export const at = ${Date.now()};`);
+        return changed.mock.calls.length;
+      })
+      .toBeGreaterThan(0);
+    expect(files.sync).toEqual([]);
+  } finally {
+    stop();
+  }
 });
 
 describe.skipIf(process.platform === "win32")("with POSIX permissions", () => {

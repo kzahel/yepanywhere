@@ -35,6 +35,7 @@ let paths;
 let identity;
 let env;
 let silentWatches;
+const resolutions = [];
 const inspectRuntime = vi.fn(readDevManualRestartStatus);
 
 // A loaded host can take seconds to schedule watches and process probes.
@@ -45,16 +46,20 @@ vi.mock("../../src/dev-reload-dependencies.js", () => ({
   getDevReloadSourceRoot: () => root,
   readDevDependencyDrift: async () => undefined,
   coverDevDependencyDrift: () => () => {},
-  getDevDependencyDriftAsync: async () => undefined,
+  checkDevDependencies: async () => ({ skipped: false, drift: undefined }),
   getDevManualRestartDescriptorPath: () => env.YEP_PROVIDER_RUNTIME_DESCRIPTOR,
   readDevManualRestartStatus: (signal) => inspectRuntime(root, env, signal),
-  isDevReloadPreflightSkippedAsync: async () => false,
 }));
 
 vi.mock("../../src/watcher/SharedDirectoryWatcher.js", async (original) => {
   const actual = await original();
   return {
     ...actual,
+    resolveSharedDirectory: (directory) => {
+      const resolution = actual.resolveSharedDirectory(directory);
+      resolutions.push(resolution);
+      return resolution;
+    },
     watchSharedDirectory: (...args) => {
       if (!silentWatches) return actual.watchSharedDirectory(...args);
       // Like the shared macOS stream, closing one watch leaves the rest a gap.
@@ -133,6 +138,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.useRealTimers();
   silentWatches = undefined;
+  resolutions.length = 0;
   await rm(root, { recursive: true, force: true });
 });
 
@@ -238,11 +244,14 @@ describe("with watches that report no writes", () => {
   };
   /** The fake clock must not outrun the real file reads. */
   const finishReads = async () => {
-    const { results } = inspectRuntime.mock;
+    const started = () => [
+      ...resolutions,
+      ...inspectRuntime.mock.results.map(({ value }) => value),
+    ];
     let finished = -1;
-    while (finished !== results.length) {
-      finished = results.length;
-      await Promise.allSettled(results.map(({ value }) => value));
+    while (finished !== started().length) {
+      finished = started().length;
+      await Promise.allSettled(started());
       await vi.advanceTimersByTimeAsync(0);
     }
   };
