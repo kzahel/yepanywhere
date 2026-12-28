@@ -23,7 +23,9 @@ import {
 } from "vitest";
 import { parseYaSessionId, toUrlProjectId } from "@yep-anywhere/shared";
 import { createProvidersRoutes } from "../../../src/routes/providers.js";
+import { getLogger } from "../../../src/logging/logger.js";
 import { AntigravityProvider } from "../../../src/sdk/providers/antigravity.js";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "../../../src/sdk/providers/antigravity-models.js";
 import {
   AntigravityRuntime,
   setAntigravityOpenLimitsForTests,
@@ -2975,4 +2977,44 @@ if (process.argv.includes('--version')) {
       }
     },
   );
+});
+
+describe("AntigravityProvider model catalog cleanup", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it("returns and caches the fallback catalog when runtime.close() rejects during readModels()", async () => {
+    vi.stubEnv("ANTIGRAVITY_ACP_PATH", process.execPath);
+    const connectSpy = vi
+      .spyOn(AntigravityRuntime.prototype, "connect")
+      .mockRejectedValue(new Error("probe failed"));
+    const closeError = new Error(
+      "Windows process tree termination failed (taskkill did not finish within 5000ms)",
+    );
+    const closeSpy = vi
+      .spyOn(AntigravityRuntime.prototype, "close")
+      .mockRejectedValue(closeError);
+    const warnSpy = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
+
+    const provider = new AntigravityProvider();
+    const models = await provider.getAvailableModels();
+    expect(models).toEqual([ANTIGRAVITY_DEFAULT_MODEL]);
+    expect(provider.getModelCatalogStatus()).toMatchObject({
+      source: "fallback",
+      error: "probe failed",
+    });
+    expect(connectSpy).toHaveBeenCalledTimes(1);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledWith(
+      { err: closeError },
+      "Failed to close Antigravity model-probe runtime",
+    );
+
+    const cached = await provider.getAvailableModels();
+    expect(cached).toEqual(models);
+    expect(connectSpy).toHaveBeenCalledTimes(1);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+  });
 });

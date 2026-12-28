@@ -1,5 +1,11 @@
 import { readFile } from "node:fs/promises";
-import { cpus, freemem, loadavg, platform } from "node:os";
+import {
+  availableParallelism,
+  cpus,
+  freemem,
+  loadavg,
+  platform,
+} from "node:os";
 import type { InboxItem } from "@yep-anywhere/shared";
 import { CoreApiError } from "./errors.js";
 import {
@@ -18,6 +24,12 @@ export { inboxFollowSchema, type InboxReader, inboxSchema };
 // (10s) and peer (12s) deadlines.
 const DEFAULT_WAIT_MS = 6000;
 const MAX_WAIT_MS = 7000;
+
+// Static host CPU count; repeated os.cpus() calls stall the Windows event loop.
+const HOST_CPU_COUNT =
+  typeof availableParallelism === "function"
+    ? availableParallelism()
+    : cpus().length;
 
 async function availableMemory() {
   if (platform() === "linux") {
@@ -144,7 +156,7 @@ export async function readHostInbox(
     relayUsername: sources.relayUsername?.(),
     health: {
       load1: loadavg()[0],
-      nproc: cpus().length,
+      nproc: HOST_CPU_COUNT,
       memAvailGiB,
       activeSessions: sources.activeSessions?.(accessibleProjectIds) ?? 0,
     },

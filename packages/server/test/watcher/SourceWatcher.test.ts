@@ -275,6 +275,42 @@ it("does not repeat a reported change in later rescans", async () => {
   expect(events).toHaveLength(1);
 });
 
+it("ignores spurious native change events for unmodified source files while still reporting real edits once", async () => {
+  await watcher.start();
+  await settle();
+
+  watchOf(sourceDir).emit("change", "change", "index.ts");
+  watchOf(sourceDir).emit("change", "change", join("nested", "view.tsx"));
+  await advance(DEBOUNCE_MS);
+  expect(events).toEqual([]);
+
+  write("packages/server/src/index.ts", "export const changed = 1;");
+  watchOf(sourceDir).emit("change", "change", "index.ts");
+  await advance(DEBOUNCE_MS);
+  expect(events).toMatchObject([{ files: ["index.ts"] }]);
+
+  watchOf(sourceDir).emit("observation-gap");
+  await settle();
+  expect(events).toHaveLength(1);
+});
+
+it("preserves a scan-verified source file when a native event arrives in the same debounce window", async () => {
+  await watcher.start();
+  await settle();
+
+  write("packages/server/src/index.ts", "export const changed = 1;");
+  watchOf(sourceDir).emit("observation-gap");
+  await advance(DEBOUNCE_MS);
+  expect(events).toEqual([]);
+
+  watchOf(sourceDir).emit("change", "change", "index.ts");
+  await advance(DEBOUNCE_MS);
+  expect(events).toMatchObject([{ files: ["index.ts"] }]);
+
+  await settle();
+  expect(events).toHaveLength(1);
+});
+
 it("batches native dependency notices and publishes the async baseline drift", async () => {
   await watcher.start();
   await settle();

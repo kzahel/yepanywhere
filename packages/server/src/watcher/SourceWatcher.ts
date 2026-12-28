@@ -38,7 +38,8 @@ export class SourceWatcher {
   private debounceMs: number;
   private watcher: fs.FSWatcher | null = null;
   private debounceTimer: NodeJS.Timeout | null = null;
-  private pendingFiles: Set<string> = new Set();
+  private pendingVerifiedFiles: Set<string> = new Set();
+  private pendingUnverifiedFiles: Set<string> = new Set();
   private pendingDependencyFiles: Set<string> = new Set();
   private watchDir: string;
   private stopWatchingDependencies?: () => void;
@@ -121,7 +122,7 @@ export class SourceWatcher {
           if (this.watcher !== watcher) return;
           if (!filename) onGap();
           else if (isBackendSourceFile(filename))
-            this.handleFileEvent(filename);
+            this.handleFileEvent(filename, false);
         },
       );
       this.watcher = watcher;
@@ -161,7 +162,8 @@ export class SourceWatcher {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
     }
-    this.pendingFiles.clear();
+    this.pendingVerifiedFiles.clear();
+    this.pendingUnverifiedFiles.clear();
     this.pendingDependencyFiles.clear();
 
     console.log("[SourceWatcher] Stopped");
@@ -183,19 +185,20 @@ export class SourceWatcher {
   private async reportMissedChanges(signal: AbortSignal): Promise<void> {
     const { sources, dependencies } = this;
     if (signal.aborted) return;
-    await sources?.scan((file) => this.handleFileEvent(file));
+    await sources?.scan((file) => this.handleFileEvent(file, true));
     if (signal.aborted) return;
     const inputs = await dependencies?.takeChanges();
     if (signal.aborted) return;
     if (inputs?.length) {
       this.missedDependencyChanges = true;
-      for (const file of inputs) this.handleFileEvent(file);
+      for (const file of inputs) this.handleFileEvent(file, true);
     }
   }
 
-  private handleFileEvent(filename: string): void {
+  private handleFileEvent(filename: string, verified: boolean): void {
     if (!this.backend || this.backend.signal.aborted) return;
-    this.pendingFiles.add(filename);
+    if (verified) this.pendingVerifiedFiles.add(filename);
+    else this.pendingUnverifiedFiles.add(filename);
     this.scheduleEvent();
   }
 
@@ -219,16 +222,23 @@ export class SourceWatcher {
     if (signal.aborted) return;
     const { sources, dependencies } = this;
 
-    const files = new Set(this.pendingFiles);
-    this.pendingFiles.clear();
+    const files = new Set(this.pendingVerifiedFiles);
+    this.pendingVerifiedFiles.clear();
+    const unverifiedFiles = new Set(this.pendingUnverifiedFiles);
+    this.pendingUnverifiedFiles.clear();
     const dependencyFiles = new Set(this.pendingDependencyFiles);
     this.pendingDependencyFiles.clear();
     let dependenciesChanged = this.missedDependencyChanges;
     this.missedDependencyChanges = false;
 
-    // Later scans must not repeat what this event reports.
-    for (const file of files)
-      if (isBackendSourceFile(file)) await sources?.adopt(file);
+    // Native fs.watch events can fire on untouched files (e.g. Windows/Defender
+    // reads); adopt each unverified file and keep it only if it differed.
+    for (const file of unverifiedFiles) {
+      if (signal.aborted) return;
+      if (isBackendSourceFile(file) && (await sources?.adopt(file))) {
+        files.add(file);
+      }
+    }
     if (signal.aborted) return;
     if (dependencyFiles.size) {
       const changed = (await dependencies?.takeChanges()) ?? [];

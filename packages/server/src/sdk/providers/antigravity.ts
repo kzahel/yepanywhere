@@ -321,30 +321,51 @@ export class AntigravityProvider implements AgentProvider {
       error = modelCatalogError(cause);
       this.catalogStatus = fallbackModelCatalog(error);
     } finally {
-      await runtime.close();
+      try {
+        await runtime.close();
+      } catch (closeError) {
+        getLogger().warn(
+          { err: closeError },
+          "Failed to close Antigravity model-probe runtime",
+        );
+      }
       // Reclaim only our blank native probe, after the owning child has exited.
       if (sessionId && probeSessionsDir && /^[0-9a-f-]{36}$/i.test(sessionId)) {
-        const sessionsDir = probeSessionsDir;
-        const base = join(sessionsDir, sessionId);
-        const metadata = await readAntigravityMetadata(
-          sessionsDir,
-          sessionId,
-        ).catch(() => null);
-        const probeCwd = await realpath(cwd).catch(() => cwd);
-        if (
-          metadata &&
-          (metadata.cwd === cwd ||
-            (await realpath(metadata.cwd).catch(() => null)) === probeCwd)
-        ) {
-          await rm(join(dirname(sessionsDir), "brain", sessionId), {
-            recursive: true,
-            force: true,
-          });
-          for (const suffix of [".db", ".db-wal", ".db-shm", ".db-journal"])
-            await rm(`${base}${suffix}`, { force: true });
+        try {
+          const sessionsDir = probeSessionsDir;
+          const base = join(sessionsDir, sessionId);
+          const metadata = await readAntigravityMetadata(
+            sessionsDir,
+            sessionId,
+          ).catch(() => null);
+          const probeCwd = await realpath(cwd).catch(() => cwd);
+          if (
+            metadata &&
+            (metadata.cwd === cwd ||
+              (await realpath(metadata.cwd).catch(() => null)) === probeCwd)
+          ) {
+            await rm(join(dirname(sessionsDir), "brain", sessionId), {
+              recursive: true,
+              force: true,
+            });
+            for (const suffix of [".db", ".db-wal", ".db-shm", ".db-journal"])
+              await rm(`${base}${suffix}`, { force: true });
+          }
+        } catch (cleanupError) {
+          getLogger().warn(
+            { err: cleanupError, sessionId },
+            "Failed to clean up Antigravity model-probe artifacts",
+          );
         }
       }
-      await rm(cwd, { recursive: true, force: true });
+      try {
+        await rm(cwd, { recursive: true, force: true });
+      } catch (cleanupError) {
+        getLogger().warn(
+          { err: cleanupError, cwd },
+          "Failed to clean up Antigravity model-probe temp directory",
+        );
+      }
     }
     this.catalog = {
       at: Date.now(),

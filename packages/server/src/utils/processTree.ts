@@ -16,7 +16,7 @@ export const processTreeSpawnOptions = {
   detached: process.platform !== "win32",
 } as const;
 
-const TASKKILL_TIMEOUT_MS = 1000;
+const TASKKILL_TIMEOUT_MS = 4000;
 
 export async function terminateWindowsProcessTree(
   child: ChildProcess,

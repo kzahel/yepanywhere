@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { AntigravityRuntime } from "../../../src/sdk/providers/antigravity-runtime.js";
 
 it.runIf(process.platform === "win32")(
@@ -62,6 +62,55 @@ it.runIf(process.platform === "win32")(
         }
         await rm(directory, { recursive: true, force: true });
       }
+    }
+  },
+);
+
+it.runIf(process.platform === "win32")(
+  "falls back to SIGKILL on the leader and rethrows when Windows tree termination fails",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "ya-agy-win-fallback-"));
+    const runtime = new AntigravityRuntime();
+    const peerCode = `
+      const lines = require("node:readline").createInterface({ input: process.stdin });
+      lines.on("line", (line) => {
+        const request = JSON.parse(line);
+        if (request.method !== "initialize") return;
+        console.log(JSON.stringify({
+          jsonrpc: "2.0", id: request.id, result: { agentInfo: { version: "1.5.25" } },
+        }));
+      });
+    `;
+    let pid: number | undefined;
+    try {
+      await runtime.connect(process.execPath, directory, ["-e", peerCode]);
+      pid = runtime.pid;
+      expect(pid).toBeTypeOf("number");
+      expect(() => process.kill(pid!, 0)).not.toThrow();
+
+      // Force terminateWindowsProcessTree() to fail immediately (missing taskkill.exe).
+      vi.stubEnv("SystemRoot", directory);
+      await expect(runtime.close()).rejects.toThrow(
+        "Windows process tree termination failed",
+      );
+      expect(runtime.ownsProcessTree).toBe(true);
+      await runtime.closed;
+      await vi.waitFor(() => expect(() => process.kill(pid!, 0)).toThrow());
+    } finally {
+      vi.unstubAllEnvs();
+      if (pid) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // Already reaped.
+        }
+      }
+      await rm(directory, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
     }
   },
 );
