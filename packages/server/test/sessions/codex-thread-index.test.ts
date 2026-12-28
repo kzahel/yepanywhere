@@ -106,6 +106,21 @@ describe.skipIf(!driver)("Codex thread change hints", () => {
     // An index describing some other tree cannot vouch for this one.
     codex.write("foreign", join(tmpdir(), "elsewhere", "rollout-x.jsonl"));
     expect(await hints.changedPaths()).toBeNull();
+
+    // A foreign row alongside a valid rollout update must not drop the valid hint.
+    codex.write(
+      "real",
+      join(canonical, "sessions", "2001", "11", "08", "rollout-real.jsonl"),
+      Date.now() + 2_000,
+    );
+    codex.write(
+      "foreign-2",
+      join(tmpdir(), "elsewhere", "rollout-y.jsonl"),
+      Date.now() + 2_000,
+    );
+    expect(await hints.changedPaths()).toEqual([
+      join(alias, "sessions", "2001", "11", "08", "rollout-real.jsonl"),
+    ]);
   });
 
   it("cannot vouch for a missing, replaced or unexpected database", async () => {

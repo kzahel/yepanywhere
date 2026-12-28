@@ -276,7 +276,7 @@ export function createCodexThreadChangeHints(
         stamp = next;
         if (foreign) {
           report("unavailable: rows name rollouts outside the sessions root");
-          return null;
+          return changed.length > 0 ? changed : null;
         }
         if (baseline && changed.length === 0) return null;
         report("active");
