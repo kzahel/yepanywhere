@@ -27,7 +27,13 @@ import {
   type Page,
   type Route,
 } from "@playwright/test";
-import { decodeJsonFrame, toUrlProjectId } from "@yep-anywhere/shared";
+import {
+  decodeJsonFrame,
+  SERVER_CAPABILITIES,
+  toUrlProjectId,
+  type InboxItem,
+  type UrlProjectId,
+} from "@yep-anywhere/shared";
 import { InstallService } from "../../server/src/services/InstallService.js";
 import {
   disposeYaServerProcess,
@@ -37,11 +43,22 @@ import {
 import { emitCapturePreview, writeCapturePreview } from "./artifact-capture";
 import { ensureColorEmojiFont } from "./emoji-font";
 import {
+  ANTIGRAVITY_MODEL,
+  CLAUDE_MODEL,
+  CODEX_MODEL,
   type MarketingWorkspace,
+  SESSION_LABELS,
   SESSIONS,
   seedMarketingWorkspace,
   writeAgyStub,
 } from "./marketing-fixtures";
+import {
+  bossRoster,
+  fleetSnapshot,
+  ROUTER_ID,
+  routerConnections,
+  routerDashboard,
+} from "./marketing-live-state";
 
 const clientRoot = resolve(import.meta.dirname, "..");
 const repoRoot = resolve(clientRoot, "..", "..");
@@ -69,6 +86,8 @@ interface ShotContext {
 interface Shot {
   name: string;
   viewport: { width: number; height: number };
+  /** Live state only this shot shows; other shots keep a lone server. */
+  extra?: "fleet" | "router";
   run: (context: ShotContext) => Promise<void>;
 }
 
@@ -95,7 +114,7 @@ const PENDING: Partial<Record<SessionKey, { toolName: string }>> = {
   webhookFlake: { toolName: "Edit" },
   nodeUpgrade: { toolName: "Bash" },
 };
-const RUNNING: SessionKey[] = ["dashboardPerf"];
+const RUNNING: SessionKey[] = ["dashboardPerf", "exportApi", "exportDialog"];
 const RELAY_URL = "wss://relay.yepanywhere.com/ws";
 const RELAY_USER = "alex-dev";
 
@@ -140,9 +159,9 @@ const DISPLAY_HOME = "/Users/alex-dev";
 /** Providers the captures present as installed and signed in. */
 const SHOWN_PROVIDERS = new Set(["claude", "codex", "antigravity"]);
 const PROVIDER_MODELS: Record<string, string> = {
-  claude: "claude-opus-5-5",
-  codex: "gpt-6.2-sol",
-  antigravity: "gemini-3.8-flash",
+  claude: CLAUDE_MODEL,
+  codex: CODEX_MODEL,
+  antigravity: ANTIGRAVITY_MODEL,
 };
 
 type Json = Record<string, unknown>;
@@ -210,12 +229,13 @@ async function installOverlays(
   options: {
     base: string;
     home: string;
-    projectIdFor: (key: SessionKey) => string;
+    projectIdFor: (key: SessionKey) => UrlProjectId;
+    extra: Shot["extra"];
     /** Collects how the real fixture path would have reached the page. */
     leaks: Set<string>;
   },
 ): Promise<void> {
-  const { base, home, projectIdFor, leaks } = options;
+  const { base, home, projectIdFor, extra, leaks } = options;
   // Paths read as ~/code/<repo> under a fictional home, in both directions,
   // so relative tool paths and the UI's home shortening stay consistent.
   const toDisplay = (text: string) => text.split(home).join(DISPLAY_HOME);
@@ -366,12 +386,15 @@ async function installOverlays(
     const state = live.get(id);
     return {
       ...record,
-      // Antigravity history reports no human-turn time, which would file the
-      // fixture's recent conversations under Older; its last turn is human.
+      // Antigravity history reports no human-turn time, and dates creation by
+      // the file the fixture just wrote; its last turn is human.
       ...(provider === "antigravity" &&
       !record.lastHumanTurnAt &&
       typeof record.updatedAt === "string"
-        ? { lastHumanTurnAt: record.updatedAt }
+        ? { lastHumanTurnAt: record.updatedAt, createdAt: record.updatedAt }
+        : {}),
+      ...("id" in record && provider && !record.model
+        ? { model: PROVIDER_MODELS[provider] }
         : {}),
       ...("sessionId" in record && provider
         ? { modelConfig: { provider, model: PROVIDER_MODELS[provider] } }
@@ -395,6 +418,25 @@ async function installOverlays(
         ? "active"
         : undefined;
   };
+  /** Moves live sessions to the Inbox tier their overlaid state belongs in. */
+  const byTier = (body: Json): Record<string, InboxItem[]> => {
+    const tiers = [
+      "needsAttention",
+      "active",
+      "recentActivity",
+      "unread8h",
+      "unread24h",
+    ];
+    const rows = body as Record<string, InboxItem[]>;
+    const items = tiers.flatMap((tier) => rows[tier] ?? []);
+    for (const tier of tiers)
+      rows[tier] = (rows[tier] ?? []).filter((item) => !tierOf(item));
+    for (const item of items) {
+      const tier = tierOf(item);
+      if (tier) rows[tier]?.push(item);
+    }
+    return rows;
+  };
   await page.route(
     /\/api\/(?:inbox|sessions|projects\/[^/]+\/sessions)(?:\?|$)/,
     async (route) => {
@@ -402,26 +444,7 @@ async function installOverlays(
       const inbox = /\/api\/inbox/.test(route.request().url());
       await answer(route, (raw) => {
         const body = decorate(raw) as Json;
-        if (!inbox) return body;
-        const tiers = [
-          "needsAttention",
-          "active",
-          "recentActivity",
-          "unread8h",
-          "unread24h",
-        ];
-        const items = tiers.flatMap(
-          (tier) => (body[tier] as { sessionId: string }[] | undefined) ?? [],
-        );
-        for (const tier of tiers)
-          body[tier] = (
-            (body[tier] as { sessionId: string }[] | undefined) ?? []
-          ).filter((item) => !tierOf(item));
-        for (const item of items) {
-          const tier = tierOf(item);
-          if (tier) (body[tier] as unknown[]).push(item);
-        }
-        return body;
+        return inbox ? byTier(body) : body;
       });
     },
   );
@@ -456,17 +479,113 @@ async function installOverlays(
     })),
   );
 
+  await page.route(/\/api\/project-bosses(?:\?|$)/, (route) =>
+    route.fulfill({ json: bossRoster(projectIdFor, Date.now()) }),
+  );
+  await page.route(/\/api\/processes(?:\?|$)/, (route) =>
+    answer(route, (body) => ({
+      ...body,
+      processes: (Object.keys(SESSIONS) as SessionKey[]).flatMap((key) => {
+        const session = SESSIONS[key];
+        const state = live.get(session.id);
+        if (!state) return [];
+        return {
+          id: `marketing-${session.id}`,
+          sessionId: session.id,
+          projectId: projectIdFor(key),
+          projectPath: `${DISPLAY_HOME}/code/${session.repo}`,
+          projectName: session.repo,
+          state,
+          startedAt: new Date(Date.now() - 300_000).toISOString(),
+          queueDepth: 0,
+          sessionTitle: session.title,
+          provider: session.provider,
+          model: PROVIDER_MODELS[session.provider],
+        };
+      }),
+    })),
+  );
+
+  /** The server's Inbox, once a refresh in progress lists every live session. */
+  const completeInbox = async (): Promise<Json> => {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const response = await fetch(`${base}/api/inbox`, {
+        headers: { "X-Yep-Anywhere": "true" },
+      });
+      const text = toDisplay(await response.text());
+      if ([...live.keys()].every((id) => text.includes(id)))
+        return JSON.parse(text) as Json;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    throw new Error("The Inbox never listed every live session");
+  };
+
+  if (extra === "fleet") {
+    // The fleet routes answer only an owner who signed in.
+    await page.route(/\/api\/auth\/status(?:\?|$)/, (route) =>
+      answer(route, (body) => ({
+        ...body,
+        enabled: true,
+        authenticated: true,
+        setupRequired: false,
+        disabledByEnv: false,
+      })),
+    );
+    await page.route(
+      /\/api\/fleet\/(?:inbox|events)(?:\?|$)/,
+      async (route) => {
+        const local = byTier(decorate(await completeInbox()) as Json);
+        const snapshot = fleetSnapshot(local, Date.now());
+        if (route.request().url().includes("/fleet/inbox"))
+          return route.fulfill({ json: snapshot });
+        await route.fulfill({
+          contentType: "text/event-stream",
+          body: `event: fleet-snapshot\ndata: ${JSON.stringify({ type: "fleet-snapshot", snapshot })}\n\n`,
+        });
+      },
+    );
+  }
+
+  if (extra === "router") {
+    await page.route(/\/api\/version(?:\?|$)/, (route) =>
+      answer(route, (body) => ({
+        ...body,
+        capabilities: [
+          ...new Set([
+            ...((body.capabilities as string[] | undefined) ?? []),
+            SERVER_CAPABILITIES.agentAuthRouter.name,
+            SERVER_CAPABILITIES.agentAuthRouterRecovery.name,
+            SERVER_CAPABILITIES.agentAuthRouterMulti.name,
+            SERVER_CAPABILITIES.agentAuthRouterDashboard.name,
+          ]),
+        ],
+      })),
+    );
+    await page.route(/\/api\/agent-auth-router\//, (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname.endsWith("/connections/recovery"))
+        return route.fulfill({ json: routerConnections(Date.now()) });
+      if (pathname.endsWith(`/connections/${ROUTER_ID}/dashboard/stream`))
+        return route.fulfill({
+          contentType: "text/event-stream",
+          body: `event: snapshot\ndata: ${JSON.stringify(routerDashboard(Date.now()))}\n\n`,
+        });
+      return route.fallback();
+    });
+  }
+
   await page.route(/\/api\/remote-access\//, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (route.request().method() !== "GET") return route.fallback();
     const json = path.endsWith("/remote-access/config")
       ? {
           enabled: true,
+          configured: true,
+          relayEnabled: true,
           username: RELAY_USER,
-          createdAt: "2026-11-02T10:00:00Z",
         }
       : path.endsWith("/remote-access/relay")
-        ? { relay: { url: RELAY_URL, username: RELAY_USER } }
+        ? { enabled: true, relay: { url: RELAY_URL, username: RELAY_USER } }
         : path.endsWith("/remote-access/relay/status")
           ? { status: "waiting", error: null, reconnectAttempts: 0 }
           : path.endsWith("/remote-access/sessions")
@@ -525,6 +644,25 @@ async function openSession(
     .waitFor({ state: "visible", timeout: 30_000 });
 }
 
+async function openFleetInbox({ page, base }: ShotContext): Promise<void> {
+  await page.goto(`${base}/inbox?scope=fleet`);
+  await page
+    .getByText("Build the passkey settings screen")
+    .first()
+    .waitFor({ timeout: 30_000 });
+}
+
+/** The supervisor's transcript with its worker list open. */
+async function openBossSession(context: ShotContext): Promise<void> {
+  await openSession(context, "supervisor", "Nothing needs you right now");
+  await context.page.getByRole("button", { name: /^Boss of/ }).click();
+  await context.page
+    .getByRole("region", { name: "Boss of" })
+    .getByText(SESSIONS.exportReview.title)
+    .first()
+    .waitFor();
+}
+
 const shots: Shot[] = [
   {
     name: "desktop",
@@ -554,7 +692,7 @@ const shots: Shot[] = [
       );
       // Start the pane at the Remote Access section itself.
       await page
-        .getByText("Access your yepanywhere server from anywhere")
+        .getByText("Connect securely to your server")
         .first()
         .evaluate((element) => {
           const heading = element.previousElementSibling ?? element;
@@ -565,6 +703,51 @@ const shots: Shot[] = [
           scroller?.scrollBy(0, -6);
         });
     },
+  },
+  {
+    name: "desktop-fleet-inbox",
+    viewport: DESKTOP,
+    extra: "fleet",
+    run: openFleetInbox,
+  },
+  {
+    name: "desktop-agent-coordination",
+    viewport: DESKTOP,
+    run: async (context) => {
+      // Open the boss's sidebar folder too, so both views of its roster show.
+      await context.page.addInitScript(
+        (boss) =>
+          localStorage.setItem(
+            "yep-anywhere-sidebar-section-expansion",
+            JSON.stringify({ collapsedGroups: [`under-boss:${boss}`] }),
+          ),
+        SESSIONS.supervisor.id,
+      );
+      await openBossSession(context);
+    },
+  },
+  {
+    name: "desktop-account-quota",
+    viewport: DESKTOP,
+    extra: "router",
+    run: async ({ page, base }) => {
+      await page.goto(`${base}/routers`);
+      await page
+        .getByText("alex@example.com")
+        .first()
+        .waitFor({ timeout: 30_000 });
+    },
+  },
+  {
+    name: "mobile-fleet-inbox",
+    viewport: PHONE,
+    extra: "fleet",
+    run: openFleetInbox,
+  },
+  {
+    name: "mobile-agent-coordination",
+    viewport: PHONE,
+    run: openBossSession,
   },
   {
     name: "mobile-approve-edit",
@@ -697,6 +880,33 @@ function hasPngquant(): boolean {
   return !spawnSync("pngquant", ["--version"], { stdio: "ignore" }).error;
 }
 
+/**
+ * Runs in the page. The brand wordmark's stack starts with macOS and Windows
+ * serifs, and Linux draws the model glyphs (such as Opus's half circle) at a
+ * fraction of their size. Where the host has the free equivalents, use them;
+ * elsewhere `local()` matches nothing and the app's own stacks apply.
+ */
+function substituteFonts(): void {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(`
+    @font-face {
+      font-family: "Palatino Linotype";
+      font-weight: 400 700;
+      src: local("P052 Bold"), local("P052-Bold");
+    }
+    ${[400, 500, 700]
+      .map(
+        (weight) => `@font-face {
+      font-family: "YA Inter";
+      font-weight: ${weight};
+      src: local("DejaVu Sans");
+      unicode-range: U+25A0-25FF;
+    }`,
+      )
+      .join("\n")}`);
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+}
+
 async function capture(
   browser: Browser,
   server: YaServerProcess,
@@ -724,7 +934,12 @@ async function capture(
       localStorage.setItem("yep-anywhere-theme", "dark");
       // Show every tool row rather than the collapsed activity summary.
       localStorage.setItem("yep-anywhere-conversation-view-enabled", "false");
+      // The app's bundled fonts, so captures do not depend on the host's.
+      localStorage.setItem("yep-anywhere-output-ui-font", "inter");
+      localStorage.setItem("yep-anywhere-output-prose-font", "inter");
+      localStorage.setItem("yep-anywhere-output-fixed-font", "ibm-plex-mono");
     });
+    await context.addInitScript(substituteFonts);
     const page = await context.newPage();
     const problems: string[] = [];
     page.on("pageerror", (error) =>
@@ -747,6 +962,7 @@ async function capture(
       base: server.baseUrl,
       home,
       projectIdFor,
+      extra: shot.extra,
       leaks,
     });
     try {
@@ -889,8 +1105,10 @@ async function main(): Promise<void> {
       startupDeadline: Date.now() + 60_000,
     });
     console.error(`[marketing] fixture server at ${server.baseUrl}`);
-    // Short user-chosen titles, set through the ordinary rename route.
-    for (const session of Object.values(SESSIONS)) {
+    // Short user-chosen titles and role labels, set through the ordinary rename route.
+    for (const key of Object.keys(SESSIONS) as SessionKey[]) {
+      const session = SESSIONS[key];
+      const labels = SESSION_LABELS[key];
       const response = await fetch(
         `${server.baseUrl}/api/sessions/${session.id}/metadata`,
         {
@@ -899,7 +1117,7 @@ async function main(): Promise<void> {
             "Content-Type": "application/json",
             "X-Yep-Anywhere": "true",
           },
-          body: JSON.stringify({ title: session.title }),
+          body: JSON.stringify({ title: session.title, labels }),
         },
       );
       if (!response.ok)

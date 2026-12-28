@@ -380,11 +380,14 @@ when it is no longer needed.
 - Captures show the real client: a disposable, fixture-backed server with its
   own data directory, HOME and provider stores, fictional Git repositories and
   Claude Code, Codex and Antigravity transcripts. Browser overlays supply only
-  live state the fixture cannot produce (pending approvals, a running session,
-  provider sign-in, a connected relay) and show paths under a fictional home.
+  live state the fixture cannot produce (pending approvals, running sessions, a
+  boss's roster, provider sign-in, a connected relay, paired servers, a
+  connected Agent Auth Router) and show paths under a fictional home.
   Never capture marketing images from a real server or real transcripts.
 - Desktop shots are 1280 x 800 and phone shots 390 x 844, both at device scale
   2 in the dark theme, with onboarding and CLI-update overlays disabled.
+  They use the app's bundled Inter and IBM Plex Mono, so text does not depend
+  on the capture host's fonts.
 - A capture fails, and writes nothing, when the fixture's real temporary path
   reaches the page in an API response or WebSocket frame, or when a stale
   server or update banner is visible.
