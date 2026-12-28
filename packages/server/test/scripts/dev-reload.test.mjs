@@ -1,4 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync } from "node:fs";
 import {
   chmod,
   copyFile,
@@ -14,8 +16,10 @@ import {
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
+import { attachOrStartProviderHost } from "../../../../scripts/attach-or-start-provider-host.mjs";
 import { requestProviderHost } from "../../../../scripts/provider-runtime-discovery.mjs";
 import { readDevRuntimeSource } from "../../../../scripts/dev-runtime-source.mjs";
 import { shutdownTestWrapper } from "./fixtures/wrapper-shutdown.mjs";
@@ -173,6 +177,87 @@ importers:
     );
   }
   return { checkout, entry, baseLock };
+}
+
+// Preloaded into the real host. `crash` dies right after publishing and sending
+// `ready`; `hold` owns the host lock but publishes only once a gate file exists;
+// `mark-exit` records when the host is gone.
+const HOST_FAULT = `
+import { existsSync, writeFileSync, writeSync } from "node:fs";
+import { Server } from "node:net";
+import { join } from "node:path";
+const mode = process.env.YA_TEST_HOST_FAULT;
+const directory = process.env.YA_TEST_HOST_FAULT_DIR;
+if (/provider-runtime-host\\.mjs$/.test(process.argv[1] ?? "")) {
+  if (mode === "crash") {
+    const write = process.stdout.write;
+    process.stdout.write = function (chunk, ...rest) {
+      if (!String(chunk).includes("host listening"))
+        return write.call(this, chunk, ...rest);
+      writeSync(2, "first stderr line".padEnd(9000, ".") + "\\n");
+      writeSync(2, "fixture crash at " + Date.now() + "\\n");
+      process.exit(1);
+    };
+  } else if (mode === "hold") {
+    const listen = Server.prototype.listen;
+    Server.prototype.listen = function (...args) {
+      const timer = setInterval(() => {
+        if (!existsSync(join(directory, "gate"))) return;
+        clearInterval(timer);
+        listen.apply(this, args);
+      }, 25);
+      return this;
+    };
+  } else if (mode === "mark-exit") {
+    process.on("exit", () =>
+      writeFileSync(join(directory, "exit-" + process.pid), ""));
+  }
+}
+`;
+
+async function hostFaultFixture() {
+  const directory = await mkdtemp(
+    join(process.platform === "darwin" ? "/tmp" : tmpdir(), "ya-host-fault-"),
+  );
+  const fault = join(directory, "fault.mjs");
+  await writeFile(fault, HOST_FAULT);
+  const eventsFile = join(directory, "events.jsonl");
+  const runtime = join(directory, "host");
+  const base = await fixturePnpmEnv(join(directory, "bin"));
+  const env = (mode) => ({
+    ...base,
+    NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(fault).href}`,
+    PORT: "3498",
+    YA_TEST_HOST_FAULT: mode,
+    YA_TEST_HOST_FAULT_DIR: directory,
+    YA_TEST_WRAPPER_EVENTS: eventsFile,
+    YEP_PROVIDER_HOST_ENABLED: "true",
+    YEP_PROVIDER_HOST_RUNTIME_DIR: runtime,
+    YEP_PROVIDER_RUNTIME_WORKER_PATH: join(
+      here,
+      "../sdk/providers/fixtures/fake-provider-runtime-worker.mjs",
+    ),
+  });
+  return { directory, env, eventsFile, runtime };
+}
+
+function startScript(name, args, env, ipc = false) {
+  const child = spawn(
+    process.execPath,
+    [join(root, "scripts", name), ...args],
+    {
+      cwd: root,
+      env,
+      stdio: ["ignore", "pipe", "pipe", ...(ipc ? ["ipc"] : [])],
+      windowsHide: true,
+    },
+  );
+  const started = { child, output: "", exited: once(child, "exit") };
+  for (const stream of [child.stdout, child.stderr])
+    stream.on("data", (chunk) => {
+      started.output += chunk;
+    });
+  return started;
 }
 
 async function servedPid(event) {
@@ -597,5 +682,125 @@ describe.skipIf(!["linux", "darwin", "win32"].includes(process.platform))(
         await rm(directory, { recursive: true });
       }
     }, 60_000);
+
+    // Waiting out the status deadline instead takes 10 to 40 seconds.
+    const FAIL_FAST_MS = 3_000;
+
+    it.each(["attach-or-start-provider-host.mjs", "dev.js"])(
+      "%s reports a host that dies right after ready",
+      async (launcher) => {
+        const { directory, env } = await hostFaultFixture();
+        let wrapper;
+        try {
+          let report;
+          let output = "";
+          let failedAt;
+          if (launcher === "dev.js") {
+            wrapper = startScript(
+              launcher,
+              ["--no-frontend-reload"],
+              env("crash"),
+            );
+            await expect
+              .poll(() => wrapper.output, { timeout: 40_000, interval: 20 })
+              .toContain("[Startup]");
+            failedAt = Date.now();
+            expect((await wrapper.exited)[0]).toBe(1);
+            output = wrapper.output;
+            report = output.slice(output.indexOf("[Startup]"));
+          } else {
+            const result = await attachOrStartProviderHost({
+              env: env("crash"),
+            });
+            failedAt = Date.now();
+            expect(result.state).toBe("failed");
+            report = result.error;
+          }
+          expect(report).toContain(
+            "host exited during startup (code=1, signal=null)",
+          );
+          // Elsewhere the host writes straight to the launcher's own stderr.
+          if (isWindows) {
+            expect(report).toContain("fixture crash at");
+            expect(report).not.toContain("first stderr line");
+          }
+          const crashedAt = /fixture crash at (\d+)/.exec(report + output)?.[1];
+          if (crashedAt)
+            expect(failedAt - Number(crashedAt)).toBeLessThan(FAIL_FAST_MS);
+        } finally {
+          if (wrapper?.child.exitCode === null) wrapper.child.kill("SIGKILL");
+          await wrapper?.exited;
+          await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+        }
+      },
+      60_000,
+    );
+
+    it("attaches to a concurrent winner that publishes after our own host lost", async () => {
+      const { directory, env, eventsFile, runtime } = await hostFaultFixture();
+      const winner = startScript(
+        "provider-runtime-host.mjs",
+        ["--headless"],
+        env("hold"),
+        isWindows,
+      );
+      let wrapper;
+      try {
+        await expect
+          .poll(() => existsSync(join(runtime, "host.lock")), {
+            timeout: 30_000,
+          })
+          .toBe(true);
+        wrapper = startScript(
+          "dev.js",
+          ["--no-frontend-reload"],
+          env("mark-exit"),
+        );
+        const attaching = attachOrStartProviderHost({ env: env("mark-exit") });
+        await expect
+          .poll(
+            async () =>
+              (await readdir(directory)).filter((name) =>
+                name.startsWith("exit-"),
+              ).length,
+            { timeout: 30_000 },
+          )
+          .toBe(2);
+        // Both launchers see their own host gone while nothing is published.
+        expect(
+          await Promise.race([attaching, sleep(500, "still waiting")]),
+        ).toBe("still waiting");
+        await writeFile(join(directory, "gate"), "");
+        expect(await attaching).toMatchObject({
+          state: "attached",
+          discovery: { descriptor: { owner: { pid: winner.child.pid } } },
+        });
+        await expect
+          .poll(async () => (await readEvents(eventsFile)).length, {
+            timeout: 30_000,
+          })
+          .toBe(2);
+        expect(wrapper.output).toContain("Attached after a concurrent start");
+        await stopFixtureWrapper(wrapper.child, eventsFile);
+        await wrapper.exited;
+        expect(winner.child.exitCode).toBeNull();
+      } catch (error) {
+        throw new Error(
+          `${error.message}\nwinner: ${winner.output}\nwrapper: ${wrapper?.output}`,
+          { cause: error },
+        );
+      } finally {
+        if (wrapper?.child.exitCode === null) wrapper.child.kill("SIGKILL");
+        await wrapper?.exited;
+        if (winner.child.exitCode === null) {
+          // Windows signals terminate a host before it can clean up.
+          if (isWindows)
+            winner.child.send({ type: "shutdown", reason: "test stop" });
+          else winner.child.kill("SIGTERM");
+        }
+        await winner.exited;
+        await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+      }
+    }, 90_000);
   },
 );

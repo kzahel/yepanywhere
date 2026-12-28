@@ -64,6 +64,8 @@ const LIVE_PROVIDER_HOST_FILE_MODE =
 const HOME_PROVIDER_HOST_DIRECTORY = join(".yep-anywhere", "provider-host");
 const LINUX_BOOT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const LINUX_PID_NAMESPACE = /^pid:\[\d+\]$/;
+// A cold Windows host compiles its Job helper before it publishes itself.
+const HOST_START_TIMEOUT_MS = isWindows ? 20_000 : 5_000;
 const MAX_STATUS_RESPONSE_BYTES = 64 * 1024;
 const TERM_GRACE_MS = 1_500;
 const KILL_VERIFY_MS = 1_000;
@@ -1458,6 +1460,105 @@ async function discoverWindowsProviderHost(paths, expectedIdentity, timeoutMs) {
     };
   }
   return adoptProviderHost(paths, descriptor, expectedIdentity, timeoutMs);
+}
+
+/**
+ * Whether a live process other than `pid` holds the host lock or published the
+ * descriptor. This only decides whether waiting can help, never adoption.
+ */
+function anotherHostAlive(paths, pid) {
+  return [paths.lockPath, paths.descriptorPath].some((path) => {
+    try {
+      const record = JSON.parse(readFileSync(path, "utf8"));
+      const owner = parseIdentity(record.owner ?? record, "record");
+      return owner.pid !== pid && process.kill(owner.pid, 0);
+    } catch (error) {
+      // The file or the process exists but is out of reach.
+      return error?.code === "EPERM" || error?.code === "EBUSY";
+    }
+  });
+}
+
+/** Nothing is published to trust yet, so one check of the directory holds. */
+function awaitWindowsDescriptor({ runtimeDir }) {
+  try {
+    if (existsSync(runtimeDir)) assertPrivateWindowsStorage(runtimeDir);
+    return { state: "absent" };
+  } catch (error) {
+    return { state: "ownership-unknown", error: errorMessage(error) };
+  }
+}
+
+/**
+ * Wait for an available host. Pass `host` right after spawning one: its exit
+ * ends the wait, with its status and last stderr as the error, unless another
+ * live process may still publish a host.
+ * @param {NonNullable<ReturnType<typeof resolveProviderHostPaths>>} paths
+ * @param {{ expectedIdentity?: { sourceIdentity: Record<string, unknown>, buildIdentity: string }, host?: import("node:child_process").ChildProcess }} options
+ */
+export async function waitForProviderHost(paths, { expectedIdentity, host }) {
+  // A launcher's own slow start gets a second window.
+  const deadline = Date.now() + HOST_START_TIMEOUT_MS * (host ? 2 : 1);
+  // Each Windows probe of a published host starts PowerShell synchronously.
+  let pauseMs = isWindows ? 100 : 50;
+  let wake = () => {};
+  const pause = (ms) =>
+    new Promise((resolvePause) => {
+      const timer = setTimeout(resolvePause, ms);
+      wake = () => resolvePause(clearTimeout(timer));
+    });
+  let exit;
+  let stderr = Buffer.alloc(0);
+  const keepStderr = (chunk) => {
+    stderr = Buffer.concat([stderr, chunk]).subarray(-8 * 1024);
+  };
+  host?.stderr?.on("data", keepStderr);
+  host?.once("exit", (code, signal) => {
+    exit = `host exited during startup (code=${code}, signal=${signal})`;
+    wake();
+  });
+  host?.on("error", (error) => {
+    if (!host.pid) exit = `host failed to start: ${errorMessage(error)}`;
+  });
+  /** @type {Awaited<ReturnType<typeof discoverProviderHost>>} */
+  let discovery = { state: "absent" };
+  let goneVersion;
+  let retried = !host;
+  while (!exit || anotherHostAlive(paths, host.pid)) {
+    const exitBefore = exit;
+    const version =
+      isWindows &&
+      retryWindowsFileContention(() =>
+        lstatSync(paths.descriptorPath, { throwIfNoEntry: false }),
+      )?.mtimeMs;
+    if (isWindows && !version) discovery = awaitWindowsDescriptor(paths);
+    // A Windows owner proven gone stays gone until its descriptor is replaced.
+    else if (!version || version !== goneVersion)
+      discovery = await discoverProviderHost(paths, { expectedIdentity });
+    goneVersion = discovery.state === "unresponsive" && version;
+    if (discovery.state === "available") {
+      if (!exit || discovery.descriptor.owner.pid !== host.pid) break;
+      discovery = { ...discovery, state: "unresponsive" };
+    } else if (!/^(absent|unresponsive(-live)?)$/.test(discovery.state)) {
+      if (retried) break;
+      retried = true;
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    if (exit === exitBefore) await pause(Math.min(pauseMs, remaining));
+    if (isWindows) pauseMs = Math.min(pauseMs * 2, 500);
+  }
+  if (exit && discovery.state !== "available") {
+    // Exit can precede the last output still in the pipe.
+    if (host.stderr && !host.stderr.closed) {
+      host.stderr.once("close", () => wake());
+      await pause(250);
+    }
+    const tail = stderr.toString("utf8").trim();
+    discovery.error = tail ? `${exit}\nRecent host stderr:\n${tail}` : exit;
+  }
+  host?.stderr?.off("data", keepStderr);
+  return discovery;
 }
 
 /** Reap a gone host's workers without ever signaling a process by PID. */

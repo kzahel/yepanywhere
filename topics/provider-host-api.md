@@ -504,6 +504,19 @@ available during the second bounded discovery window. A different process's
 compatible host is classified as attached; that distinction preserves the
 macOS launcher lease through a slow startup.
 
+Both launchers (`scripts/dev.js` and attach-or-start) follow the host they
+spawned until it is adopted, including after it reports ready. If it exits
+first, startup fails at once with its exit code and signal and, on Windows, the
+last 8 KiB of its stderr. Other platforms inherit the launcher's stderr. The
+exception is a concurrent start: while another live process holds the host lock
+or owns the descriptor, the launcher keeps waiting to attach to that host.
+
+While a Windows launcher waits, it checks a runtime directory's access rules
+once and probes again only when `host.json` appears or changes, at intervals
+growing to 500 ms. Adoption always reads the directory, descriptor and token
+access rules again. A verified live owner that has not answered is probed again
+at the same interval.
+
 Replacing a nonresponsive host may interrupt active provider turns and reports
 that outcome. Endpoint absence alone never authorizes killing an unverified
 process.

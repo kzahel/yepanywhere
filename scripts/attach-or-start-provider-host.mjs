@@ -9,6 +9,7 @@ import {
   finishLegacyProviderHostMigration,
   recoverProviderHost,
   resolveProviderHostPaths,
+  waitForProviderHost,
 } from "./provider-runtime-discovery.mjs";
 import { providerHostCapability } from "./provider-process-identity.mjs";
 import { resolveProviderRuntimeWorkerPath } from "./provider-runtime-host.mjs";
@@ -18,10 +19,6 @@ const rootDir = join(scriptDir, "..");
 const hostEntrypoint = join(scriptDir, "provider-runtime-host.mjs");
 const devEntrypoint = join(scriptDir, "dev.js");
 
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function expectedIdentity(projectRoot, env) {
   return createProviderHostSourceIdentity({
     projectRoot,
@@ -30,30 +27,6 @@ function expectedIdentity(projectRoot, env) {
     workerPath: resolveProviderRuntimeWorkerPath(env),
     env,
   });
-}
-
-// A cold Windows host compiles its Job helper before it publishes itself.
-const HOST_START_TIMEOUT_MS = process.platform === "win32" ? 20_000 : 5_000;
-
-async function waitForAvailable(
-  paths,
-  identity,
-  timeoutMs = HOST_START_TIMEOUT_MS,
-) {
-  const deadline = Date.now() + timeoutMs;
-  let discovery = await discoverProviderHost(paths, {
-    expectedIdentity: identity,
-  });
-  while (
-    ["absent", "unresponsive", "unresponsive-live"].includes(discovery.state) &&
-    Date.now() < deadline
-  ) {
-    await delay(50);
-    discovery = await discoverProviderHost(paths, {
-      expectedIdentity: identity,
-    });
-  }
-  return discovery;
 }
 
 /**
@@ -149,38 +122,27 @@ export async function attachOrStartProviderHost({
       source?.unref?.();
     }
   }
-  host.on("error", () => {}); // Report bounded discovery failure below.
   host.unref();
   host.channel?.unref();
 
-  discovery = await waitForAvailable(paths, identity);
-  if (discovery.state === "available") {
+  discovery = await waitForProviderHost(paths, {
+    expectedIdentity: identity,
+    host,
+  });
+  if (discovery.state !== "available") {
     return {
-      state:
-        discovery.descriptor.owner.pid === host.pid ? "started" : "attached",
+      state: "failed",
       paths,
       discovery,
+      error: `Provider runtime host did not become usable (${discovery.state})${
+        discovery.error ? `: ${discovery.error}` : ""
+      }`,
     };
   }
-
-  const concurrent = await waitForAvailable(paths, identity);
-  if (concurrent.state === "available") {
-    return {
-      // The first discovery window can expire while our own host is still
-      // booting. Its later arrival keeps this launcher's IPC lease.
-      state:
-        concurrent.descriptor.owner.pid === host.pid ? "started" : "attached",
-      paths,
-      discovery: concurrent,
-    };
-  }
-
   return {
-    state: "failed",
+    // Our own host keeps this launcher's IPC lease however slowly it started.
+    state: discovery.descriptor.owner.pid === host.pid ? "started" : "attached",
     paths,
     discovery,
-    error: `Provider runtime host did not become usable (${discovery.state}${
-      discovery.error ? `: ${discovery.error}` : ""
-    })`,
   };
 }

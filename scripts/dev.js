@@ -34,6 +34,7 @@ import {
   recoverProviderHost,
   resolveProviderHostPaths,
   stopRollingProviderHosts,
+  waitForProviderHost,
 } from "./provider-runtime-discovery.mjs";
 import {
   isOwnedProcessGroupAlive,
@@ -57,7 +58,6 @@ import {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = join(__dirname, "..");
 const isWindows = process.platform === "win32";
-const providerHostStartupMs = isWindows ? 20_000 : 5_000;
 const windowsBackendStopMs = 15_000;
 const pnpmBin = isWindows ? "pnpm.cmd" : "pnpm";
 
@@ -547,21 +547,6 @@ function discoverCompatibleProviderHost(options) {
   });
 }
 
-async function waitForProviderHost(timeoutMs = providerHostStartupMs) {
-  const deadline = Date.now() + timeoutMs;
-  let discovery = await discoverCompatibleProviderHost();
-  while (
-    (discovery.state === "absent" ||
-      discovery.state === "unresponsive" ||
-      discovery.state === "unresponsive-live") &&
-    Date.now() < deadline
-  ) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    discovery = await discoverCompatibleProviderHost();
-  }
-  return discovery;
-}
-
 async function startProviderRuntimeHost() {
   if (!providerHostPaths) return;
   let discovery = await discoverCompatibleProviderHost();
@@ -628,65 +613,23 @@ async function startProviderRuntimeHost() {
   }
   providerRuntimeHostChild = host;
 
-  try {
-    await new Promise((resolve, reject) => {
-      let settled = false;
-      const finish = (fn) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        host.off("message", onMessage);
-        host.off("error", onError);
-        host.off("exit", onExitBeforeReady);
-        fn();
-      };
-      const onMessage = (message) => {
-        if (message?.type === "ready") finish(resolve);
-      };
-      const onError = (error) => finish(() => reject(error));
-      const onExitBeforeReady = (code, signal) =>
-        finish(() =>
-          reject(
-            new Error(
-              `Provider runtime host exited before ready (code=${code}, signal=${signal})`,
-            ),
-          ),
-        );
-      const timeout = setTimeout(
-        () =>
-          finish(() =>
-            reject(new Error("Provider runtime host startup timed out")),
-          ),
-        providerHostStartupMs,
-      );
-      host.on("message", onMessage);
-      host.once("error", onError);
-      host.once("exit", onExitBeforeReady);
-    });
-  } catch (error) {
-    if (!host.pid && providerRuntimeHostChild === host)
-      providerRuntimeHostChild = null;
-    const concurrentHost = await waitForProviderHost();
-    if (concurrentHost.state === "available") {
-      if (concurrentHost.descriptor.owner.pid === host.pid) {
-        ownProviderRuntimeHost(host, concurrentHost);
-      } else {
-        if (providerRuntimeHostChild === host) providerRuntimeHostChild = null;
-        configureProviderHostEnvironment(concurrentHost);
-        console.log("[ProviderRuntimeHost] Attached after a concurrent start");
-      }
-      return;
-    }
-    throw error;
-  }
-
-  discovery = await waitForProviderHost();
+  discovery = await waitForProviderHost(providerHostPaths, {
+    expectedIdentity: expectedProviderHostIdentity,
+    host,
+  });
+  if (!host.pid) providerRuntimeHostChild = null;
   if (discovery.state !== "available") {
     throw new Error(
       `Provider runtime host did not publish a usable descriptor (${discovery.state})${discovery.error ? `: ${discovery.error}` : ""}`,
     );
   }
-  ownProviderRuntimeHost(host, discovery);
+  if (discovery.descriptor.owner.pid === host.pid) {
+    ownProviderRuntimeHost(host, discovery);
+    return;
+  }
+  providerRuntimeHostChild = null;
+  configureProviderHostEnvironment(discovery);
+  console.log("[ProviderRuntimeHost] Attached after a concurrent start");
 }
 
 function ownProviderRuntimeHost(host, discovery) {
@@ -727,7 +670,9 @@ function ownProviderRuntimeHost(host, discovery) {
  */
 async function replaceUnresponsiveProviderRuntimeHost() {
   if (!providerHostPaths) return;
-  const discovery = await waitForProviderHost();
+  const discovery = await waitForProviderHost(providerHostPaths, {
+    expectedIdentity: expectedProviderHostIdentity,
+  });
   if (discovery.state !== "absent" && discovery.state !== "unresponsive") {
     return;
   }
