@@ -234,8 +234,7 @@ export const features = [
     status: "stable",
     docsPath: "/docs/sessions-and-approvals",
     providers: ["claude", "codex", "antigravity", "grok", "pi"],
-    availability:
-      "pi steering ships in upcoming 0.15.2 / source.",
+    availability: "pi steering ships in upcoming 0.15.2 / source.",
     featured: true,
     sourceRefs: [
       "topics/message-control-steer-queue-btw-later-interrupt.md",
@@ -281,10 +280,7 @@ export const features = [
     docsPath: "/docs/multi-server-and-agent-api",
     availability:
       "Alpha; HTTP v0 API and ya-v0 schedule CLI only (no web UI and no event triggers). Ships in upcoming 0.15.2 / source.",
-    sourceRefs: [
-      "topics/http-api-v0.md",
-      "packages/server/src/schedules",
-    ],
+    sourceRefs: ["topics/http-api-v0.md", "packages/server/src/schedules"],
   },
   {
     id: "server-connections-agent-api",

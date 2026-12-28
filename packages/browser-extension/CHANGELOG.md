@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## [0.1.8] - 2026-12-28
+
+- Refresh the bundled client for Yep Anywhere 0.16.0, including Fleet Inbox,
+  session labels and visibility filters, Grouped Inbox, Project Boss, linked
+  Git worktree switching, the `/routers` quota dashboard, and Direct-only
+  Remote Access on supporting servers.
+- Improve session navigation speed with condensed detail reads and cancelled
+  abandoned relay requests, and include updated security/dependency fixes.
+- Preserve the existing store identity, install permissions, and saved-host
+  login.
+
 ## [0.1.7] - 2026-12-04
 
 - Look up related sessions by Slack conversation or thread in the side panel.

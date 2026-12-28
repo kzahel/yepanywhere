@@ -1,1 +1,1 @@
-Yep Anywhere is now on Google Play for everyone. Connect to your own Yep Anywhere server to follow agent sessions, answer approval requests and send messages from your phone. This release also includes the latest web interface, with DuckDB table browsing in file previews.
+Updated bundled Yep Anywhere 0.16.0 web interface: Fleet Inbox across paired servers, session labels and visibility filters, Grouped Inbox, Project Boss coordination, linked Git worktree switching, the /routers quota dashboard, and faster session loading over relay connections.

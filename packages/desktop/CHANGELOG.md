@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-28
+
+### Added
+- Bundle Yep Anywhere 0.16.0: Fleet Inbox across paired servers, Project Boss
+  coordination, session labels and visibility filters, Grouped Inbox, alpha v0
+  schedules and CLI coordination, multiple Agent Auth Routers with the
+  `/routers` quota dashboard, linked Git worktree support, Direct-only Remote
+  Access, Antigravity on Windows, and `pi` / `CodexOSS` approval and steering
+  controls.
+- Let users on the published 0.17.x Latest builds switch to Stable and update
+  through the signed updater.
+
+### Changed
+- Update bundled providers (Claude Agent SDK 0.3.357, Codex 0.180.0, pi 1.11.0,
+  Grok 1.0.106), desktop/client Vite dependencies, and Windows provider-host
+  reliability.
+
+### Removed
+- Remove the legacy Gemini CLI provider, including read-only viewing of past
+  sessions; use Antigravity for Gemini models.
+
 ## [0.16.0] - 2026-12-04
 
 ### Changed

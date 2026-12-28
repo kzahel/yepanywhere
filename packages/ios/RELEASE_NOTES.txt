@@ -1,1 +1,1 @@
-Hosts and tabs have a new look. Open another tab on the current host or on a different host from Tabs, switch hosts from the host menu, and manage saved hosts, notifications and sign-in from a dedicated Hosts screen.
+Updated bundled Yep Anywhere 0.16.0 web interface with Fleet Inbox across paired servers, session labels and visibility filters, Grouped Inbox, Project Boss coordination, linked Git worktree switching, the /routers quota dashboard, and faster session loading, alongside refined host and tab management.

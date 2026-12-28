@@ -7,9 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-28
+
 ### Added
-- Continue a session whose Git worktree was deleted by handing it off to its
-  main project, from the failed message's notice or the session menu.
+- **Fleet Inbox:** monitor this server and its paired servers from one `Local | Fleet`
+  Inbox view, with host load/connection pills, inline Allow/Deny tool approvals,
+  and stale-row indicators when a peer disconnects.
+- **Project Boss:** designate a coordinator session (`/boss` or session menu)
+  that tracks linked worker sessions across projects with batched progress and
+  approval wake-ups (`[YA-ASK]` / `[YA-DONE]`).
+- **Session labels, Inbox visibility, and Grouped Inbox:** tag sessions with up
+  to 16 labels, filter by label, control per-session visibility (`default`,
+  `active-only`, `attention-only`) with a **Show hidden** toggle, nest worker
+  sessions under their parent in Grouped view, and run multi-select bulk actions
+  (mark read, star, archive) with Undo.
+- **HTTP v0 Agent API & `ya-v0` CLI (alpha):** resume stopped sessions, follow
+  session state and Inbox snapshots without polling transcripts, launch inside
+  existing linked Git worktrees (`--worktree`), update session metadata/labels,
+  switch router accounts, launch direct-only providers (`pi`, Grok, OpenCode,
+  Claude Gateway, CodexOSS), pass short model names, inspect subscription usage
+  (`ya-v0 usage`), schedule one-shot or cron runs (`ya-v0 schedule`), and
+  bootstrap agents with `ya-v0` discovery.
+- **Agent Auth Router updates:** connect multiple routers per server, monitor
+  pool quotas and weekly pace on the standalone `/routers` dashboard, switch
+  routed Antigravity sessions between router accounts, and use hosted routers
+  on Windows.
+- **Linked Git worktrees:** file worktree sessions under their main project with
+  a worktree badge, switch worktrees in Source Control, recognize WSL worktrees
+  on Windows, and continue a session whose Git worktree was deleted by handing
+  it off to its main project.
+- **Direct-only Remote Access:** connect over SRP and end-to-end encryption
+  without a relay when using direct LAN, VPN, or Tailscale routes.
+- **Provider controls & expansion:** add Antigravity discovery and teardown on
+  Windows, add permission modes, approval bridging, steering, and Machine
+  Control eligibility for `pi`, add permission modes and steering for
+  `CodexOSS`, add API key and vision overrides for `Claude Gateway`, and expand
+  opt-in Agent API eligibility to Antigravity and `pi` across permission modes.
+- **Sharing, media, and composer shortcuts:** include chosen linked workers and
+  subagents in public shares, enable an opt-in Media Gallery, and use
+  `/new-task` and `/clear <prompt>` to start fresh tasks cleanly.
+
+### Changed
+- Update the bundled Claude Agent SDK to 0.3.357 (Claude Code 2.1.357) and
+  refresh compatibility for Codex (0.180.0), pi (1.11.0), and Grok (1.0.106).
+- Condense session detail payloads and cancel abandoned relay requests to speed
+  up navigation on large transcripts.
+- Upgrade Vite and workspace dependencies for published security advisories.
 
 ### Fixed
 - Keep forks, clones and restarts of a session created in a Git worktree in
@@ -18,6 +61,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Clone a session that was moved to another project in that project's folder.
 - Stop serving files from a Git worktree hidden as its own project through
   absolute file links.
+- Improve Windows host reliability with detached workers surviving dev reloads,
+  strict ACL enforcement through a single .NET worker, and increased cold Job
+  helper startup budget.
+- Fix Linux sandbox `/tmp` handling and session/relay recovery edge cases.
 
 ### Removed
 - Remove the legacy Gemini CLI provider, including read-only viewing of its

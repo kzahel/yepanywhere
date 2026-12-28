@@ -282,7 +282,8 @@ step("Generate package.json for npm", () => {
   const npmPackageJson: Record<string, unknown> = {
     name: "yepanywhere",
     version: NPM_VERSION,
-    description: "A mobile-first supervisor for Claude Code agents",
+    description:
+      "Multi-provider remote supervisor for coding agents (Claude Code, Codex, Antigravity, pi, OpenCode, and Grok).",
     type: "module",
     bin: {
       yepanywhere: "./dist/cli.js",
@@ -306,7 +307,16 @@ step("Generate package.json for npm", () => {
     bugs: {
       url: "https://github.com/kzahel/yepanywhere/issues",
     },
-    keywords: ["claude", "ai", "agent", "supervisor", "mobile"],
+    keywords: [
+      "claude",
+      "codex",
+      "antigravity",
+      "ai",
+      "agent",
+      "supervisor",
+      "remote",
+      "mobile",
+    ],
     license: "MIT",
     engines: {
       node: rootPackageJson.engines.node,
