@@ -12,6 +12,7 @@ export interface ApiReadInput {
   pendingRequestId?: string;
   inputId?: string;
   scheduleId?: string;
+  waitId?: string;
   http?: ApiHttpRequest;
   unknownRoute?: boolean;
   body?: unknown;
@@ -26,6 +27,7 @@ export interface ApiReadInput {
       relatedCursor?: string;
       relatedDirection?: string;
       relatedType?: string;
+      status?: string;
     };
   signal?: AbortSignal;
   /** Established by a trusted launch authenticator, never a request field. */

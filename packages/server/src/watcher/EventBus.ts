@@ -218,6 +218,16 @@ interface SessionQueuePersistenceChangedEvent {
   timestamp: string;
 }
 
+/**
+ * A session's registered waits on external work changed. No session row shows
+ * them; v0 reads count them per request.
+ */
+interface SessionWaitsChangedEvent {
+  type: "session-waits-changed";
+  sessionId: string;
+  timestamp: string;
+}
+
 /** Event emitted when session metadata changes (title, archived, starred) */
 export interface SessionMetadataChangedEvent {
   /** Committed startup state; absence leaves the existing status unchanged. */
@@ -414,6 +424,7 @@ export type BusEvent =
   | ProjectCaptionsChangedEvent
   | ProjectsChangedEvent
   | SessionMetadataChangedEvent
+  | SessionWaitsChangedEvent
   | SessionAbortedEvent
   | SessionStopRequestedEvent
   | SessionForkedEvent

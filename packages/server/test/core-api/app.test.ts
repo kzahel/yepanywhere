@@ -367,8 +367,10 @@ it("creates and patches session labels and visibility through the production HTT
   const dataDir = await mkdtemp(join(tmpdir(), "ya-session-labels-api-"));
   const bus = new EventBus();
   const changes: SessionMetadataChangedEvent[] = [];
+  const waitChanges: { sessionId: string }[] = [];
   const unsubscribe = bus.subscribe((event) => {
     if (event.type === "session-metadata-changed") changes.push(event);
+    if (event.type === "session-waits-changed") waitChanges.push(event);
   });
   let instance: AppResult | undefined;
   try {
@@ -538,6 +540,30 @@ it("creates and patches session labels and visibility through the production HTT
     expect((await patch({ title: "Updated" })).status).toBe(200);
     expect(changes.at(-1)?.labels).toBeUndefined();
     expect(changes.at(-1)?.inboxVisibility).toBeUndefined();
+
+    // Waits come from the profile's own store and announce themselves.
+    const command = apiCommand({
+      requestId: "production-wait",
+      source: "agentctl",
+      label: "Nightly run",
+    });
+    const wait = await app.request(`${sessions}/${sessionId}/waits`, {
+      ...command,
+      method: "POST",
+      headers: { ...command.headers, "X-Yep-Anywhere": "true" },
+    });
+    expect(wait.status, await wait.clone().text()).toBe(202);
+    expect(waitChanges).toMatchObject([{ sessionId }]);
+    expect(await readDetail()).toMatchObject({
+      pendingWaitCount: 1,
+      pendingWaits: [{ label: "Nightly run" }],
+    });
+    expect(await (await app.request(sessions)).json()).toMatchObject({
+      items: [{ id: sessionId, pendingWaitCount: 1 }],
+    });
+    expect(
+      await (await app.request(`${server}/capabilities`)).json(),
+    ).toMatchObject({ sessionWaits: true });
   } finally {
     unsubscribe();
     await instance?.disposeSessionReaders();

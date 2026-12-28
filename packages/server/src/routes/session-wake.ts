@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import { z } from "zod";
+import { waitIdSchema } from "../core-api/command-contracts.js";
 import {
   SESSION_WAKE_TEXT_MAX_CHARS,
   type SessionWakeService,
@@ -9,7 +11,15 @@ import {
 } from "./limited-json-body.js";
 
 const OPTIONAL_FIELD_MAX_CHARS = 200;
-const SESSION_WAKE_BODY_MAX_BYTES = 8 * 1024;
+// Holds the longest text, wait ids and outcome even as \uXXXX escapes.
+const SESSION_WAKE_BODY_MAX_BYTES = 20 * 1024;
+
+/** Other fields belong to the wake itself and are checked on their own. */
+const waitFields = z.object({
+  resolvesWaitIds: z.array(waitIdSchema).min(1).max(16).optional(),
+  waitStatus: z.enum(["completed", "failed", "cancelled"]).optional(),
+  waitOutcome: z.string().max(500).optional(),
+});
 
 export function createSessionWakeRoutes(service: SessionWakeService): Hono {
   const routes = new Hono();
@@ -61,11 +71,30 @@ export function createSessionWakeRoutes(service: SessionWakeService): Hono {
       return c.json({ error: "source and jobId must be short strings" }, 400);
     }
 
-    const result = await service.accept(sessionId, authorization, {
-      text,
-      ...(source === undefined ? {} : { source }),
-      ...(jobId === undefined ? {} : { jobId }),
-    });
+    const waits = waitFields.safeParse(body);
+    if (!waits.success) {
+      const issue = waits.error.issues[0];
+      return c.json(
+        { error: `Invalid ${issue?.path.join(".")}: ${issue?.message}` },
+        400,
+      );
+    }
+    const { resolvesWaitIds, waitStatus, waitOutcome } = waits.data;
+
+    const result = await service.accept(
+      sessionId,
+      authorization,
+      {
+        text,
+        ...(source === undefined ? {} : { source }),
+        ...(jobId === undefined ? {} : { jobId }),
+      },
+      resolvesWaitIds && {
+        waitIds: resolvesWaitIds,
+        status: waitStatus ?? "completed",
+        outcome: waitOutcome,
+      },
+    );
     if (result.status === 202) return c.json({ accepted: true }, 202);
     return c.json({ error: result.error }, result.status);
   });

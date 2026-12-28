@@ -28,6 +28,7 @@ import type {
 } from "./selection-contracts.js";
 import type { SessionCommands } from "./session-commands.js";
 import type { SessionMetadataPatch } from "./session-metadata-contracts.js";
+import type { SessionWaitApi } from "./session-wait-handlers.js";
 
 /** What a server supplies to the v0 dispatcher; absent members are unavailable. */
 export interface CoreApiSources {
@@ -53,6 +54,8 @@ export interface CoreApiSources {
   commands?: SessionCommands;
   /** Attached by the profile's schedule runtime once it owns the store. */
   schedules?: ScheduleApi;
+  /** Absent once the profile closes its store. */
+  sessionWaits?: SessionWaitApi;
   managementEnabled?: () => boolean;
   updateSessionMetadata?(
     sessionId: string,

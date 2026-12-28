@@ -680,6 +680,7 @@ export function createApp(options: AppOptions): AppResult {
   const sessionWakeService = createSessionWakeService(options, {
     scanner,
     getSupervisor: () => supervisor,
+    settleWaits: (id, waits) => localAgentApi.settleWakeWaits(id, waits),
   });
   const sessionProviderResolutionDeps = () => ({
     signal: sessionReadLifetime.signal,

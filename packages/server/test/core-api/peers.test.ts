@@ -11,6 +11,7 @@ import { SUPERUSER } from "../../src/auth/principal.js";
 import { CoreApi, type CoreApiSources } from "../../src/core-api/service.js";
 import {
   operationIds,
+  operations,
   type ApiLaunchContext,
   type ApiSession,
 } from "../../src/core-api/contracts.js";
@@ -33,6 +34,7 @@ import { PeerApiRouter } from "../../src/peer-api/router.js";
 import { PeerOutboundStore } from "../../src/peer-api/outbound-store.js";
 import { HttpPeerTransport } from "../../src/peer-api/transport.js";
 import { startScheduleRuntime } from "../../src/schedules/runtime.js";
+import { startSessionWaits } from "../../src/core-api/session-wait-runtime.js";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -1195,7 +1197,7 @@ it("forwards schedule operations to an authorized peer within its projects and f
   ).not.toContain("createSchedule");
   const legacyOperations = grant.operations.filter(
     (operation) =>
-      !/schedule/i.test(operation) &&
+      !/schedule|wait/i.test(operation) &&
       operation !== "inbox" &&
       operation !== "followInbox" &&
       operation !== "updateSessionMetadata" &&
@@ -1220,4 +1222,135 @@ it("forwards schedule operations to an authorized peer within its projects and f
   ).toBe(403);
   b.directory.revoke(grant.id);
   expect((await a.app.request("/v0/servers/B/schedules")).status).toBe(401);
+});
+
+it("forwards session waits within the peer's operation and project grants", async () => {
+  const a = fixture("A"),
+    b = fixture("B");
+  const { grant } = connect(a, b);
+  const lifetime = new AbortController();
+  startSessionWaits({
+    database: b.database,
+    sources: b.sources,
+    lifetime: lifetime.signal,
+  });
+  cleanups.push(() => lifetime.abort());
+  const outboundRecords = () =>
+    a.database
+      .prepare("SELECT COUNT(*) AS count FROM peer_api_outbound")
+      .get<{ count: number }>()?.count;
+  for (const operation of ["createWait", "updateWait", "resolveWait"])
+    expect(() => peerGrantOperations([operation])).toThrow(
+      "requires the session operation",
+    );
+  expect(peerGrantOperations(["waits"])).toContain("waits");
+  // Stored grants list operations, and their schema allows this many.
+  expect(
+    peerGrantOperations(
+      operations
+        .filter(({ path }) => path.includes(":serverId"))
+        .map(({ id }) => id),
+    ).length,
+  ).toBeLessThanOrEqual(64);
+
+  const waits = "/v0/servers/B/sessions/parent/waits";
+  const wait = {
+    requestId: "peer-wait-key",
+    waitId: "rpc:a1b2",
+    source: "peer-rpc",
+    label: "Reply from A",
+  };
+  const without = (operation: string) =>
+    b.directory.put({
+      ...grant,
+      operations: grant.operations.filter((id) => id !== operation),
+    });
+  for (const missing of ["createWait", "session"]) {
+    without(missing);
+    expect((await post(a, waits, wait)).status, missing).toBe(403);
+    expect(
+      (await (await a.app.request("/v0/servers/B/access")).json()).operations,
+    ).not.toContain("createWait");
+    // Reading waits needs no session grant.
+    expect((await a.app.request(waits)).status, missing).toBe(200);
+  }
+  without("waits");
+  expect((await a.app.request(waits)).status).toBe(403);
+  b.directory.put(grant);
+
+  const hidden = "/v0/servers/B/sessions/private/waits";
+  for (const response of [
+    await post(a, hidden, wait),
+    await a.app.request(hidden),
+  ]) {
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({
+      error: { code: "session_not_found" },
+    });
+  }
+
+  expect((await post(a, waits, wait)).status).toBe(202);
+  const detail = await (
+    await a.app.request("/v0/servers/B/sessions/parent")
+  ).json();
+  expect(detail).toMatchObject({
+    pendingWaitCount: 1,
+    pendingWaits: [{ waitId: "rpc:a1b2", source: "peer-rpc" }],
+  });
+  const updated = await post(a, `${waits}/rpc%3Aa1b2/update`, {
+    requestId: "peer-update-key",
+    summary: "Running",
+  });
+  expect(await updated.json()).toMatchObject({ summary: "Running" });
+  await post(a, waits, { ...wait, requestId: "peer-wait-two", waitId: "two" });
+  const settled = await post(a, `${waits}/two/resolve`, {
+    requestId: "peer-resolve-two",
+  });
+  expect(settled.status).toBe(202);
+  // No receipt would ever confirm a record of these, so none is kept.
+  expect(outboundRecords()).toBe(0);
+
+  // Reading the session does not read its waits.
+  without("waits");
+  const unwaited = "/v0/servers/B/sessions";
+  const session = await (await a.app.request(`${unwaited}/parent`)).json();
+  expect(session.id).toBe("parent");
+  for (const row of [
+    session,
+    ...(await (await a.app.request(unwaited)).json()).items,
+  ]) {
+    expect(row).not.toHaveProperty("pendingWaitCount");
+    expect(row).not.toHaveProperty("pendingWaits");
+  }
+
+  // The input's own grant is enough to settle what it answers.
+  b.directory.put({
+    ...grant,
+    operations: grant.operations.filter((id) => !/wait/i.test(id)),
+  });
+  expect(
+    (
+      await post(a, `${waits}/rpc%3Aa1b2/resolve`, {
+        requestId: "peer-resolve-key",
+      })
+    ).status,
+  ).toBe(403);
+  const answered = await post(a, "/v0/servers/B/sessions/parent/inputs", {
+    requestId: "peer-answer-key",
+    type: "prompt",
+    text: "Here is the reply",
+    resolvesWaitIds: ["rpc:a1b2"],
+  });
+  const receipt = await answered.json();
+  expect(answered.status).toBe(202);
+  expect(outboundRecords()).toBe(1);
+  b.directory.put(grant);
+  expect(
+    await (await a.app.request(`${waits}?status=resolved`)).json(),
+  ).toMatchObject({
+    items: [
+      { waitId: "rpc:a1b2", resolvedByInputId: receipt.id },
+      { waitId: "two" },
+    ],
+  });
 });

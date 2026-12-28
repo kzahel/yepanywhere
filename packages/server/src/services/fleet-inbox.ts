@@ -17,7 +17,7 @@ import type { CoreApiSources } from "../core-api/sources.js";
 import { runOutsideRequestContext } from "../lib/outsideRequestContext.js";
 import type { OutgoingRoute, PeerAccessManager } from "../peer-api/manager.js";
 import type { SessionRelationshipStore } from "../sessions/SessionRelationshipStore.js";
-import { busEventChangesSessionCollection } from "../sessions/sessionCollectionGeneration.js";
+import { busEventChangesInbox } from "../sessions/sessionCollectionGeneration.js";
 import type { EventBus } from "../watcher/EventBus.js";
 import {
   EIGHT_HOURS_MS,
@@ -139,11 +139,7 @@ export class FleetInboxService {
 
   constructor(private readonly deps: FleetDeps) {
     this.unsubscribeBus = deps.bus?.subscribe((event) => {
-      if (
-        busEventChangesSessionCollection(event) ||
-        event.type === "session-provider-phase-changed"
-      )
-        this.changed();
+      if (busEventChangesInbox(event)) this.changed();
     });
     this.unsubscribe = deps.manager.observeOutgoing((id, route) => {
       if (!id) {
@@ -467,6 +463,8 @@ export class FleetInboxService {
     const parents = localParents(manager.serverId, peers, relationships());
     const local = await readHostInbox(manager.serverId, sources, inbox, {
       additionalParentIds: parents,
+      // The fleet inbox is the operator's own view of this host.
+      waitReader: { caller: SUPERUSER, managementEnabled: () => true },
     });
     const snapshot = mergeInbox(revision, local.inbox, peers);
     if (revision === this.revision && !this.closed)

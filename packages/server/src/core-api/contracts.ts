@@ -47,6 +47,14 @@ import {
   scheduleOperations,
   scheduleRecordSchema,
 } from "./schedule-contracts.js";
+import {
+  pendingWaitCountSchema,
+  waitOperationDocumentation,
+  waitOperations,
+  waitSchema,
+  waitsQuery,
+  waitSummarySchema,
+} from "./session-wait-contracts.js";
 import { z } from "zod";
 import { SESSION_INBOX_VISIBILITIES } from "@yep-anywhere/shared";
 import { backingStoreSchema } from "./backing-store.js";
@@ -62,7 +70,7 @@ import {
   updateSessionMetadataBody,
 } from "./session-metadata-contracts.js";
 
-export const API_REVISION = "2026-12-26.2";
+export const API_REVISION = "2026-12-28.1";
 const paginationQuery = z.object({
   cursor: z
     .string()
@@ -255,6 +263,7 @@ export const sessionSchema = z.object({
     .describe(
       "Observed session state. A reserved v0 creation may report launching in session detail. Other examples include idle, in-turn, waiting-input, background (the turn ended while Antigravity background work or a Codex subagent still runs), compacting (a YA-queued compaction is running) and not-running. Use the conversation to verify a turn has completed.",
     ),
+  pendingWaitCount: pendingWaitCountSchema,
 });
 export type ApiProject = z.infer<typeof projectSchema>;
 export type ApiProvider = z.infer<typeof providerSchema>;
@@ -302,6 +311,13 @@ export const sessionDetailSchema = sessionSchema.extend({
     .optional()
     .describe(
       "Unanswered questions in the session's recent text. Omitted when unknown, as for providers YA does not read them from.",
+    ),
+  pendingWaits: z
+    .array(waitSummarySchema)
+    .max(8)
+    .optional()
+    .describe(
+      "The nearest pending waits, by expectedAt or else expiresAt. waits lists all of them with full detail. Omitted with pendingWaitCount.",
     ),
   backingStore: backingStoreSchema
     .optional()
@@ -374,6 +390,12 @@ const capabilitiesSchema = z.object({
     .boolean()
     .optional()
     .describe("Require true before passing boss=caller to sessions."),
+  sessionWaits: z
+    .literal(true)
+    .optional()
+    .describe(
+      "Require true before registering waits or passing resolvesWaitIds to createInput.",
+    ),
 });
 export const accessSchema = z.object({
   principal: principalSchema,
@@ -621,6 +643,7 @@ export const operations = [
     request: resumeSessionBody,
     response: receiptSchema,
   },
+  ...waitOperations,
   ...scheduleOperations,
 ] as const;
 export type Operation = (typeof operations)[number]["id"];
@@ -770,7 +793,7 @@ export const operationDocumentation: Record<
   createInput: {
     summary: "Queue a prompt or compaction on an active session",
     description:
-      'Requires explicit management authority like createSession. Supply Idempotency-Key and POST strict JSON {type:"prompt",text,attachmentIds?,delivery?} or {type:"compact",instructions?,afterCompaction?,delivery?}. Input enters YA\'s provider-agnostic queue, the same one the composer uses. delivery: deferred (default, next turn boundary, even while background tasks run), patient (waits for the turn and background work holding the session to end, then on Claude Code and Antigravity a short quiet interval; survives restart paused) or steer (prompts only: joins the active turn where supported). Compaction follows the same deferred/patient boundaries. A session with no active turn (state idle or background) receives deferred and steer input at once. Attachments append server-owned file references. Claude Code runs a leading native slash command itself, but only type=compact is tracked as compaction. Compaction is a distinct queue entry: later input waits until it succeeds, and a failure holds later input until the compaction is cancelled. Compact afterCompaction (default stop) states what follows compaction. To compact yourself and continue where providers reports compaction.continuesWithInstructions (Antigravity), queue one deferred compact whose instructions are the continuation, with afterCompaction:"continue", and no separate prompt; elsewhere queue a deferred compact, then the continuation prompt. Then end your turn; compaction starts when your turn ends, even while your background tasks run. Unsupported compaction returns 409 compaction_unsupported; an afterCompaction the harness cannot honour returns 409 compaction_continuation_unsupported naming what to send. Only the incumbent active native owner receives input; stopped sessions return 409 session_not_running. Use resumeSession to resume explicitly. Input does not change the model or mode. The 202 receipt id is also the input id. Follow it: input.status reports queued/released/cancelled/paused, delivery=consumed means the provider consumed the input, and compact receipts report completion compacted/failed/unconfirmed. Prompt completion stays unknown; read the conversation for the reply.',
+      'Requires explicit management authority like createSession. Supply Idempotency-Key and POST strict JSON {type:"prompt",text,attachmentIds?,delivery?} or {type:"compact",instructions?,afterCompaction?,delivery?}. Either also takes resolvesWaitIds, which completes those pending waits on this session once the input is admitted; ids that are unknown or settled are ignored. Input enters YA\'s provider-agnostic queue, the same one the composer uses. delivery: deferred (default, next turn boundary, even while background tasks run), patient (waits for the turn and background work holding the session to end, then on Claude Code and Antigravity a short quiet interval; survives restart paused) or steer (prompts only: joins the active turn where supported). Compaction follows the same deferred/patient boundaries. A session with no active turn (state idle or background) receives deferred and steer input at once. Attachments append server-owned file references. Claude Code runs a leading native slash command itself, but only type=compact is tracked as compaction. Compaction is a distinct queue entry: later input waits until it succeeds, and a failure holds later input until the compaction is cancelled. Compact afterCompaction (default stop) states what follows compaction. To compact yourself and continue where providers reports compaction.continuesWithInstructions (Antigravity), queue one deferred compact whose instructions are the continuation, with afterCompaction:"continue", and no separate prompt; elsewhere queue a deferred compact, then the continuation prompt. Then end your turn; compaction starts when your turn ends, even while your background tasks run. Unsupported compaction returns 409 compaction_unsupported; an afterCompaction the harness cannot honour returns 409 compaction_continuation_unsupported naming what to send. Only the incumbent active native owner receives input; stopped sessions return 409 session_not_running. Use resumeSession to resume explicitly. Input does not change the model or mode. The 202 receipt id is also the input id. Follow it: input.status reports queued/released/cancelled/paused, delivery=consumed means the provider consumed the input, and compact receipts report completion compacted/failed/unconfirmed. Prompt completion stays unknown; read the conversation for the reply.',
     example: "/v0/servers/{serverId}/sessions/{sessionId}/inputs",
   },
   inputs: {
@@ -864,9 +887,10 @@ export const operationDocumentation: Record<
   followSession: {
     summary: "Follow one session state over bounded HTTP",
     description:
-      "Observe canonical YA session detail and state transitions without reading transcript history. Without after, returns current session detail and an s1 cursor. Reissue with after and waitMs 0–4000 (default 4000) to wait for state, queuedInputs, settings, routing or metadata changes; volatile updatedAt-only ticks do not wake the wait. Initial acquisition has a separate four-second deadline; total request lifetime is at most eight seconds. Unchanged waits return changed=false, session=null. Works while state=launching as well as during in-turn, waiting-input, background, compacting, idle and not-running. Session state is an observation, not proof of turn completion; read /conversation to inspect actual output.",
+      "Observe canonical YA session detail and state transitions without reading transcript history. Without after, returns current session detail and an s1 cursor. Reissue with after and waitMs 0–4000 (default 4000) to wait for state, queuedInputs, settings, routing, metadata or registered wait changes; volatile updatedAt-only ticks do not wake the wait. Initial acquisition has a separate four-second deadline; total request lifetime is at most eight seconds. Unchanged waits return changed=false, session=null. Works while state=launching as well as during in-turn, waiting-input, background, compacting, idle and not-running. Session state is an observation, not proof of turn completion; read /conversation to inspect actual output.",
     example: "/v0/servers/{serverId}/sessions/{sessionId}/follow?waitMs=4000",
   },
+  ...waitOperationDocumentation,
   ...scheduleOperationDocumentation,
 };
 
@@ -889,6 +913,7 @@ const operationQueries: Partial<
   selection: selectionQueryFields.shape,
   providerUsage: usageQueryFields.shape,
   followReceipt: receiptFollowQuery.shape,
+  waits: waitsQuery.shape,
   schedules: scheduleOperationQueries.schedules.shape,
   scheduleRuns: scheduleOperationQueries.scheduleRuns.shape,
   followSession: sessionFollowQuery.shape,
@@ -916,6 +941,7 @@ const catalog: ApiCatalog = {
     Receipt: receiptSchema,
     Conversation: conversationSchema,
     BackingStore: backingStoreSchema,
+    SessionWait: waitSchema,
     Schedule: scheduleRecordSchema,
   },
 };

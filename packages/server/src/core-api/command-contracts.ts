@@ -24,6 +24,25 @@ export const requestIdSchema = z
   .describe(
     "Caller-generated unique retry key. Reuse with the identical request after a lost response; a conflicting payload returns 409. Never generate a new key merely to retry an uncertain operation.",
   );
+export const waitIdSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/)
+  .refine(
+    // The id is one encoded path parameter, and paths refuse these segments.
+    (id) => !id.split("/").some((part) => ["", ".", ".."].includes(part)),
+    "A wait id cannot hold an empty, . or .. segment between slashes",
+  )
+  .describe(
+    "1–128 characters from A-Z a-z 0-9 . _ : @ / -, starting with a letter or digit. A segment between slashes cannot be empty, one dot or two dots.",
+  );
+const resolvesWaitIds = z
+  .array(waitIdSchema)
+  .min(1)
+  .max(16)
+  .optional()
+  .describe(
+    "Pending waits on this session to complete once the input is admitted. Unknown or settled ids are ignored. Requires the target's sessionWaits capability.",
+  );
 export const createSessionRequest = z
   .object({
     requestId: requestIdSchema,
@@ -328,6 +347,7 @@ const promptInput = z
       .describe(
         "deferred: YA's regular queue, delivered at the next turn boundary. patient: waits until the turn and any background work holding the session (state background) have ended, then on Claude Code and Antigravity also for a short quiet interval; survives restart paused. steer: joins the active turn where the provider supports steering, otherwise queues after it. A session with no active turn receives deferred and steer input at once, also while its background work runs.",
       ),
+    resolvesWaitIds,
   })
   .strict();
 const compactInput = z
@@ -354,6 +374,7 @@ const compactInput = z
       .describe(
         "When compaction starts, as for a prompt: deferred at the next turn boundary even while background tasks run, patient after verified idle. Later input waits until compaction succeeds; a failure holds it visibly until the compaction is cancelled.",
       ),
+    resolvesWaitIds,
   })
   .strict();
 /** Request body without the header-supplied retry key. */

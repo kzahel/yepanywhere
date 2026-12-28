@@ -91,4 +91,6 @@ export interface InboxItem {
   /** Provider retry/stop state (e.g. rate limited); absent when none or on older servers. */
   providerRuntimeStatus?: InboxProviderRuntimeStatus;
   hasUnread?: boolean;
+  /** Pending registered waits on external work; v0 inbox reads only. */
+  pendingWaitCount?: number;
 }

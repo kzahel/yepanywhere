@@ -1,6 +1,6 @@
 import type { EventBus } from "../watcher/index.js";
 import {
-  busEventChangesSessionCollection,
+  busEventChangesInbox,
   type SessionCollectionGeneration,
 } from "../sessions/sessionCollectionGeneration.js";
 
@@ -26,11 +26,7 @@ export async function waitForInboxChange(
     }
     const timer = setTimeout(finish, waitMs);
     const unsubscribe = bus?.subscribe((event) => {
-      if (
-        busEventChangesSessionCollection(event) ||
-        event.type === "session-provider-phase-changed"
-      )
-        finish();
+      if (busEventChangesInbox(event)) finish();
     });
     signal?.addEventListener("abort", finish, { once: true });
   });

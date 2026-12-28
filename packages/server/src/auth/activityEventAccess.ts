@@ -59,6 +59,10 @@ export function limitedActivityEvent(
     case "safe-restart-changed":
       return null;
 
+    // Session waits are not shown to a limited user on any read.
+    case "session-waits-changed":
+      return null;
+
     case "project-code-names-changed":
     case "project-captions-changed":
     case "projects-changed": {

@@ -301,8 +301,8 @@ that only display it pass `reconcile: false`; every provider must honor that.
 
 ## External API-registered waits (v0)
 
-Status: specified (pending implementation; API contract in
-[HTTP API v0](http-api-v0.md#session-waits)).
+Status: implemented in the server and `ya-v0`; the client UI is not. The API
+contract is in [HTTP API v0](http-api-v0.md#session-waits).
 
 Provider-reported work (`providerRetention` above) only sees tasks held inside
 a live provider process; out-of-process jobs such as `agentctl --user-service`

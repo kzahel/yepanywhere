@@ -7,6 +7,7 @@ import {
   type SessionWakeDeliveryResult,
   type SessionWakeLogger,
   SessionWakeService,
+  type SessionWakeWaits,
 } from "./SessionWakeService.js";
 
 /** The AppOptions values session wake reads. */
@@ -21,6 +22,7 @@ interface SessionWakeDeps {
   scanner: ProjectScanner;
   /** Asked at each delivery: the supervisor is constructed after this. */
   getSupervisor: () => Supervisor;
+  settleWaits: (sessionId: string, waits: SessionWakeWaits) => void;
 }
 
 /**
@@ -29,12 +31,13 @@ interface SessionWakeDeps {
  */
 export function createSessionWakeService(
   options: SessionWakeOptions,
-  { scanner, getSupervisor }: SessionWakeDeps,
+  { scanner, getSupervisor, settleWaits }: SessionWakeDeps,
 ) {
   return options.sessionWakeSecret
     ? new SessionWakeService({
         secret: options.sessionWakeSecret,
         logger: options.sessionWakeLogger,
+        settleWaits,
         isEnabled: (sessionId) => {
           const sessionOverride =
             options.sessionMetadataService?.getMetadata(

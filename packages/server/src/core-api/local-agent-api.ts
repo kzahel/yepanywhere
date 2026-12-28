@@ -15,6 +15,7 @@ import type { AgentProvider } from "../sdk/providers/types.js";
 import type { AgentAuthRouter } from "../services/AgentAuthRouter.js";
 import type { RetainedSessionCollections } from "../services/RetainedSessionCollections.js";
 import type { ServerSettingsService } from "../services/ServerSettingsService.js";
+import type { SessionWakeWaits } from "../services/SessionWakeService.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
 import { retainedSessionQuery } from "../services/retained-session-query.js";
 import type { SessionRelationshipWriter } from "../sessions/SessionRelationshipWriter.js";
@@ -34,6 +35,7 @@ import {
 } from "./production-sources.js";
 import { ApiReceiptStore } from "./receipt-store.js";
 import { CoreApi, type CoreApiSources } from "./service.js";
+import { startSessionWaits } from "./session-wait-runtime.js";
 
 /** The AppOptions values this server's agent API reads. */
 interface LocalAgentApiOptions {
@@ -168,6 +170,12 @@ export function createLocalAgentApi(
     ),
   };
   const localCore = new CoreApi(publicServerId, coreSources);
+  startSessionWaits({
+    database: discoverySqlite.getDatabase(),
+    sources: coreSources,
+    eventBus: options.eventBus,
+    lifetime: sessionReadLifetime.signal,
+  });
   const scheduleRuntime = startScheduleRuntime({
     database: discoverySqlite.getDatabase(),
     core: localCore,
@@ -191,5 +199,16 @@ export function createLocalAgentApi(
     localCore,
     coreSources,
     agentApiController,
+    /** The wake token proved the session, so no v0 launch lease is needed. */
+    settleWakeWaits: (
+      sessionId: string,
+      { waitIds, status, outcome }: SessionWakeWaits,
+    ) =>
+      coreSources.sessionWaits?.resolveByWake(
+        apiReceipts.resolveId(sessionId),
+        waitIds,
+        status,
+        outcome,
+      ),
   };
 }

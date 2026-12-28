@@ -15,12 +15,14 @@ import { fileURLToPath } from "node:url";
 
 import {
   EXIT_BLOCKED_ON_REQUEST,
+  EXIT_NOT_FOUND_OR_DENIED,
   EXIT_OBSERVER_TIMEOUT,
   EXIT_PROVIDER_FAILURE,
   EXIT_SUCCESS,
   EXIT_TRANSPORT_FAILURE,
   EXIT_UNCERTAIN,
   EXIT_USAGE,
+  parseWhen,
   resolveConnection,
   runCli,
 } from "./ya-v0.mjs";
@@ -132,6 +134,7 @@ test("help is compact and all three spellings show focused command help", async 
       "--instructions",
       "--detach",
       "--attach",
+      "--resolves-wait",
     ],
     models: [
       "--provider",
@@ -1885,4 +1888,318 @@ test("--attach stages each file in chunks and names it in the prompt", async () 
     server.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("wait durations and times become RFC 3339", () => {
+  const now = Date.parse("2026-12-28T12:00:00Z");
+  const when = (value) => parseWhen(value, "--eta", now);
+  assert.equal(when("30m"), "2026-12-28T12:30:00.000Z");
+  assert.equal(when("4h"), "2026-12-28T16:00:00.000Z");
+  assert.equal(when("2d"), "2026-12-30T12:00:00.000Z");
+  assert.equal(when("1.5h"), "2026-12-28T13:30:00.000Z");
+  assert.equal(when("1h30m"), "2026-12-28T13:30:00.000Z");
+  assert.equal(when("2026-12-29T09:00:00+01:00"), "2026-12-29T08:00:00.000Z");
+  // A leap day is real, and an offset may move the UTC date off it.
+  assert.equal(when("2028-02-29T00:30:00+01:00"), "2028-02-28T23:30:00.000Z");
+  for (const value of [
+    "",
+    "30",
+    "4 hours",
+    "-4h",
+    "2026-12-29",
+    "2026-12-29T09:00:00",
+    "2026-13-45T09:00:00Z",
+    "2027-02-29T09:00:00Z",
+    "2027-02-30T09:00:00+01:00",
+    "2027-04-31T09:00:00Z",
+    "2027-04-00T09:00:00Z",
+    "2027-01-01T25:00:00Z",
+    "99999999999w",
+  ])
+    assert.throws(() => when(value), { exitCode: EXIT_USAGE }, value);
+});
+
+test("wait commands use the calling session and send the API's fields", async (t) => {
+  const calls = [];
+  let bound = "own";
+  let sessionWaits = true;
+  let label = "Eval";
+  const run = await cliAgainst(t, ({ req, res, url, body }) => {
+    res.setHeader("Content-Type", "application/json");
+    if (url.pathname === "/v0/me")
+      return res.end(
+        JSON.stringify({
+          session: bound === undefined ? null : { id: bound },
+          server: { id: "A" },
+        }),
+      );
+    if (url.pathname.endsWith("/capabilities"))
+      return res.end(JSON.stringify({ sessionWaits }));
+    calls.push([
+      req.method,
+      url.pathname.replace("/v0/servers/self/sessions/", "") + url.search,
+      ...(body ? [body] : []),
+    ]);
+    if (req.method === "POST") assert.ok(req.headers["idempotency-key"]);
+    const wait = {
+      waitId: "job/1",
+      status: "pending",
+      label,
+      overdue: true,
+      expiresAt: "2026-12-29T12:00:00.000Z",
+    };
+    res.end(JSON.stringify(req.method === "GET" ? { items: [wait] } : wait));
+  });
+  const at = "2026-12-29T09:00:00.000Z";
+  const cases = [
+    [
+      ["wait", "add", "--label", "Eval"],
+      ["POST", "own/waits", { source: "custom", label: "Eval" }],
+    ],
+    [
+      [
+        "wait",
+        "add",
+        "--session",
+        "s1",
+        "--label",
+        "Eval",
+        "--wait-id",
+        "job/1",
+        "--source",
+        "agentctl",
+        "--summary",
+        "Runs",
+        "--eta",
+        at,
+        "--expires",
+        at,
+        "--resource",
+        "gpu0",
+        "--resource",
+        "gpu1",
+        "--log",
+        "/r/log",
+        "--state",
+        "/r/s.json",
+        "--inspect",
+        "page:url:https://ci.example/r?a=b:c",
+        "--unit",
+        "eval.service",
+        "--pid",
+        "42",
+      ],
+      [
+        "POST",
+        "s1/waits",
+        {
+          source: "agentctl",
+          label: "Eval",
+          waitId: "job/1",
+          summary: "Runs",
+          expectedAt: at,
+          expiresAt: at,
+          resources: ["gpu0", "gpu1"],
+          inspect: [
+            { label: "log", kind: "log", path: path.resolve("/r/log") },
+            { label: "state", kind: "json", path: path.resolve("/r/s.json") },
+            {
+              label: "page",
+              kind: "url",
+              path: "https://ci.example/r?a=b:c",
+            },
+          ],
+          liveness: {
+            kind: "pid",
+            pid: 42,
+            unit: "eval.service",
+            host: os.hostname(),
+          },
+        },
+      ],
+    ],
+    [
+      ["wait", "list"],
+      ["GET", "own/waits?limit=50"],
+    ],
+    [
+      ["wait", "list", "--status", "resolved"],
+      ["GET", "own/waits?status=resolved&limit=50"],
+    ],
+    [
+      ["waits", "--session", "s1", "--all"],
+      ["GET", "s1/waits?status=all&limit=50"],
+    ],
+    [
+      ["wait", "update", "job/1", "--eta", at],
+      ["POST", "own/waits/job%2F1/update", { expectedAt: at }],
+    ],
+    [
+      ["wait", "resolve", "job/1"],
+      ["POST", "own/waits/job%2F1/resolve", {}],
+    ],
+    [
+      ["wait", "resolve", "j", "--status", "failed", "--outcome", "OOM"],
+      ["POST", "own/waits/j/resolve", { status: "failed", outcome: "OOM" }],
+    ],
+  ];
+  for (const [args, expected] of cases) {
+    calls.length = 0;
+    const result = await run(args);
+    assert.equal(result.status, EXIT_SUCCESS, args.join(" ") + result.stderr);
+    assert.deepEqual(calls, [expected], args.join(" "));
+  }
+  assert.equal(
+    (await run(["waits", "--text"])).stdout,
+    "job/1\tpending (overdue)\tEval\texpires=2026-12-29T12:00:00.000Z\n",
+  );
+  label = "a\nb\tc\r\x1b[31mred\x07\x7f\x9b2J\u2028é";
+  assert.equal(
+    (await run(["waits", "--text"])).stdout.split("\t")[2],
+    "a\\nb\\tc\\r\\u001b[31mred\\u0007\\u007f\\u009b2J\\u2028é",
+  );
+  assert.equal(JSON.parse((await run(["waits"])).stdout).label, label);
+
+  calls.length = 0;
+  for (const args of [
+    ["wait"],
+    ["wait", "explode"],
+    ["wait", "add"],
+    ["wait", "add", "job", "--label", "Eval"],
+    ["wait", "add", "--label", "Eval", "--eta", "soon"],
+    ["wait", "add", "--label", "Eval", "--pid", "me"],
+    ["wait", "add", "--label", "Eval", "--inspect", "log:/r/log"],
+    ["wait", "update", "job"],
+    ["wait", "resolve"],
+    ["wait", "list", "--all", "--status", "pending"],
+    ["wait", "list", "--server", "B"],
+  ])
+    assert.equal((await run(args)).status, EXIT_USAGE, args.join(" "));
+  bound = undefined;
+  assert.equal((await run(["wait", "list"])).status, EXIT_USAGE);
+  sessionWaits = undefined;
+  assert.equal(
+    (await run(["wait", "add", "--session", "s1", "--label", "Eval"])).status,
+    EXIT_NOT_FOUND_OR_DENIED,
+  );
+  assert.deepEqual(calls, []);
+});
+
+test("send names the waits it answers, also when it has to resume", async (t) => {
+  const posts = [];
+  let running = true;
+  let sessionWaits = true;
+  const run = await cliAgainst(t, ({ req, res, url, body }) => {
+    res.setHeader("Content-Type", "application/json");
+    if (url.pathname.endsWith("/capabilities"))
+      return res.end(JSON.stringify({ sessionWaits }));
+    assert.equal(req.method, "POST");
+    posts.push([url.pathname.split("/sessions/s1/")[1], body]);
+    const fail = (status, code) => {
+      res.statusCode = status;
+      res.end(JSON.stringify({ error: { code } }));
+    };
+    if (url.pathname.endsWith("/inputs") && !running)
+      return fail(409, "session_not_running");
+    if (url.pathname.endsWith("/a/resolve"))
+      return fail(409, "wait_already_resolved");
+    if (url.pathname.endsWith("/c/resolve")) return fail(403, "forbidden");
+    res.end(JSON.stringify({ id: "r", state: "accepted", sessionId: "s1" }));
+  });
+  const send = (...waits) =>
+    run([
+      "send",
+      "s1",
+      "--detach",
+      "--prompt",
+      "Done",
+      ...waits.flatMap((id) => ["--resolves-wait", id]),
+    ]);
+  const prompt = { type: "prompt", text: "Done" };
+  assert.equal((await send("a", "b")).status, EXIT_SUCCESS);
+  assert.deepEqual(posts, [
+    ["inputs", { ...prompt, resolvesWaitIds: ["a", "b"] }],
+  ]);
+
+  running = false;
+  posts.length = 0;
+  const resumed = await send("a", "c", "b");
+  assert.equal(resumed.status, EXIT_SUCCESS, resumed.stderr);
+  assert.deepEqual(posts, [
+    ["inputs", { ...prompt, resolvesWaitIds: ["a", "c", "b"] }],
+    ["resume", { prompt: "Done" }],
+    ["waits/a/resolve", {}],
+    ["waits/c/resolve", {}],
+    ["waits/b/resolve", {}],
+  ]);
+  assert.match(resumed.stderr, /wait c was not resolved/);
+  const accepted = JSON.parse(resumed.stdout.trim().split("\n").at(-1));
+  assert.equal(accepted.type, "accepted");
+  assert.deepEqual(accepted.unresolvedWaitIds, ["c"]);
+  assert.equal(accepted.waitResolutionErrors.length, 1);
+  assert.equal(accepted.waitResolutionErrors[0].waitId, "c");
+  assert.equal(accepted.waitResolutionErrors[0].code, "forbidden");
+  assert.ok(accepted.waitResolutionErrors[0].message);
+  assert.doesNotMatch((await send("b")).stdout, /unresolvedWaitIds/);
+  assert.doesNotMatch(resumed.stderr, /wait [ab] was/);
+
+  sessionWaits = undefined;
+  posts.length = 0;
+  assert.equal((await send("a")).status, EXIT_NOT_FOUND_OR_DENIED);
+  assert.deepEqual(posts, []);
+});
+
+test("a peer's stopped session is not resumed when its waits could not settle", async (t) => {
+  const posts = [];
+  let operations = ["resumeSession"];
+  const run = await cliAgainst(t, ({ req, res, url, body }) => {
+    res.setHeader("Content-Type", "application/json");
+    const answers = {
+      "/v0/me": { server: { id: "A" } },
+      capabilities: { sessionWaits: true },
+      access: { operations },
+    };
+    const known =
+      answers[url.pathname] ?? answers[url.pathname.split("/").at(-1)];
+    if (req.method === "GET") return res.end(JSON.stringify(known));
+    posts.push([url.pathname.split("/sessions/s1/")[1], body]);
+    if (url.pathname.endsWith("/inputs")) {
+      res.statusCode = 409;
+      return res.end(
+        JSON.stringify({ error: { code: "session_not_running" } }),
+      );
+    }
+    res.end(JSON.stringify({ id: "r", state: "accepted", sessionId: "s1" }));
+  });
+  const send = async (server, waitId) => {
+    posts.length = 0;
+    const args = ["send", "s1", "--server", server, "--detach"];
+    const result = await run([
+      ...args,
+      "--prompt",
+      "Done",
+      "--resolves-wait",
+      waitId,
+    ]);
+    return { ...result, sent: posts.map(([operation]) => operation) };
+  };
+  for (const waitId of ["group/job", "job"]) {
+    const refused = await send("B", waitId);
+    assert.equal(refused.status, EXIT_NOT_FOUND_OR_DENIED, waitId);
+    assert.deepEqual(refused.sent, ["inputs"], waitId);
+    assert.match(refused.stderr, /Nothing was sent/);
+  }
+  operations = ["resumeSession", "resolveWait"];
+  assert.deepEqual((await send("B", "job")).sent, [
+    "inputs",
+    "resume",
+    "waits/job/resolve",
+  ]);
+  // The local server's own id is not a peer, and its paths take a slash.
+  operations = [];
+  assert.deepEqual((await send("A", "group/job")).sent, [
+    "inputs",
+    "resume",
+    "waits/group%2Fjob/resolve",
+  ]);
 });

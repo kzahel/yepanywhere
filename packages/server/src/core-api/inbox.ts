@@ -12,10 +12,12 @@ import {
   inboxFollowQuery,
   inboxFollowSchema,
   type InboxReader,
+  type InboxResponse,
   inboxSchema,
 } from "./inbox-contracts.js";
 import type { ApiPrincipal } from "./peer-policy.js";
 import type { ApiReadInput } from "./read-port.js";
+import type { WaitReader } from "./session-wait-access.js";
 import type { CoreApiSources } from "./sources.js";
 
 export { inboxFollowSchema, type InboxReader, inboxSchema };
@@ -79,12 +81,55 @@ function peerInbox(inbox: HostInbox): HostInbox {
   };
 }
 
+type InboxTiers = Omit<InboxResponse, "catalog" | "nextTransitionAt">;
+
+/** Counted for this snapshot; the shared inbox projection knows no waits. */
+function withWaitCounts(
+  tiers: InboxTiers,
+  waits: CoreApiSources["sessionWaits"],
+  reader: WaitReader,
+): InboxTiers {
+  if (!waits) return tiers;
+  const lists = [
+    tiers.needsAttention,
+    tiers.active,
+    tiers.recentActivity,
+    tiers.unread8h,
+    tiers.unread24h,
+    Object.values(tiers.parents ?? {}),
+  ];
+  const counts = waits.readableCounts(
+    reader,
+    lists.flatMap((items) => items.map((item) => item.sessionId)),
+  );
+  const counted = (item: InboxItem) => {
+    const pendingWaitCount = counts.get(item.sessionId);
+    return pendingWaitCount === undefined
+      ? item
+      : { ...item, pendingWaitCount };
+  };
+  return {
+    ...tiers,
+    needsAttention: tiers.needsAttention.map(counted),
+    active: tiers.active.map(counted),
+    recentActivity: tiers.recentActivity.map(counted),
+    unread8h: tiers.unread8h.map(counted),
+    unread24h: tiers.unread24h.map(counted),
+    ...(tiers.parents && {
+      parents: Object.fromEntries(
+        Object.entries(tiers.parents).map(([id, item]) => [id, counted(item)]),
+      ),
+    }),
+  };
+}
+
 export async function readApiInbox(
   follow: boolean,
   serverId: string,
   sources: CoreApiSources,
   caller: ApiPrincipal,
   input: ApiReadInput,
+  waitReader: WaitReader,
 ) {
   if (caller.kind === "limited")
     throw new CoreApiError(
@@ -115,6 +160,7 @@ export async function readApiInbox(
     caller.kind === "peer" && !caller.allProjects ? caller.projects : undefined;
   const host = await readHostInbox(serverId, sources, reader, {
     accessibleProjectIds,
+    waitReader,
   });
   input.signal?.throwIfAborted();
   if (caller.kind === "peer") caller.assertActive();
@@ -131,9 +177,12 @@ export async function readHostInbox(
   {
     accessibleProjectIds,
     additionalParentIds,
+    waitReader,
   }: {
     accessibleProjectIds?: readonly string[];
     additionalParentIds?: readonly string[];
+    /** Whose authority decides which rows show a pending wait count. */
+    waitReader: WaitReader;
   },
 ) {
   // Stamp before acquisition so a concurrent change wakes the next follow.
@@ -161,6 +210,11 @@ export async function readHostInbox(
       activeSessions: sources.activeSessions?.(accessibleProjectIds) ?? 0,
     },
   });
-  const inbox = { revision, observedAt, host, ...tiers };
+  const inbox = {
+    revision,
+    observedAt,
+    host,
+    ...withWaitCounts(tiers, sources.sessionWaits, waitReader),
+  };
   return { inbox, nextTransitionAt };
 }

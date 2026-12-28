@@ -34,23 +34,32 @@ const RELEVANT_BUS_EVENTS = new Set<BusEvent["type"]>([
   "session-provider-phase-changed",
   "process-terminated",
   "session-metadata-changed",
+  "session-waits-changed",
   "session-aborted",
   "session-updated",
 ]);
 
 /**
  * Hash stable session detail fields (excluding volatile updatedAt timestamps so
- * transcript file writes during a turn do not wake state followers spuriously).
+ * transcript file writes during a turn do not wake state followers spuriously),
+ * with a revision of what the detail only summarizes.
  */
 function sessionFollowCursor(
   serverId: string,
   session: Record<string, unknown>,
+  revision: string | undefined,
 ): string {
   const { updatedAt: _updatedAt, ...stable } = session;
   return (
     "s1." +
     createHash("sha256")
-      .update(JSON.stringify([serverId, stable]))
+      .update(
+        JSON.stringify(
+          revision === undefined
+            ? [serverId, stable]
+            : [serverId, stable, revision],
+        ),
+      )
       .digest("hex")
   );
 }
@@ -171,6 +180,8 @@ export function followSession<T extends Record<string, unknown>>(
   subscribe: ((onChange: () => void) => () => void) | undefined,
   query: SessionFollowQuery,
   signal?: AbortSignal,
+  /** What else this caller may see change without it showing in the detail. */
+  revisionOf?: (session: T) => string | undefined,
 ): Promise<SessionFollowResponse<T>> {
   return new Promise((resolve, reject) => {
     let release: (() => void) | undefined;
@@ -225,7 +236,11 @@ export function followSession<T extends Record<string, unknown>>(
           pending = false;
           const session = await readSession();
           if (done) return;
-          const cursor = sessionFollowCursor(serverId, session);
+          const cursor = sessionFollowCursor(
+            serverId,
+            session,
+            revisionOf?.(session),
+          );
           latestCursor = cursor;
           if (cursor !== query.after) {
             finish({ cursor, changed: true, session });

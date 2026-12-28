@@ -4,6 +4,7 @@ import {
   type RetainedSessionCollectionState,
 } from "@yep-anywhere/shared";
 import { z } from "zod";
+import { pendingWaitCountSchema } from "./session-wait-contracts.js";
 
 export interface InboxResponse {
   nextTransitionAt?: number;
@@ -79,6 +80,7 @@ const row = z.looseObject({
     .enum(["in-turn", "idle", "waiting-input", "terminated"])
     .optional(),
   hasUnread: z.boolean().optional(),
+  pendingWaitCount: pendingWaitCountSchema,
   createdBySessionId: z.string().optional(),
   createdByPeer: z
     .object({

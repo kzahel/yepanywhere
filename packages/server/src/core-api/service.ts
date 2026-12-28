@@ -24,6 +24,9 @@ import {
 } from "./command-contracts.js";
 import type { SessionCommands } from "./session-commands.js";
 import { isScheduleOperation } from "./schedule-handlers.js";
+import { isWaitOperation } from "./session-wait-handlers.js";
+import type { WaitReader } from "./session-wait-access.js";
+import type { WaitOperation } from "./session-wait-contracts.js";
 import type { ScheduleOperation } from "./schedule-contracts.js";
 import { conversationQuery, followQuery } from "./conversation.js";
 import { hasConversationFile } from "../conversation/conversation-files.js";
@@ -405,6 +408,8 @@ export class CoreApi {
     const topic = parseHelpTopic(operation, input.query);
     if (isScheduleOperation(operation))
       return this.handleSchedule(operation, caller, input);
+    if (isWaitOperation(operation))
+      return this.handleWait(operation, caller, input);
     if (operation === "inbox" || operation === "followInbox")
       return readApiInbox(
         operation === "followInbox",
@@ -412,6 +417,7 @@ export class CoreApi {
         this.sources,
         caller,
         input,
+        this.waitReader(caller, input.launch),
       );
     const query = parseCommonQuery(operation, input.query);
     const selected = input.query?.operation as Operation | undefined;
@@ -501,10 +507,64 @@ export class CoreApi {
       case "sessions":
         return query.boss
           ? this.listSessionsUnderBoss(caller, input, query)
-          : this.listSessions(caller, query, input.signal);
+          : this.listSessions(caller, input, query);
       case "session":
-        return this.readSession(caller, input, query);
+        return this.readSessionWithWaits(caller, input, query);
     }
+  }
+
+  private handleWait(
+    operation: WaitOperation,
+    caller: ApiPrincipal,
+    input: ApiReadInput,
+  ) {
+    if (!this.sources.sessionWaits)
+      throw new CoreApiError(
+        "controller_unavailable",
+        "Session waits are unavailable on this server",
+        503,
+      );
+    return this.sources.sessionWaits.handle(operation, {
+      ...this.waitReader(caller, input.launch),
+      sessionId: input.sessionId!,
+      waitId: input.waitId,
+      query: input.query,
+      body: input.body,
+      signal: input.signal,
+      // Not lookUpSession: a peer may be granted waits without session reads.
+      readSession: () => this.readSession(caller, input, {}),
+    });
+  }
+
+  private waitReader(
+    caller: ApiPrincipal,
+    launch: ApiLaunchContext | undefined,
+  ): WaitReader {
+    return {
+      caller,
+      launch,
+      managementEnabled: () => this.sources.commands?.enabled() ?? false,
+      resolveId: (id) => this.sources.commands?.store.resolveId(id) ?? id,
+    };
+  }
+
+  private async readSessionWithWaits(
+    caller: ApiPrincipal,
+    input: ApiReadInput,
+    query: PageQuery,
+  ) {
+    const session = await this.readSession(caller, input, query);
+    const reader = this.waitReader(caller, input.launch);
+    return this.sources.sessionWaits?.withDetail(reader, session) ?? session;
+  }
+
+  private withWaitCounts(
+    caller: ApiPrincipal,
+    launch: ApiLaunchContext | undefined,
+    items: ApiSession[],
+  ) {
+    const reader = this.waitReader(caller, launch);
+    return this.sources.sessionWaits?.withCounts(reader, items) ?? items;
   }
 
   private handleSchedule(
@@ -571,14 +631,17 @@ export class CoreApi {
     return {
       revision: API_REVISION,
       stability: "unstable",
-      operations: this.sources.schedules
-        ? operationIds
-        : operationIds.filter((id) => !isScheduleOperation(id)),
+      operations: operationIds.filter(
+        (id) =>
+          (this.sources.schedules || !isScheduleOperation(id)) &&
+          (this.sources.sessionWaits || !isWaitOperation(id)),
+      ),
       peerRouting: false,
       sessionLabels: true,
       sessionLabelFilter: true,
       createSessionWorktree: true,
       sessionBossFilter: this.sources.sessionsUnderBoss !== undefined,
+      ...(this.sources.sessionWaits ? { sessionWaits: true as const } : {}),
       ...(this.sources.peerAuthentication?.()
         ? { peerAuthentication: "refresh-v1" as const }
         : {}),
@@ -758,8 +821,16 @@ export class CoreApi {
         "Invalid session follow cursor or waitMs",
         400,
       );
-    const readSession = async () =>
-      sessionDetailSchema.parse(await this.lookUpSession(caller, input));
+    // The lookup carries no launch, so waits are added here for the caller's.
+    const reader = this.waitReader(caller, input.launch);
+    const readSession = async () => {
+      const {
+        pendingWaitCount: _count,
+        pendingWaits: _waits,
+        ...session
+      } = sessionDetailSchema.parse(await this.lookUpSession(caller, input));
+      return this.sources.sessionWaits?.withDetail(reader, session) ?? session;
+    };
     return followSession(
       this.serverId,
       readSession,
@@ -767,6 +838,7 @@ export class CoreApi {
         subscribeSessionChanges(this.sources, input.sessionId!, onChange),
       parsed.data,
       input.signal,
+      ({ id }) => this.sources.sessionWaits?.revision(reader, id),
     );
   }
 
@@ -901,19 +973,22 @@ export class CoreApi {
     const items = under.flatMap((item) =>
       item && allowed(item) ? [this.currentSession(caller, item)] : [],
     );
+    const page = this.page(listedSessions(items, query), query);
     return {
-      ...this.page(listedSessions(items, query), query),
+      ...page,
+      items: this.withWaitCounts(caller, launch, page.items),
       catalog: await this.sources.sessionCatalog?.(signal),
     };
   }
 
   private async listSessions(
     caller: ApiPrincipal,
+    input: ApiReadInput,
     query: PageQuery,
-    signal: AbortSignal | undefined,
   ) {
     if (this.sources.sessionPage)
-      return this.listSessionPage(caller, query, signal);
+      return this.listSessionPage(caller, input, query);
+    const { launch, signal } = input;
     const allowed = sessionFilter(caller, query);
     const result = await this.sources.sessions(signal);
     const hidden =
@@ -927,14 +1002,19 @@ export class CoreApi {
       [...new Map(items.map((item) => [item.id, item])).values()],
       query,
     );
-    return { ...this.page(unique, query), catalog: result.catalog };
+    const page = this.page(unique, query);
+    return {
+      ...page,
+      items: this.withWaitCounts(caller, launch, page.items),
+      catalog: result.catalog,
+    };
   }
 
   /** Lists from a source that applies the caller's scope while it pages. */
   private async listSessionPage(
     caller: ApiPrincipal,
+    { launch, signal }: ApiReadInput,
     query: PageQuery,
-    signal: AbortSignal | undefined,
   ) {
     const allowed = sessionFilter(caller, query);
     const { projectId, label, cursor, limit: pageSize } = query;
@@ -955,8 +1035,12 @@ export class CoreApi {
       signal,
     );
     return {
-      items: result.items.filter(
-        (session) => allowed(session) && !hidden?.has(session.projectId),
+      items: this.withWaitCounts(
+        caller,
+        launch,
+        result.items.filter(
+          (session) => allowed(session) && !hidden?.has(session.projectId),
+        ),
       ),
       nextCursor: result.hasMore ? String(offset + limit) : null,
       catalog: result.catalog,

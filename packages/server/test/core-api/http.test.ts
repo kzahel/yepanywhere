@@ -214,7 +214,9 @@ describe("isolated v0 application and HTTP reads", () => {
         operation.id === "relationships" ||
         operation.id === "inputs" ||
         // Schedules need their runtime; test/core-api/schedules.test.ts.
-        operation.path.includes("/schedules")
+        operation.path.includes("/schedules") ||
+        // Waits need their store; test/core-api/session-waits.test.ts.
+        operation.id === "waits"
       )
         continue;
       const path = `/v0${operation.path.replace(":serverId", "A").replace(":sessionId", "b")}`;

@@ -41,7 +41,7 @@ const topics = {
   create:
     "create, AAR or direct routing, attachments, receipts, queued input, compaction, resume",
   control:
-    "answer requests, cancel, stop, switch router account, title and labels",
+    "answer requests, cancel, stop, switch router account, title and labels, waits on external work",
   schedules: "guardrails, one-shot and cron work",
   errors: "status codes, error.code values, what an observation proves",
 } as const;
@@ -57,8 +57,8 @@ const errorDescriptions = {
   400: "invalid_request: malformed pagination/conversation window or unsupported query parameters.",
   401: "Authentication missing, invalid or expired. Host authentication may return its existing error format.",
   403: "Request denied by host, origin, custom-header or principal policy. The hosting security layer may use its existing error format.",
-  404: "Unknown resource/server, schedule_not_found, or session absent/inaccessible/ambiguous in a complete catalog; anchor_unavailable means choose another history window explicitly. No target fallback.",
-  409: "request_id_conflict: retry key names a different payload; identity_pending: owning session is not bound yet; schedule_limit_reached: 50 schedules are already active; schedule_completed: set a future time before resuming a completed one-shot; schedule_revision_conflict: the schedule changed during this edit, so read it and retry; session_not_ready: target is launching (follow its creation receipt) or the previous provider shutdown is unverified; session_not_running: use resumeSession for a stopped session; session_already_running: resume requires a stopped session without a queued resume; compaction_unsupported: this session cannot queue compaction; compaction_continuation_unsupported: afterCompaction does not match the harness; input_not_pending/input_not_cancellable: the queued input can no longer be removed.",
+  404: "Unknown resource/server, schedule_not_found, wait_not_found, or session absent/inaccessible/ambiguous in a complete catalog; anchor_unavailable means choose another history window explicitly. No target fallback.",
+  409: "request_id_conflict: retry key names a different payload; identity_pending: owning session is not bound yet; schedule_limit_reached: 50 schedules are already active; schedule_completed: set a future time before resuming a completed one-shot; schedule_revision_conflict: the schedule changed during this edit, so read it and retry; session_not_ready: target is launching (follow its creation receipt) or the previous provider shutdown is unverified; session_not_running: use resumeSession for a stopped session; session_already_running: resume requires a stopped session without a queued resume; compaction_unsupported: this session cannot queue compaction; compaction_continuation_unsupported: afterCompaction does not match the harness; input_not_pending/input_not_cancellable: the queued input can no longer be removed; wait_limit_reached: 64 waits are already pending on the session; wait_already_resolved: that waitId is settled, so register new work under a new one.",
   500: "internal_error: unexpected read failure; private exception details are not returned.",
   503: "catalog_not_ready: session absence is uncertain in an incomplete catalog; controller_unavailable: the catalog owner is detached/reloading. Retry reads later; neither means the session was deleted. conversation_unavailable means history could not be acquired or projected, including unsupported/unreadable sources or the acquisition deadline. Usable size-limited windows return partial coverage instead; do not infer successful completion.",
 } as const;
@@ -239,6 +239,10 @@ const topicGuides: Record<
         "cancel",
         "stop",
         "updateSessionMetadata",
+        "waits",
+        "createWait",
+        "updateWait",
+        "resolveWait",
       ]),
       "## Switch an existing session's router account",
       "",
@@ -460,6 +464,7 @@ const pathParameterDescriptions: Record<string, string> = {
   serverId: "self, or a peer id from /v0/servers.",
   inputId: "From this session's inputs list.",
   scheduleId: "From this server's schedules.",
+  waitId: "From this session's waits list, URL-encoded.",
   projectId: "From this server's projects.",
   receiptId: "Receipt id returned by a command.",
   requestId: "From this session's requests list.",

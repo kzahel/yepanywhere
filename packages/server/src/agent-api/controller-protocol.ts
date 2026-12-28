@@ -43,6 +43,10 @@ export const agentCatalogRequest = z
       "stop",
       "switchRouterAccount",
       "updateSessionMetadata",
+      "waits",
+      "createWait",
+      "updateWait",
+      "resolveWait",
       "schedules",
       "createSchedule",
       "schedule",
@@ -63,6 +67,7 @@ export const agentCatalogRequest = z
         pendingRequestId: z.string().max(4096).optional(),
         inputId: z.string().min(1).max(256).optional(),
         scheduleId: z.string().min(1).max(128).optional(),
+        waitId: z.string().min(1).max(128).optional(),
         http: httpRequestSchema.optional(),
         unknownRoute: z.boolean().optional(),
         launch: launchContextSchema.optional(),
@@ -100,6 +105,7 @@ export function agentCatalogInput(
     pendingRequestId: input.pendingRequestId,
     inputId: input.inputId,
     scheduleId: input.scheduleId,
+    waitId: input.waitId,
     unknownRoute: input.unknownRoute,
   };
 }

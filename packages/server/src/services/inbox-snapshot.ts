@@ -33,7 +33,10 @@ import type { SessionListPhases } from "../routes/session-list-timing.js";
 import { SourceVersionedSingleFlight } from "../lib/sourceVersionedSingleFlight.js";
 import { getLogger } from "../logging/logger.js";
 import { listSessionListSummariesAcrossProviders } from "../sessions/provider-resolution.js";
-import { SessionCollectionGeneration } from "../sessions/sessionCollectionGeneration.js";
+import {
+  busEventChangesInboxOverlay,
+  SessionCollectionGeneration,
+} from "../sessions/sessionCollectionGeneration.js";
 import type { SessionListSummary } from "../sessions/types.js";
 import {
   getEffectiveProviderUpdatedAt,
@@ -350,6 +353,7 @@ export function createInboxSnapshotReader(deps: InboxDeps) {
       deps.signal?.aborted
         ? undefined
         : deps.sessionMetadataService?.creations?.generation,
+    busEventChangesInboxOverlay,
   );
   /**
    * One walk per (project filter, generation, archive cutoff), however many

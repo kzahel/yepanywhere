@@ -587,6 +587,9 @@ export function peerGrantOperations(operations: readonly string[]) {
         "cancelInput",
         "createSchedule",
         "updateSchedule",
+        "createWait",
+        "updateWait",
+        "resolveWait",
       ].includes(op),
     ) &&
     !result.includes("session")

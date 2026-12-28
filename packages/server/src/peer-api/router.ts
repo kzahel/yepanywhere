@@ -8,6 +8,7 @@ import {
   type Operation,
 } from "../core-api/contracts.js";
 import type { ApiPrincipal } from "../core-api/peer-policy.js";
+import { isWaitOperation } from "../core-api/session-wait-handlers.js";
 import {
   receiptBindingSchema,
   type ApiOutbound,
@@ -72,6 +73,15 @@ function typedReply(reply: ApiHttpReply): unknown {
     );
   }
   return result;
+}
+/** A wait write by its own path, not only by the operation a caller names. */
+function isWaitWrite(operation: Operation, path: string) {
+  return (
+    isWaitOperation(operation) &&
+    /^\/v0\/servers\/[^/]+\/sessions\/[^/]+\/waits(?:\/[^/]+\/(?:update|resolve))?$/.test(
+      path.split("?")[0]!,
+    )
+  );
 }
 /** One hop only. Native workflow policy and provider ownership stay at each target. */
 export class PeerApiRouter {
@@ -248,7 +258,7 @@ export class PeerApiRouter {
       );
     return peer;
   }
-  /** Reserve the outbound record of a command; an attachment chunk has none. */
+  /** Reserve a command's outbound record; chunks and wait writes have none. */
   private reserveCommand(
     operation: Operation,
     input: PeerInput,
@@ -272,6 +282,9 @@ export class PeerApiRouter {
         `/v0/servers/${encodeURIComponent(peer.serverId)}/projects/${encodeURIComponent(input.projectId ?? "")}/attachments`
     )
       return undefined;
+    // A wait write returns the wait, never a receipt that could settle a
+    // record here. The target keeps its bounded memory of retry keys.
+    if (isWaitWrite(operation, request.path)) return undefined;
     return this.outbound.reserve(
       {
         sourceServerId: this.local.serverId,

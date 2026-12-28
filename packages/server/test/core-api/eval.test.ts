@@ -396,7 +396,7 @@ it("discovers, creates and verifies a routed worker through the private HTTP ada
     expect(help.body).toContain('"routing":"direct"');
     // Discovery is read in full by every supervising agent. It was 18,264
     // bytes before topics and focused help took over its prose (2026-12-27).
-    expect(Buffer.byteLength(help.body)).toBeLessThan(4600);
+    expect(Buffer.byteLength(help.body)).toBeLessThan(4800);
     const focused = await read(
       fixture.environment,
       "/v0/schema?operation=createSession",
@@ -405,7 +405,7 @@ it("discovers, creates and verifies a routed worker through the private HTTP ada
     // Were 560,109, 21,185 and 11,753 bytes with every schema inlined; agents
     // refetched createSession when their shells cut it off (2026-12-27). Each
     // command schema includes the whole Receipt structure, about 2,500 bytes.
-    expect(Buffer.byteLength(full.body)).toBeLessThan(120_000);
+    expect(Buffer.byteLength(full.body)).toBeLessThan(126_000);
     expect(Buffer.byteLength(focused.body)).toBeLessThan(9500);
     const cancel = await read(
       fixture.environment,
@@ -507,7 +507,7 @@ it("serves topic guides and refuses topics it cannot answer", async () => {
   try {
     const index = (await get("/v0/help")).body;
     const target = (await get(`/v0/servers/${SERVER_ID}/help`)).body;
-    expect(Buffer.byteLength(target)).toBeLessThan(4600);
+    expect(Buffer.byteLength(target)).toBeLessThan(4800);
     expect(target).toContain(
       `/v0/servers/${SERVER_ID}/schema?operation=createSession`,
     );

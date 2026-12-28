@@ -391,7 +391,14 @@ it("tells a peer who launched a session but not how this server reaches them", a
     assertActive() {},
   } as unknown as ApiPrincipal;
   const read = async (caller: ApiPrincipal, follow: boolean) => {
-    const reply = await readApiInbox(follow, "here", sources, caller, {});
+    const reply = await readApiInbox(
+      follow,
+      "here",
+      sources,
+      caller,
+      {},
+      { caller, managementEnabled: () => false },
+    );
     const inbox = inboxSchema.parse("inbox" in reply ? reply.inbox : reply);
     return {
       host: inbox.host,

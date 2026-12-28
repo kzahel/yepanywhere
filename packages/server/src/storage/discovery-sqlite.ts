@@ -1,3 +1,4 @@
+import { SESSION_WAITS_SCHEMA } from "./migrations/052-session-waits.js";
 import { COLLECTION_SOURCE_FOLDER_SCHEMA } from "./migrations/051-collection-source-folder.js";
 import { PROJECT_WORKTREE_LINKS_SCHEMA } from "./migrations/050-project-worktree-links.js";
 import { SESSION_PROJECT_BOSS_SCHEMA } from "./migrations/049-session-project-boss.js";
@@ -123,6 +124,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 49, sql: SESSION_PROJECT_BOSS_SCHEMA },
   { version: 50, sql: PROJECT_WORKTREE_LINKS_SCHEMA },
   { version: 51, sql: COLLECTION_SOURCE_FOLDER_SCHEMA },
+  { version: 52, sql: SESSION_WAITS_SCHEMA },
 ];
 
 /** Construct fixtures with the actual historical schema, never a parallel SQL copy. */

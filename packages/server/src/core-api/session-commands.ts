@@ -605,6 +605,8 @@ export class SessionCommands {
     /** Throws when the caller's authority ended during an await. */
     authorize: () => void = () => {},
     attachments?: readonly ApiAttachment[],
+    /** Runs once the native owner has taken the input. */
+    onAdmitted?: (receiptId: string) => void,
   ) {
     const admissible = () => {
       if (this.disposed)
@@ -685,6 +687,14 @@ export class SessionCommands {
                 },
               },
         );
+        if (result.accepted) {
+          try {
+            onAdmitted?.(receipt.id);
+          } catch (error) {
+            // The input is delivered; only its follow-up work was lost.
+            this.onError(error);
+          }
+        }
       } catch (error) {
         this.onError(error);
         if (this.store.get(receipt.id)?.delivery !== "consumed")

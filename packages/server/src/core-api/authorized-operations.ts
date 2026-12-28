@@ -6,11 +6,12 @@ import {
 } from "./contracts.js";
 import type { ApiPrincipal, PeerPrincipal } from "./peer-policy.js";
 import { isScheduleOperation } from "./schedule-handlers.js";
+import { isWaitOperation } from "./session-wait-handlers.js";
 import type { CoreApiSources } from "./sources.js";
 
 type AuthoritySources = Pick<
   CoreApiSources,
-  "commands" | "managementEnabled" | "schedules"
+  "commands" | "managementEnabled" | "schedules" | "sessionWaits"
 >;
 
 /** Refused to a limited user, including the reads among them. */
@@ -33,6 +34,10 @@ const operatorOperations: readonly Operation[] = [
   "switchRouterAccount",
   "updateSessionMetadata",
   "followReceipt",
+  "waits",
+  "createWait",
+  "updateWait",
+  "resolveWait",
 ];
 
 /** A peer needs `session` as well, because these read the session they change. */
@@ -42,6 +47,9 @@ const sessionReadingPeerOperations: readonly Operation[] = [
   "updateSessionMetadata",
   "createSchedule",
   "updateSchedule",
+  "createWait",
+  "updateWait",
+  "resolveWait",
 ];
 
 /** The operations `access` reports this caller may use now. */
@@ -56,6 +64,11 @@ export function authorizedOperations(
         sources.schedules?.authorized(caller, launch) &&
           (caller.kind !== "peer" || peerGranted(caller, id)),
       );
+    if (isWaitOperation(id)) {
+      if (!sources.sessionWaits) return false;
+      // A bound launch always has its own session to use them on.
+      if (caller.kind === "superuser" && launch) return Boolean(launch.id);
+    }
     if (caller.kind === "peer")
       return (
         peerGranted(caller, id) &&

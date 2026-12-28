@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createLruMap, refreshLruMap } from "../lib/lruCollections.js";
 import { getLogger } from "../logging/logger.js";
+import type { SessionWaitResolution } from "../session-waits/index.js";
 
 export const SESSION_WAKE_TEXT_MAX_CHARS = 2_000;
 const DEFAULT_BURST = 3;
@@ -16,6 +17,13 @@ export interface SessionWakeRequest {
   text: string;
   source?: string;
   jobId?: string;
+}
+
+/** Registered waits on the woken session that the wake reports finished. */
+export interface SessionWakeWaits {
+  waitIds: readonly string[];
+  status: SessionWaitResolution;
+  outcome?: string;
 }
 
 export type SessionWakeDeliveryResult =
@@ -35,6 +43,8 @@ export interface SessionWakeServiceOptions {
   secret: Uint8Array;
   isEnabled: (sessionId: string) => boolean;
   deliver: (request: SessionWakeRequest) => Promise<SessionWakeDeliveryResult>;
+  /** Runs once a wake is delivered; its failure is logged, not returned. */
+  settleWaits?: (sessionId: string, waits: SessionWakeWaits) => void;
   logger?: SessionWakeLogger;
   now?: () => number;
   burst?: number;
@@ -58,6 +68,7 @@ export class SessionWakeService {
   private readonly secret: Buffer;
   private readonly isEnabled: SessionWakeServiceOptions["isEnabled"];
   private readonly deliver: SessionWakeServiceOptions["deliver"];
+  private readonly settleWaits: SessionWakeServiceOptions["settleWaits"];
   private readonly logger: SessionWakeLogger;
   private readonly now: () => number;
   private readonly burst: number;
@@ -72,6 +83,7 @@ export class SessionWakeService {
     this.secret = Buffer.from(options.secret);
     this.isEnabled = options.isEnabled;
     this.deliver = options.deliver;
+    this.settleWaits = options.settleWaits;
     this.logger = options.logger ?? log;
     this.now = options.now ?? Date.now;
     this.burst = options.burst ?? DEFAULT_BURST;
@@ -110,6 +122,7 @@ export class SessionWakeService {
     sessionId: string,
     authorization: string | undefined,
     request: Omit<SessionWakeRequest, "sessionId">,
+    waits?: SessionWakeWaits,
   ): Promise<SessionWakeAcceptance> {
     if (!this.isAuthorized(sessionId, authorization)) {
       return { status: 401, error: "Invalid session wake credentials" };
@@ -142,6 +155,16 @@ export class SessionWakeService {
         "SESSION_WAKE: delivery rejected",
       );
       return result;
+    }
+    if (waits) {
+      try {
+        this.settleWaits?.(sessionId, waits);
+      } catch (error) {
+        this.logger.error(
+          { err: error, sessionId },
+          "SESSION_WAKE: delivered, but its waits were not settled",
+        );
+      }
     }
     return { status: 202 };
   }

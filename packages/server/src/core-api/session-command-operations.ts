@@ -45,6 +45,7 @@ export interface SessionCommandRequest {
     | "projects"
     | "providers"
     | "selection"
+    | "sessionWaits"
   >;
   /**
    * The command owner, or a refusal. Authority can be revoked during any
@@ -436,5 +437,13 @@ export async function createInput(request: SessionCommandRequest) {
       input.authorizeCommand?.(session.projectId);
     },
     attachments,
+    (receiptId) => {
+      if (body.data.resolvesWaitIds)
+        request.sources.sessionWaits?.resolveByInput(
+          session.id,
+          body.data.resolvesWaitIds,
+          receiptId,
+        );
+    },
   );
 }

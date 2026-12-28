@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { encodeProjectId } from "../../src/projects/paths.js";
 import { createSessionWakeRoutes } from "../../src/routes/session-wake.js";
 import { ScriptedClaudeProvider } from "../support/scripted-provider.js";
-import type { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
+import { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
 import {
   SessionWakeService,
   loadOrCreateSessionWakeSecret,
@@ -153,6 +153,78 @@ describe("session wake route", () => {
     });
   });
 
+  it("settles the waits a delivered wake names, and never fails for them", async () => {
+    let accepted = true;
+    const deliver = vi.fn(async () =>
+      accepted
+        ? { accepted: true as const }
+        : { accepted: false as const, status: 409 as const, error: "paused" },
+    );
+    const settleWaits = vi.fn();
+    const logger = captureWakeLogs();
+    const service = new SessionWakeService({
+      secret: Buffer.alloc(32, 7),
+      isEnabled: () => true,
+      deliver,
+      settleWaits,
+      logger,
+      burst: 10,
+    });
+    const token = service.tokenForSession("session-1");
+    const wake = async (fields: object) =>
+      (
+        await createSessionWakeRoutes(service).request(
+          "/session-1",
+          request(token, { text: "job finished", ...fields }),
+        )
+      ).status;
+
+    for (const fields of [
+      { resolvesWaitIds: [] },
+      { resolvesWaitIds: "job" },
+      { resolvesWaitIds: ["group/../job"] },
+      { resolvesWaitIds: Array(17).fill("job") },
+      { resolvesWaitIds: ["job"], waitStatus: "expired" },
+      { resolvesWaitIds: ["job"], waitOutcome: "x".repeat(501) },
+    ])
+      expect(await wake(fields), JSON.stringify(fields)).toBe(400);
+    expect(deliver).not.toHaveBeenCalled();
+
+    // The largest valid request fits, escaped as some JSON writers send it.
+    const waitIds = Array.from({ length: 16 }, (_, i) =>
+      `job-${i}-`.padEnd(128, "x"),
+    );
+    expect(
+      await wake({
+        text: "\u0001".repeat(2_000),
+        resolvesWaitIds: waitIds,
+        waitOutcome: "\u0001".repeat(500),
+      }),
+    ).toBe(202);
+    expect(settleWaits).toHaveBeenLastCalledWith("session-1", {
+      waitIds,
+      status: "completed",
+      outcome: "\u0001".repeat(500),
+    });
+    expect(deliver).toHaveBeenLastCalledWith({
+      sessionId: "session-1",
+      text: "\u0001".repeat(2_000),
+    });
+
+    settleWaits.mockClear();
+    expect(await wake({ waitStatus: "failed" })).toBe(202);
+    accepted = false;
+    expect(await wake({ resolvesWaitIds: ["job"] })).toBe(409);
+    expect(settleWaits).not.toHaveBeenCalled();
+
+    accepted = true;
+    settleWaits.mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    expect(await wake({ resolvesWaitIds: ["job"] })).toBe(202);
+    expect(logger.error).toHaveBeenCalledOnce();
+  });
+
   it("resumes an eligible cold session and rejects an archived one", async () => {
     const root = await mkdtemp(join(tmpdir(), "ya-session-wake-cold-test-"));
     const secret = Buffer.alloc(32, 11);
@@ -168,9 +240,13 @@ describe("session wake route", () => {
       archived: true,
       wakeTurnsEnabled: true,
     });
+    const settings = new ServerSettingsService({ dataDir: join(root, "data") });
+    await settings.initialize();
+    await settings.updateSettings({ agentApiManagementEnabled: true });
     const logger = captureWakeLogs();
     const { app, supervisor } = createApp({
       provider: sdk,
+      serverSettingsService: settings,
       dataDir: join(root, "app-data"),
       projectsDir: join(root, "projects"),
       sessionMetadataService: metadata,
@@ -202,6 +278,48 @@ describe("session wake route", () => {
           resumeSessionId: "cold-session",
         }),
       );
+
+      // A wait outlives the provider process and its v0 launch lease. The
+      // job's wake token still settles it, on the turn that resumes it.
+      const waits = "/v0/servers/self/sessions/cold-session/waits";
+      const registered = await app.request(waits, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "cold-session-wait",
+          "X-Yep-Anywhere": "true",
+        },
+        body: JSON.stringify({
+          waitId: "agentctl:job/1",
+          source: "agentctl",
+          label: "Nightly run",
+        }),
+      });
+      expect(registered.status, await registered.clone().text()).toBe(202);
+      await supervisor.getProcessForSession("cold-session")?.abort();
+      expect(supervisor.getProcessForSession("cold-session")).toBeUndefined();
+      const settling = await app.request(
+        "/session-wake/cold-session",
+        request(tokens.tokenForSession("cold-session"), {
+          text: "Nightly run failed",
+          resolvesWaitIds: ["agentctl:job/1", "never-registered"],
+          waitStatus: "failed",
+          waitOutcome: "returncode=1",
+        }),
+      );
+      expect(settling.status).toBe(202);
+      expect(
+        await (await app.request(`${waits}?status=all`)).json(),
+      ).toMatchObject({
+        items: [
+          {
+            waitId: "agentctl:job/1",
+            status: "failed",
+            outcome: "returncode=1",
+          },
+        ],
+        nextCursor: null,
+      });
 
       const callsAfterAccepted = resumeSession.mock.calls.length;
       const rejected = await app.request(
@@ -267,7 +385,7 @@ describe("session wake route", () => {
       body: "{}",
     });
     const chunkedOverflow = await routes.fetch(
-      streamedRequest(token, JSON.stringify({ text: "x".repeat(9_000) })),
+      streamedRequest(token, JSON.stringify({ text: "x".repeat(21_000) })),
     );
 
     expect(unauthorized.status).toBe(401);

@@ -96,17 +96,19 @@ server-owned delivery ladder is not the target architecture above.
   anchors, and is visible in the transcript like any user message.
 - Endpoint: a session-scoped wake route accepting
   `Authorization: Bearer <wake token>` and JSON `{text, source?,
-  jobId?}`. Clients never construct the URL: they receive it fully
+  jobId?, resolvesWaitIds?, waitStatus?, waitOutcome?}`. The last three settle
+  the session's [registered waits](http-api-v0.md#session-waits) once the wake
+  is delivered, and never fail it. Clients never construct the URL: they receive it fully
   formed in `AGENT_SESSION_WAKE_URL` and treat it as opaque, so the
   route's exact path shape stays an implementation detail. Credentials are
-  checked before any payload read. The HTTP body has an 8 KiB streamed hard
+  checked before any payload read. The HTTP body has a 20 KiB streamed hard
   limit (with declared length used only for early rejection); text is capped
   at 2000 characters and delivered verbatim.
 - Auth is a per-session wake token — an HMAC of the YA session id under
   a persistent, owner-readable server secret — verified statelessly with a
   constant-time compare.
-  Possession authorizes exactly one thing: queueing text into that one
-  session. The cookie-auth surface is not involved, and the token never
+  Possession authorizes queueing text into that one session, and settling the
+  waits that text answers; nothing else. The cookie-auth surface is not involved, and the token never
   appears in logs.
 - Feature-gated at delivery time, default off (vanilla-defaults): a
   global `wakeTurnsEnabled` server setting enables the endpoint, and

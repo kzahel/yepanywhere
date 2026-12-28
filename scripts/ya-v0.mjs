@@ -13,6 +13,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
+import { hostname } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -1000,13 +1001,22 @@ const VALUE_FLAGS = new Set(
   router pool account model thinking permission-mode service-tier
   worktree api-client title boot-text boot-file idle-timeout
   prompt attach idempotency-key instructions above on-exceed
-  wait-timeout timeout after tail-compactions`.split(/\s+/),
+  wait-timeout timeout after tail-compactions
+  session wait-id source label summary eta expires resource log inspect unit pid
+  status outcome resolves-wait`.split(/\s+/),
 );
 const BOOL_FLAGS = new Set(
   `json pretty text acli-quiet help raw all
   boot-none stop-on-idle detach compact new-task follow no-block-exit
   allow approve deny clear direct related`.split(/\s+/),
 );
+
+const REPEATABLE_FLAGS = new Set([
+  "attach",
+  "resource",
+  "inspect",
+  "resolves-wait",
+]);
 
 export function parseArgs(argv) {
   const flags = {
@@ -1083,7 +1093,7 @@ export function parseArgs(argv) {
         }
         val = argv[++i];
       }
-      if (key === "attach") flags.attach = [...(flags.attach ?? []), val];
+      if (REPEATABLE_FLAGS.has(key)) flags[key] = [...(flags[key] ?? []), val];
       else flags[key] = val;
       continue;
     }
@@ -1126,6 +1136,7 @@ Other commands
   Metadata       title, label, inbox-visibility, inbox, scope
   Routing/admin  capabilities, providers, usage, router-account, inputs, cancel-input
   Schedules      schedules, schedule
+  Waits          wait, waits (external work a session awaits)
   Boss           roster, adopt, release
   API docs       api-help, api-schema
 
@@ -1189,6 +1200,7 @@ Stdin or --prompt <text>. Provider/model fall back to saved New Session defaults
 Send a prompt from stdin or --prompt. An unkeyed prompt can resume a stopped session.
   --attach <file> (repeatable for prompts) --instructions <text> (for --compact)
   --new-task [--above <150k|60%|always>] [--on-exceed compact|clear]
+  --resolves-wait <waitId> (repeatable; completes the wait this input answers)
   ${TURN_HELP}
 Compaction waits for its delivery receipt. --new-task prepends a /new-task line.
   $ ya-v0 send s1 --prompt 'Add tests' --new-task --above 60%`,
@@ -1271,6 +1283,24 @@ Only schedule work the user requested. For runs, use --limit <n> or --cursor <c>
 Writes accept ${KEY_HELP}.
   $ ya-v0 schedule create < schedule.json
   $ ya-v0 schedule runs sched1 --limit 10`,
+  wait: ` add|list|update|resolve [--session <id>] [options]
+Track work outside the session, such as a job or remote worker, that will notify it.
+A wait is a visible note: it starts and wakes nothing. The work wakes the session with
+'ya-v0 send <sessionId> --resolves-wait <waitId>'. Default session: the calling one.
+  add --label <text> [--wait-id <id>] [--source <name>] [--summary <text>]
+    [--eta <when>] [--expires <when>] [--resource <tag>]... [--log <path>]
+    [--state <path>] [--inspect <label:log|json|file|url:path>]...
+    [--unit <name>] [--pid <n>]
+  list [--status pending|resolved|all] [--all] [--limit <n>] [--cursor <c>]
+  update <waitId> [--summary <text>] [--eta <when>] [--expires <when>] [--resource <tag>]...
+  resolve <waitId> [--status completed|failed|cancelled] [--outcome <text>]
+<when> is a duration from now (90s, 30m, 4h, 2d, 1w) or RFC 3339 with an offset or Z.
+Writes accept ${KEY_HELP}; use RFC 3339 times with it, so a retry is identical.
+  $ ya-v0 wait add --label 'g11 eval' --wait-id job:g11 --eta 4h --log run.log
+  $ ya-v0 wait resolve job:g11 --status failed --outcome 'out of memory'`,
+  waits: ` [--session <id>] [--status pending|resolved|all] [--all]
+Same as 'ya-v0 wait list'.
+  $ ya-v0 waits --session s1 --text`,
   roster: `
 List sessions managed by the calling project boss, across projects. Exits 11 if
 the catalog is incomplete.
@@ -1385,6 +1415,284 @@ function targetWorktreePath(worktree, conn, serverId) {
   return local && !path.isAbsolute(worktree)
     ? path.resolve(worktree)
     : worktree;
+}
+
+const DURATION_MS = {
+  s: 1_000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+  w: 604_800_000,
+};
+
+/** Date.parse carries an impossible day, such as February 30, into March. */
+function parseTime(text) {
+  const [, year, month, day] =
+    /^(\d{4})-(\d{2})-(\d{2})T[\d:.]+(?:Z|[+-]\d{2}:\d{2})$/i.exec(text) ?? [];
+  if (!day) return Number.NaN;
+  const date = new Date(`${year}-${month}-${day}T00:00:00Z`);
+  const real =
+    date.getUTCFullYear() === Number(year) &&
+    date.getUTCMonth() + 1 === Number(month) &&
+    date.getUTCDate() === Number(day);
+  return real ? Date.parse(text) : Number.NaN;
+}
+
+/** A duration from now, or an RFC 3339 time, as an RFC 3339 time. */
+export function parseWhen(value, flag, now = Date.now()) {
+  const text = value.trim();
+  const at = /^(?:\d+(?:\.\d+)?[smhdw])+$/.test(text)
+    ? [...text.matchAll(/([\d.]+)([smhdw])/g)].reduce(
+        (sum, [, count, unit]) => sum + Number(count) * DURATION_MS[unit],
+        now,
+      )
+    : parseTime(text);
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime()))
+    throw new CliError(
+      "invalid_argument",
+      `${flag} needs a duration such as 30m, 4h or 2d, or an RFC 3339 time with an offset or Z`,
+      EXIT_USAGE,
+    );
+  return date.toISOString();
+}
+
+/** The session named, or the one this launch belongs to. */
+async function waitSession(conn, serverId, flags) {
+  if (flags.session) return flags.session;
+  const me = await apiJson(conn, { pathname: "/v0/me" });
+  const own = serverId === "self" || serverId === me.server?.id;
+  if (own && me.session?.id) return me.session.id;
+  throw new CliError(
+    "missing_session_id",
+    own
+      ? "This connection has no session of its own; pass --session <id>"
+      : "The calling session is not on that server; pass --session <id>",
+    EXIT_USAGE,
+  );
+}
+
+async function assertSessionWaits(conn, base) {
+  const { sessionWaits } = await apiJson(conn, {
+    pathname: `${base}/capabilities`,
+  });
+  if (sessionWaits !== true)
+    throw new CliError(
+      "unsupported",
+      "The target server does not support session waits",
+    );
+}
+
+/** The fields `wait add` and `wait update` share. */
+function waitTimingFields(flags) {
+  return {
+    ...(flags.summary !== undefined ? { summary: flags.summary } : {}),
+    ...(flags.eta !== undefined
+      ? { expectedAt: parseWhen(flags.eta, "--eta") }
+      : {}),
+    ...(flags.expires !== undefined
+      ? { expiresAt: parseWhen(flags.expires, "--expires") }
+      : {}),
+    ...(flags.resource ? { resources: flags.resource } : {}),
+  };
+}
+
+/** Another reader has another working directory, so files are absolute. */
+function inspectEntry(label, kind, target) {
+  const isUrl = kind === "url" || /^https?:/i.test(target);
+  return { label, kind, path: isUrl ? target : path.resolve(target) };
+}
+
+function waitInspectFields(flags) {
+  const inspect = [
+    ...(flags.log ? [inspectEntry("log", "log", flags.log)] : []),
+    ...(flags.state ? [inspectEntry("state", "json", flags.state)] : []),
+    ...(flags.inspect ?? []).map((entry) => {
+      const [, label, kind, target] =
+        /^([^:]+):(log|json|file|url):(.+)$/.exec(entry) ?? [];
+      if (!target)
+        throw new CliError(
+          "invalid_argument",
+          "--inspect needs <label>:<log|json|file|url>:<path>",
+          EXIT_USAGE,
+        );
+      return inspectEntry(label, kind, target);
+    }),
+  ];
+  return inspect.length ? { inspect } : {};
+}
+
+function waitLivenessFields(flags) {
+  if (flags.pid === undefined && !flags.unit) return {};
+  const pid = Number(flags.pid);
+  if (flags.pid !== undefined && !/^[1-9]\d{0,9}$/.test(flags.pid))
+    throw new CliError(
+      "invalid_argument",
+      "--pid needs a process id",
+      EXIT_USAGE,
+    );
+  return {
+    liveness: {
+      kind: flags.pid === undefined ? "systemd-user-service" : "pid",
+      ...(flags.pid === undefined ? {} : { pid }),
+      ...(flags.unit ? { unit: flags.unit } : {}),
+      // The server may be another host, where this pid means something else.
+      host: hostname(),
+    },
+  };
+}
+
+/** One line of plain text: another program's text must not drive a terminal. */
+function printable(value) {
+  return String(value).replace(/[\p{Cc}\u2028\u2029]/gu, (char) => {
+    const named = { "\n": "\\n", "\r": "\\r", "\t": "\\t" }[char];
+    return named ?? `\\u${char.codePointAt(0).toString(16).padStart(4, "0")}`;
+  });
+}
+
+function formatWait(wait) {
+  return [
+    wait.waitId,
+    `${wait.status}${wait.overdue ? " (overdue)" : ""}`,
+    wait.label,
+    `${wait.expectedAt ? `eta=${wait.expectedAt} ` : ""}expires=${wait.expiresAt}`,
+  ]
+    .map(printable)
+    .join("\t");
+}
+
+function waitUsage() {
+  return new CliError(
+    "invalid_argument",
+    "Usage: ya-v0 wait add --label <text> | list | update <waitId> | resolve <waitId>. See 'ya-v0 wait --help'.",
+    EXIT_USAGE,
+  );
+}
+
+/** What a `wait` write sends below the session's waits, checked first. */
+function waitWrite(verb, waitId, flags) {
+  if (verb === "add") {
+    if (waitId || !flags.label?.trim()) throw waitUsage();
+    return {
+      suffix: "",
+      body: {
+        source: flags.source ?? "custom",
+        label: flags.label,
+        ...(flags["wait-id"] ? { waitId: flags["wait-id"] } : {}),
+        ...waitTimingFields(flags),
+        ...waitInspectFields(flags),
+        ...waitLivenessFields(flags),
+      },
+    };
+  }
+  if (!waitId) throw waitUsage();
+  if (verb === "update") {
+    const body = waitTimingFields(flags);
+    if (!Object.keys(body).length) throw waitUsage();
+    return { suffix: `/${encode(waitId)}/update`, body };
+  }
+  return {
+    suffix: `/${encode(waitId)}/resolve`,
+    body: {
+      ...(flags.status ? { status: flags.status } : {}),
+      ...(flags.outcome !== undefined ? { outcome: flags.outcome } : {}),
+    },
+  };
+}
+
+async function runWait({ conn, serverId, flags, positionals, emit }) {
+  const base = serverBase(serverId);
+  const [verb, waitId, ...rest] =
+    positionals[0] === "waits"
+      ? ["list", ...positionals.slice(1)]
+      : positionals.slice(1);
+  if (!["add", "list", "update", "resolve"].includes(verb) || rest.length)
+    throw waitUsage();
+  if (verb === "list") {
+    if (waitId || (flags.all && flags.status && flags.status !== "all"))
+      throw waitUsage();
+    const sessionId = await waitSession(conn, serverId, flags);
+    for await (const wait of allItems(
+      conn,
+      `${base}/sessions/${encode(sessionId)}/waits`,
+      flags,
+      { status: flags.all ? "all" : flags.status },
+    ))
+      emit(wait, formatWait(wait));
+    return EXIT_SUCCESS;
+  }
+  const { suffix, body } = waitWrite(verb, waitId, flags);
+  const sessionId = await waitSession(conn, serverId, flags);
+  if (verb === "add") await assertSessionWaits(conn, base);
+  const wait = await postJson(
+    conn,
+    `${base}/sessions/${encode(sessionId)}/waits${suffix}`,
+    flags,
+    body,
+  );
+  emit(wait, formatWait(wait));
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Refuses a resume whose waits could not be settled after it, while nothing is
+ * sent yet. Only a peer adds such limits to what the resume itself needs.
+ */
+async function assertWaitsResolvable(conn, serverId, waitIds) {
+  if (serverId === "self") return;
+  const me = await apiJson(conn, { pathname: "/v0/me" });
+  if (serverId === me.server?.id) return;
+  const refuse = (reason) => {
+    throw new CliError(
+      "wait_not_resolvable",
+      `The session is stopped, so its waits need resolveWait after a resume, but ${reason}. Nothing was sent; retry without --resolves-wait to send the prompt alone.`,
+    );
+  };
+  const slashed = waitIds.find((waitId) => waitId.includes("/"));
+  if (slashed !== undefined)
+    refuse(`another server's path cannot name wait ${printable(slashed)}`);
+  const { operations } = await apiJson(conn, {
+    pathname: `${serverBase(serverId)}/access`,
+  });
+  if (!operations?.includes("resolveWait"))
+    refuse("that server does not grant it");
+}
+
+/**
+ * Resuming takes no resolvesWaitIds, so settle those waits after the resume is
+ * accepted. The prompt is already sent, so a failure is reported, not thrown:
+ * failing the command would invite a retry that sends the prompt twice.
+ */
+async function resolveAnsweredWaits(conn, base, sessionId, waitIds) {
+  const waitResolutionErrors = [];
+  for (const waitId of waitIds) {
+    try {
+      await postJson(
+        conn,
+        `${base}/sessions/${encode(sessionId)}/waits/${encode(waitId)}/resolve`,
+        {},
+        {},
+      );
+    } catch (error) {
+      if (["wait_not_found", "wait_already_resolved"].includes(error?.code))
+        continue;
+      const message = error?.message ?? String(error);
+      waitResolutionErrors.push({
+        waitId,
+        code: error?.code ?? "unknown",
+        message,
+      });
+      process.stderr.write(
+        `Prompt accepted, but wait ${printable(waitId)} was not resolved: ${printable(message)}\n`,
+      );
+    }
+  }
+  return waitResolutionErrors.length
+    ? {
+        unresolvedWaitIds: waitResolutionErrors.map(({ waitId }) => waitId),
+        waitResolutionErrors,
+      }
+    : {};
 }
 
 export async function runCli(argv, env = process.env) {
@@ -1590,6 +1898,10 @@ export async function runCli(argv, env = process.env) {
       else throw usage;
       return EXIT_SUCCESS;
     }
+
+    case "wait":
+    case "waits":
+      return await runWait({ conn, serverId, flags, positionals, emit });
 
     case "servers": {
       const data = await apiJson(conn, { pathname: "/v0/servers" });
@@ -1852,6 +2164,8 @@ export async function runCli(argv, env = process.env) {
           "--attach goes with a prompt, not --compact",
           EXIT_USAGE,
         );
+      const resolvesWaitIds = flags["resolves-wait"];
+      if (resolvesWaitIds) await assertSessionWaits(conn, base);
 
       // Snapshot current revision/last agent message before sending so we wait for a new reply.
       let baselineRevision = null;
@@ -1897,7 +2211,11 @@ export async function runCli(argv, env = process.env) {
           headers: { "Idempotency-Key": idempotencyKey },
           body: content,
         });
-      const initialReceipt = await post("inputs", body).catch((error) => {
+      let resumed = false;
+      const initialReceipt = await post("inputs", {
+        ...body,
+        ...(resolvesWaitIds ? { resolvesWaitIds } : {}),
+      }).catch(async (error) => {
         // Nothing was accepted: the session has no process, so its next
         // prompt goes with starting one. The caller's own key names one
         // operation, and a retry under two could send the prompt twice.
@@ -1905,13 +2223,17 @@ export async function runCli(argv, env = process.env) {
           error?.code === "session_not_running" &&
           body.type === "prompt" &&
           !flags["idempotency-key"]
-        )
+        ) {
+          if (resolvesWaitIds)
+            await assertWaitsResolvable(conn, serverId, resolvesWaitIds);
+          resumed = true;
           return post("resume", {
             prompt: body.text,
             ...(body.attachmentIds
               ? { attachmentIds: body.attachmentIds }
               : {}),
           });
+        }
         throw error;
       });
       const waitTimeout = parseNumber(
@@ -1925,6 +2247,10 @@ export async function runCli(argv, env = process.env) {
         emit,
       });
       assertReceiptAccepted(serverId, settled);
+      const unresolved =
+        resumed && resolvesWaitIds
+          ? await resolveAnsweredWaits(conn, base, sessionId, resolvesWaitIds)
+          : {};
 
       emit(
         {
@@ -1934,6 +2260,7 @@ export async function runCli(argv, env = process.env) {
           idempotencyKey,
           delivery: settled.delivery,
           completion: settled.completion,
+          ...unresolved,
         },
         flags.detach || flags.compact
           ? `accepted receipt=${settled.id} delivery=${settled.delivery} completion=${settled.completion}`

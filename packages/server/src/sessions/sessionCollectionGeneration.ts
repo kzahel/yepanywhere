@@ -43,11 +43,24 @@ const NON_COLLECTION_EVENT_TYPES: ReadonlySet<BusEvent["type"]> = new Set([
   "cache-miss-billing-expected-expiry",
   // Phases and child states are read per request, outside the shared walk.
   "session-provider-phase-changed",
+  // No session row shows waits; v0 reads count them per request.
+  "session-waits-changed",
 ]);
 
 export function busEventChangesSessionCollection(event: BusEvent): boolean {
   return !NON_COLLECTION_EVENT_TYPES.has(event.type);
 }
+
+/** Changes what a read overlays on the shared walk, which itself still holds. */
+const changesRowOverlay = (event: BusEvent): boolean =>
+  event.type === "session-provider-phase-changed";
+
+/** The same for an inbox read, whose v0 rows also count pending waits. */
+export const busEventChangesInboxOverlay = (event: BusEvent): boolean =>
+  changesRowOverlay(event) || event.type === "session-waits-changed";
+
+export const busEventChangesInbox = (event: BusEvent): boolean =>
+  busEventChangesSessionCollection(event) || busEventChangesInboxOverlay(event);
 
 /**
  * The collection's current revision, advanced by the event bus.
@@ -65,12 +78,13 @@ export class SessionCollectionGeneration {
   constructor(
     eventBus?: EventBus,
     private readonly controlVersion?: () => number | undefined,
+    changesOverlay: (event: BusEvent) => boolean = changesRowOverlay,
   ) {
     this.unsubscribe =
       eventBus?.subscribe((event) => {
         if (busEventChangesSessionCollection(event)) {
           this.generation += 1;
-        } else if (event.type === "session-provider-phase-changed") {
+        } else if (changesOverlay(event)) {
           this.liveChanges += 1;
         }
       }) ?? null;
@@ -90,7 +104,8 @@ export class SessionCollectionGeneration {
 
   /**
    * The token for a client's rows. It also advances when a provider reported
-   * new work or child states: those overlay a shared walk that still holds.
+   * new work or child states, or for an inbox when waits changed: those overlay
+   * a shared walk that still holds.
    */
   get clientToken(): number {
     return this.current + this.liveChanges;
