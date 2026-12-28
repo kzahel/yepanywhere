@@ -13,7 +13,7 @@ different control, history, approval, and model primitives.
 | --- | --- | --- |
 | Claude Code | Stable | Sessions, streaming, approvals, diffs, steering, recaps, model and permission controls |
 | Codex | Stable | Sessions, streaming, approvals, apply-patch diffs, steering, recaps, model and effort controls |
-| Antigravity | Stable | ACP sessions via `agy acp` (1.5.13+), paged native history with `session/resume`, reload survival via Provider Host, model and thinking controls, approvals, subagents, detached work, `/compact`, quota (`agy usage` 1.5.22+), and Agent Auth Router routing |
+| Antigravity | Stable | ACP sessions via `agy acp` (1.5.13+), paged native history with `session/resume`, reload survival via Provider Host, model and thinking controls, approvals, subagents, detached work, `/compact`, direct quota on macOS/Linux (`agy usage` 1.5.22+), and Agent Auth Router routing |
 
 Authenticate with each provider's official CLI. Yep Anywhere uses the official
 provider harness or protocol and does not intercept OAuth tokens.

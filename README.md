@@ -114,7 +114,7 @@ preview on an eligible hosted client. See the
 |----------|--------|-------|
 | Claude Code | Stable | Primary provider: streaming, approvals, diffs, steering, model controls |
 | Codex | Stable | Streaming, approvals, apply-patch diffs, steering, effort controls |
-| Antigravity | Stable | Through `agy acp` 1.5.13+ on macOS, Linux x64, and Windows; paged native history, quota, subagents; no fork, rewind, or inline images |
+| Antigravity | Stable | Through `agy acp` 1.5.13+ on macOS, Linux x64, and Windows; paged native history, direct quota on macOS/Linux, subagents; no fork, rewind, or inline images |
 | Grok Build, pi, OpenCode | Experimental | Capabilities vary by upstream; pi supports permission modes, tool approvals, and steering |
 | GitHub Copilot CLI | Read-only | Lists and follows existing Copilot CLI sessions; does not start or drive them |
 

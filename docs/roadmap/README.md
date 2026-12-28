@@ -256,17 +256,16 @@ is public on both Mac architectures and Windows. The
 records the native Intel recovery, public updater checks, and installed-upgrade limit.
 
 The [Chrome 0.1.7 update](https://github.com/kzahel/yepanywhere/releases/tag/extension-v0.1.7)
-was submitted to Google. [Android build 73501](https://github.com/kzahel/yepanywhere/actions/runs/47348530899)
-is published to Internal and [submitted to Open testing](https://github.com/kzahel/yepanywhere/actions/runs/47357110970).
-[iOS 0.1.0 (179.1)](https://github.com/kzahel/yepanywhere/actions/runs/47348536775)
-is in Internal TestFlight. Physical-device qualification for these mobile
-builds remains open.
-
-On December 7 Google Play became production-only. Internal testing is paused,
-and an `android-v*` tag now submits the verified bundle to production with
-listing and graphics synced from the repository. [Android 0.1.5 (74301)](https://github.com/kzahel/yepanywhere/actions/runs/47816338300)
-is in Google review on production in 177 countries and regions. Open testing
-stays active until it is live, then pauses.
+published to the Chrome Web Store, and Chrome 0.1.8 was submitted on December 28.
+On December 7 Google Play became production-only (internal testing paused, and
+`android-v*` tags submit verified bundles directly to production with listing
+and graphics synced from the repository). [Android 0.1.5 (74301)](https://github.com/kzahel/yepanywhere/actions/runs/47816338300)
+shipped live on Google Play production in 177 countries and regions (excluding
+France), and [iOS 0.1.0](https://github.com/kzahel/yepanywhere/actions/runs/47348536775)
+was approved and published live on the Apple App Store (iOS 17+, 173 countries
+and regions excluding France and China mainland). On December 28, Android 0.1.6
+and iOS 0.1.1 were submitted to Google Play production and the Apple App Store
+alongside npm 0.16.0 and Desktop Stable 0.18.0.
 
 ## 1. Publish the desktop and mobile apps with continuous delivery
 

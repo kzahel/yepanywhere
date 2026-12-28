@@ -223,6 +223,11 @@ h3:hover .heading-anchor,
   text-decoration: underline;
 }
 
+.article-content img {
+  height: auto;
+  max-width: 100%;
+}
+
 .article-content code {
   background: var(--bg-secondary);
   border: 1px solid var(--border);
@@ -231,6 +236,7 @@ h3:hover .heading-anchor,
   font-family: "SF Mono", Monaco, "Cascadia Code", monospace;
   font-size: 13px;
   color: var(--accent);
+  overflow-wrap: anywhere;
 }
 
 .article-content pre {
@@ -238,6 +244,7 @@ h3:hover .heading-anchor,
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 16px;
+  max-width: 100%;
   overflow-x: auto;
   margin: 16px 0;
 }
@@ -248,6 +255,7 @@ h3:hover .heading-anchor,
   border-radius: 0;
   padding: 0;
   font-size: 14px;
+  overflow-wrap: normal;
 }
 
 .article-content blockquote {
@@ -368,6 +376,14 @@ footer a:hover {
   gap: 24px;
   justify-content: center;
   margin-bottom: 16px;
+}
+
+@media (width <= 760px) {
+  .comparison-table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
 }
 
 /* Mobile */

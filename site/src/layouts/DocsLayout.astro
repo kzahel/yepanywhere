@@ -230,6 +230,19 @@ document.querySelectorAll('.docs-content pre').forEach(function(pre) {
     scroll-margin-top: 24px;
   }
 
+  .docs-content :global(img) {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    display: block;
+    height: auto;
+    margin: 20px 0;
+    max-width: 100%;
+  }
+
+  .docs-content :global(img[src*="mobile-"]) {
+    max-width: min(360px, 100%);
+  }
+
   .docs-content :global(table) {
     border-collapse: collapse;
     display: block;
@@ -253,6 +266,7 @@ document.querySelectorAll('.docs-content pre').forEach(function(pre) {
   }
 
   .docs-content :global(pre) {
+    max-width: 100%;
     position: relative;
   }
 
