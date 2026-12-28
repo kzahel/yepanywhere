@@ -90,21 +90,10 @@ export class DevDependencyBaseline {
    * result is incomplete after an abort.
    */
   async takeChanges(): Promise<string[]> {
+    if (this.signal.aborted) return [];
     const changed: string[] = [];
-    if (this.signal.aborted) return changed;
     const previousDrift = this.drift;
-    try {
-      const { skipped, drift } = await checkDevDependencies(this.signal);
-      if (this.signal.aborted) return changed;
-      this.drift = drift;
-      if (skipped !== this.skipPreflight) {
-        this.skipPreflight = skipped;
-        changed.push(".env");
-      }
-    } catch (error) {
-      if (this.signal.aborted) return changed;
-      throw error;
-    }
+    const updates: Array<[string, InputState]> = [];
     for (const file of inputs) {
       if (file === ".env") continue;
       const previous = this.contents.get(file);
@@ -113,9 +102,26 @@ export class DevDependencyBaseline {
         this.signal,
         previous,
       );
-      if (this.signal.aborted) return changed;
-      this.contents.set(file, next);
+      if (this.signal.aborted) return [];
+      updates.push([file, next]);
       if (next.sha256 !== previous?.sha256) changed.push(file);
+    }
+    // Run the numbered drift check last so no later await sits between
+    // adopting the latest accepted snapshot and broadcasting it.
+    let skipped: boolean;
+    let drift: DevDependencyDrift | undefined;
+    try {
+      ({ skipped, drift } = await checkDevDependencies(this.signal));
+      if (this.signal.aborted) return [];
+    } catch (error) {
+      if (this.signal.aborted) return [];
+      throw error;
+    }
+    for (const [file, next] of updates) this.contents.set(file, next);
+    this.drift = drift;
+    if (skipped !== this.skipPreflight) {
+      this.skipPreflight = skipped;
+      changed.push(".env");
     }
     // Drift also reads the installed lockfile, which Windows does not watch.
     if (!changed.length && !isDeepStrictEqual(this.drift, previousDrift)) {

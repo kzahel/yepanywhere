@@ -27,6 +27,7 @@ let loading: Promise<void> | undefined;
 
 /** The newest finished drift check, whoever asked for it. */
 let latestDrift: DevDependencyDrift | undefined;
+let latestSkipped = false;
 let latestCheck = 0;
 let startedChecks = 0;
 let statusCheck: Promise<DevDependencyDrift | undefined> | undefined;
@@ -122,16 +123,26 @@ interface DevDependencyCheck {
 }
 
 /** Reads the current files, `.env` included, as one numbered check. */
-export async function checkDevDependencies(
-  signal?: AbortSignal,
-): Promise<DevDependencyCheck> {
+async function readDevDependencyCheck(signal?: AbortSignal): Promise<
+  DevDependencyCheck & {
+    latestSkipped: boolean;
+    latestDrift: DevDependencyDrift | undefined;
+  }
+> {
   signal?.throwIfAborted();
   const root = configuredSourceRoot();
   if (root && !detector) {
     await initializeDevDependencyDrift();
     signal?.throwIfAborted();
   }
-  if (!root || !detector) return { skipped: false, drift: undefined };
+  if (!root || !detector) {
+    return {
+      skipped: false,
+      drift: undefined,
+      latestSkipped: false,
+      latestDrift: undefined,
+    };
+  }
   // Numbered before its first read: anything read earlier would be older than
   // the number claims.
   const check = ++startedChecks;
@@ -148,15 +159,27 @@ export async function checkDevDependencies(
   if (check > latestCheck) {
     latestCheck = check;
     latestDrift = drift;
+    latestSkipped = skipped;
   }
-  return { skipped, drift };
+  return { skipped, drift, latestSkipped, latestDrift };
+}
+
+/**
+ * Reads the current files and returns the latest accepted snapshot so a slow
+ * watcher check cannot regress baseline or broadcast state.
+ */
+export async function checkDevDependencies(
+  signal?: AbortSignal,
+): Promise<DevDependencyCheck> {
+  const { latestSkipped, latestDrift } = await readDevDependencyCheck(signal);
+  return { skipped: latestSkipped, drift: latestDrift };
 }
 
 /** Reads the current files. A restart decision must not trust an older check. */
 export async function getDevDependencyDriftAsync(
   signal?: AbortSignal,
 ): Promise<DevDependencyDrift | undefined> {
-  return (await checkDevDependencies(signal)).drift;
+  return (await readDevDependencyCheck(signal)).drift;
 }
 
 /** The newest finished check, for callers that cannot wait for another. */

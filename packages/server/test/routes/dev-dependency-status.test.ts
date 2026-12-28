@@ -148,6 +148,7 @@ it("keeps a check that follows a gap over a watcher check that began before it",
   );
   environment.resolve(false);
   await older;
+  expect(baseline.currentDrift).toEqual(drift("after the gap"));
   expect((await get("/status")).dependencyDrift).toEqual(
     drift("after the gap"),
   );
