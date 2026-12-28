@@ -1,10 +1,22 @@
-import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readDevManualRestartStatus } from "../../../../scripts/dev-manual-restart.mjs";
-import { readDevRuntimeSource } from "../../../../scripts/dev-runtime-source.mjs";
+import {
+  readDevRuntimeSource,
+  readDevRuntimeSourceAsync,
+} from "../../../../scripts/dev-runtime-source.mjs";
 import {
   captureProcessIdentity,
   createControlPipePath,
@@ -13,27 +25,43 @@ import {
   readProviderHostDescriptorAsync,
   writeProviderHostDescriptor,
 } from "../../../../scripts/provider-runtime-discovery.mjs";
+import { retryWindowsFileContentionAsync } from "../../../../scripts/windows-file-contention.mjs";
 
-const reads = vi.hoisted(() => ({ sync: 0, async: 0, fail: () => undefined }));
+const files = vi.hoisted(() => ({
+  root: undefined,
+  sync: [],
+  opens: 0,
+  /** Runs before each descriptor open; may throw or replace the entry. */
+  beforeOpen: async () => {},
+}));
 vi.mock("node:fs", async (original) => {
   const actual = await original();
-  const readFileSync = (path, ...args) => {
-    if (String(path).endsWith("host.json")) reads.sync++;
-    return actual.readFileSync(path, ...args);
+  const recorded =
+    (name) =>
+    (path, ...args) => {
+      if (files.root && String(path).startsWith(files.root))
+        files.sync.push(`${name} ${path}`);
+      return actual[name](path, ...args);
+    };
+  return {
+    ...actual,
+    ...Object.fromEntries(
+      ["readFileSync", "realpathSync", "lstatSync", "existsSync"].map(
+        (name) => [name, recorded(name)],
+      ),
+    ),
   };
-  return { ...actual, readFileSync };
 });
 vi.mock("node:fs/promises", async (original) => {
   const actual = await original();
-  const readFile = async (path, ...args) => {
+  const open = async (path, ...args) => {
     if (String(path).endsWith("host.json")) {
-      reads.async++;
-      const code = reads.fail();
-      if (code) throw Object.assign(new Error(code), { code });
+      files.opens++;
+      await files.beforeOpen();
     }
-    return actual.readFile(path, ...args);
+    return actual.open(path, ...args);
   };
-  return { ...actual, readFile };
+  return { ...actual, open };
 });
 
 let root;
@@ -88,19 +116,39 @@ beforeEach(async () => {
     controlSocketPath: paths.controlSocketPath,
     tokenFilePath: paths.tokenPath,
   });
-  Object.assign(reads, { sync: 0, async: 0, fail: () => undefined });
+  Object.assign(files, {
+    root,
+    sync: [],
+    opens: 0,
+    beforeOpen: async () => {},
+  });
 });
 
 afterEach(async () => {
+  files.root = undefined;
   Object.defineProperty(process, "platform", platform);
   await rm(root, { recursive: true, force: true });
 });
 
-it("keeps the event loop running while Windows briefly holds the descriptor", async () => {
+const contention = (code) => Object.assign(new Error(code), { code });
+
+/** Replaces the entry the way a writer does, so the path names a new file. */
+async function replaceDescriptor(descriptorId, mode = 0o600) {
+  const next = join(paths.runtimeDir, "next.json");
+  const descriptor = JSON.parse(await readFile(paths.descriptorPath, "utf8"));
+  await writeFile(next, JSON.stringify({ ...descriptor, descriptorId }));
+  await chmod(next, mode);
+  await rename(next, paths.descriptorPath);
+}
+
+it("reads the manual restart status with no synchronous I/O while Windows holds the descriptor", async () => {
   const codes = ["EBUSY", "EPERM", "EACCES"];
+  files.beforeOpen = async () => {
+    const code = codes.shift();
+    if (code) throw contention(code);
+  };
   let ticksDuringRetries = 0;
   const ticker = setInterval(() => ticksDuringRetries++, 1);
-  reads.fail = () => codes.shift();
   actAsWindows();
   try {
     const status = await readDevManualRestartStatus(root, env);
@@ -109,36 +157,70 @@ it("keeps the event loop running while Windows briefly holds the descriptor", as
   } finally {
     clearInterval(ticker);
   }
-  expect(reads).toMatchObject({ sync: 0, async: 4 });
+  expect(files.sync).toEqual([]);
+  expect(files.opens).toBe(4);
   expect(ticksDuringRetries).toBeGreaterThan(0);
 });
 
-it("stops retrying on abort and reports a hold that outlasts the limit", async () => {
+it("fingerprints the same source graph as the wrapper's synchronous reader", async () => {
+  await writeFile(
+    join(root, "scripts/dev.js"),
+    'import "./helper.mjs"; import "./missing.mjs"; import "node:fs";',
+  );
+  await writeFile(
+    join(root, "scripts/helper.mjs"),
+    'export * from "./dev.js"; import "./provider-runtime-host.mjs";',
+  );
+  for (const component of ["wrapper", "provider-host"]) {
+    expect(await readDevRuntimeSourceAsync(root, component)).toEqual(
+      readDevRuntimeSource(root, component),
+    );
+  }
+});
+
+it("starts nothing once aborted, stops retrying on abort and reports a lasting hold", async () => {
   actAsWindows();
-  reads.fail = () => "EBUSY";
+  files.beforeOpen = async () => {
+    throw contention("EBUSY");
+  };
+  const gone = AbortSignal.abort();
+  await expect(readProviderHostDescriptorAsync(paths, gone)).rejects.toBe(
+    gone.reason,
+  );
+  expect(files.opens).toBe(0);
+
   const controller = new AbortController();
   const aborted = readProviderHostDescriptorAsync(paths, controller.signal);
   const rejected = expect(aborted).rejects.toMatchObject({
     name: "AbortError",
   });
-  await vi.waitFor(() => expect(reads.async).toBeGreaterThan(1));
+  await vi.waitFor(() => expect(files.opens).toBeGreaterThan(1));
   controller.abort();
   await rejected;
-  const attempts = reads.async;
+  const opens = files.opens;
 
   // An unreadable descriptor must not pass for an absent host.
   const startedAt = performance.now();
   vi.spyOn(performance, "now").mockImplementation(
-    () => startedAt + (reads.async - attempts) * 600,
+    () => startedAt + (files.opens - opens) * 600,
   );
   try {
     await expect(readDevManualRestartStatus(root, env)).rejects.toMatchObject({
       code: "EBUSY",
     });
-    expect(reads.async - attempts).toBe(3);
+    expect(files.opens - opens).toBe(3);
   } finally {
     vi.restoreAllMocks();
   }
+});
+
+it("never invokes a retried operation for an aborted signal", async () => {
+  const operation = vi.fn();
+  const gone = AbortSignal.abort();
+  await expect(retryWindowsFileContentionAsync(operation, gone)).rejects.toBe(
+    gone.reason,
+  );
+  expect(operation).not.toHaveBeenCalled();
 });
 
 it("returns the synchronous reader's result and treats a missing descriptor as no host", async () => {
@@ -152,13 +234,53 @@ it("returns the synchronous reader's result and treats a missing descriptor as n
   expect((await readDevManualRestartStatus(root, env)).notice).toBeUndefined();
 });
 
-it.skipIf(process.platform === "win32")(
-  "refuses a descriptor that others can read before opening it",
-  async () => {
+it("reads a replacement that lands between the path checks and the open", async () => {
+  files.beforeOpen = async () => {
+    if (files.opens === 1) await replaceDescriptor("replacement");
+  };
+  expect(await readProviderHostDescriptorAsync(paths)).toMatchObject({
+    descriptorId: "replacement",
+  });
+  expect(files.opens).toBe(2);
+});
+
+describe.skipIf(process.platform === "win32")("with POSIX permissions", () => {
+  it("refuses a descriptor that others can read before opening it", async () => {
     await chmod(paths.descriptorPath, 0o644);
     await expect(readProviderHostDescriptorAsync(paths)).rejects.toThrow(
       "not private",
     );
-    expect(reads.async).toBe(0);
-  },
-);
+    expect(files.opens).toBe(0);
+  });
+
+  it.each([
+    [
+      "a shared file",
+      "not private",
+      () => replaceDescriptor("replacement", 0o644),
+    ],
+    [
+      "a link",
+      "not a file",
+      async () => {
+        const target = join(paths.runtimeDir, "target.json");
+        await rename(paths.descriptorPath, target);
+        await symlink(target, paths.descriptorPath);
+      },
+    ],
+  ])(
+    "checks the entry again when %s replaces it during backoff",
+    async (_name, message, replace) => {
+      actAsWindows();
+      files.beforeOpen = async () => {
+        if (files.opens > 1) return;
+        await replace();
+        throw contention("EBUSY");
+      };
+      await expect(readProviderHostDescriptorAsync(paths)).rejects.toThrow(
+        message,
+      );
+      expect(files.opens).toBe(1);
+    },
+  );
+});

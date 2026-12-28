@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { access } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -9,6 +9,7 @@ import type {
 import { getModuleEnv } from "./yaModuleEnv.js";
 
 type Detector = typeof import("../../../scripts/dev-reload-dependencies.mjs");
+type ManualRestart = typeof import("../../../scripts/dev-manual-restart.mjs");
 
 const sourceRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const detectorUrl = new URL(
@@ -19,7 +20,9 @@ const manualRestartUrl = new URL(
   "../../../scripts/dev-manual-restart.mjs",
   import.meta.url,
 );
+let hasCheckoutScripts = false;
 let detector: Detector | undefined;
+let manualRestart: ManualRestart | undefined;
 let loading: Promise<void> | undefined;
 
 /** The newest finished drift check, whoever asked for it. */
@@ -27,7 +30,8 @@ let latestDrift: DevDependencyDrift | undefined;
 let latestCheck = 0;
 let startedChecks = 0;
 let statusCheck: Promise<DevDependencyDrift | undefined> | undefined;
-const driftWatches = new Set<symbol>();
+/** Set while a watch vouches for checks that started after `since`. */
+let coverage: { since: number; recheck?: () => void } | undefined;
 
 function configuredSourceRoot(): string | undefined {
   const wrapperRoot = process.env.YEP_DEV_SOURCE_ROOT;
@@ -37,16 +41,31 @@ function configuredSourceRoot(): string | undefined {
   return undefined;
 }
 
+/** The wrapper's checkout, known once `initializeDevDependencyDrift` settles. */
 export function getDevReloadSourceRoot(): string | undefined {
-  const root = configuredSourceRoot();
-  return root && existsSync(detectorUrl) ? root : undefined;
+  return hasCheckoutScripts ? configuredSourceRoot() : undefined;
+}
+
+/** A packaged server has no checkout scripts. */
+async function findDevReloadSourceRoot(): Promise<string | undefined> {
+  if (!hasCheckoutScripts && configuredSourceRoot()) {
+    hasCheckoutScripts = await access(detectorUrl).then(
+      () => true,
+      () => false,
+    );
+  }
+  return getDevReloadSourceRoot();
 }
 
 export async function initializeDevDependencyDrift(): Promise<void> {
-  if (!getDevReloadSourceRoot()) return;
+  if (!(await findDevReloadSourceRoot())) return;
   loading ??= (async () => {
     try {
-      detector = await import(detectorUrl.href);
+      const loaded: Detector = await import(detectorUrl.href);
+      // Node loads these packages' own modules synchronously, so do it at
+      // startup instead of in the first request.
+      await loaded.loadDevDependencyParsers();
+      detector = loaded;
     } catch (error) {
       console.warn("[Dev] Could not load dependency drift detector:", error);
     }
@@ -64,15 +83,13 @@ export async function readDevManualRestartStatus(
   signal?: AbortSignal,
   activeHost?: { hostSha256?: string; hostDependencySha256?: string },
 ) {
-  const root = getDevReloadSourceRoot();
-  if (!root || !existsSync(manualRestartUrl)) return;
-  const manualRestartDetector = (await import(
-    manualRestartUrl.href
-  )) as typeof import("../../../scripts/dev-manual-restart.mjs");
+  const root = await findDevReloadSourceRoot();
+  if (!root) return;
+  manualRestart ??= (await import(manualRestartUrl.href)) as ManualRestart;
   signal?.throwIfAborted();
   const wrapper = getModuleEnv("dev-wrapper");
   const host = getModuleEnv("provider-runtime");
-  return manualRestartDetector.readDevManualRestartStatus(
+  return manualRestart.readDevManualRestartStatus(
     root,
     {
       YEP_DEV_WRAPPER_IDENTITY: wrapper.IDENTITY,
@@ -117,6 +134,7 @@ export async function getDevDependencyDriftAsync(
   const drift = skipped
     ? undefined
     : await detector.checkDevDependencyDriftAsync(root, signal);
+  signal?.throwIfAborted();
   // A slow check must not replace the result of one that started after it.
   if (check > latestCheck) {
     latestCheck = check;
@@ -131,27 +149,33 @@ export function getLatestDevDependencyDrift(): DevDependencyDrift | undefined {
 }
 
 /**
- * Drift for status reads. While a watcher rechecks every change this is its
- * last result, so a stalled disk cannot delay a poll. Otherwise concurrent
- * callers share one check of the current files.
+ * Drift for status reads. While a watch covers the inputs this is the last
+ * result, so a stalled disk cannot delay a poll. Otherwise concurrent callers
+ * share one check of the current files.
  */
 export function readDevDependencyDrift(): Promise<
   DevDependencyDrift | undefined
 > {
-  if (driftWatches.size > 0 && latestCheck > 0)
+  if (coverage && latestCheck > coverage.since) {
+    coverage.recheck?.();
     return Promise.resolve(latestDrift);
+  }
   statusCheck ??= getDevDependencyDriftAsync().finally(() => {
     statusCheck = undefined;
   });
   return statusCheck;
 }
 
-/** Declares that the caller rechecks drift on every change until released. */
-export function holdDevDependencyDriftWatch(): () => void {
-  const watch = Symbol("dev-dependency-drift");
-  driftWatches.add(watch);
+/**
+ * Declares that the caller now watches every input and checks drift on each
+ * change. Status reads trust only checks that start after this. `recheck` runs
+ * on each of those reads, for inputs whose changes the watch can miss.
+ */
+export function coverDevDependencyDrift(recheck?: () => void): () => void {
+  const covering = { since: startedChecks, recheck };
+  coverage = covering;
   return () => {
-    driftWatches.delete(watch);
+    if (coverage === covering) coverage = undefined;
   };
 }
 

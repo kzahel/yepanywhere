@@ -19,6 +19,7 @@ const inputs = [
   "packages/shared/package.json",
   "packages/client/package.json",
   // A native Windows watcher can prevent pnpm from replacing its store.
+  // Its stand-in can miss a write to the lockfile that a drift check reads.
   process.platform === "win32"
     ? "node_modules/.modules.yaml"
     : "node_modules/.pnpm/lock.yaml",
@@ -28,9 +29,9 @@ export function watchDevDependencies(
   root: string,
   onChange: (file: string) => void,
   onGap?: () => void,
-  onLost?: () => void,
+  onCoverage?: (covered: boolean) => void,
 ): () => void {
-  return watchDevInputs(root, inputs, onChange, onGap, onLost);
+  return watchDevInputs(root, inputs, onChange, onGap, onCoverage);
 }
 
 interface InputState {
@@ -130,23 +131,42 @@ export function watchDevInputs(
   onChange: (file: string) => void,
   /** A write to the inputs may have gone unreported. */
   onGap?: () => void,
-  /** Later writes to some inputs will go unreported. */
-  onLost?: () => void,
+  /** Whether later writes to every input will be reported, when that changes. */
+  onCoverage?: (covered: boolean) => void,
 ): () => void {
   // One lease per ancestor of the fixed input paths. Watching the parent of
   // each directory also covers missing or atomically replaced directories.
   const watchers = new Map<string, FSWatcher>();
+  /** Directories without a watch that no other watch here will restore. */
+  const uncovered = new Set<string>();
+  const isWithin = (path: string, directory: string) =>
+    directory === "." || path === directory || path.startsWith(`${directory}/`);
+  const lose = (directory: string, error: unknown) => {
+    // A live parent watch reattaches a directory that is merely missing.
+    if (
+      (error as NodeJS.ErrnoException).code === "ENOENT" &&
+      directory !== "." &&
+      watchers.has(posix.dirname(directory))
+    )
+      return;
+    uncovered.add(directory);
+    onCoverage?.(false);
+  };
   const release = (directory: string) => {
-    const closing = [...watchers].filter(
-      ([path]) =>
-        directory === "." ||
-        path === directory ||
-        path.startsWith(`${directory}/`),
-    );
+    const closing = [...watchers].filter(([path]) => isWithin(path, directory));
     // Closing one watch reports a gap on its siblings, so disown them all first.
     for (const [path] of closing) watchers.delete(path);
     for (const [, watcher] of closing) watcher.close();
   };
+
+  function reattach(directory: string, paths: string[]) {
+    const wasCovered = uncovered.size === 0;
+    release(directory);
+    for (const path of uncovered)
+      if (isWithin(path, directory)) uncovered.delete(path);
+    attach(directory, paths);
+    if (!wasCovered && uncovered.size === 0) onCoverage?.(true);
+  }
 
   function attach(directory: string, paths: string[]) {
     const children = new Map<string, string[]>();
@@ -173,8 +193,7 @@ export function watchDevInputs(
             const full = posix.join(directory, child);
             if (!files.includes(full)) {
               if (name && event !== "rename") continue;
-              release(full);
-              attach(full, files);
+              reattach(full, files);
             }
             for (const file of files) onChange(file);
           }
@@ -183,8 +202,8 @@ export function watchDevInputs(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
         console.warn("[SourceWatcher] Cannot watch development inputs:", error);
-        onLost?.();
       }
+      lose(directory, error);
       return;
     }
     watchers.set(directory, watcher);
@@ -199,8 +218,8 @@ export function watchDevInputs(
           "[SourceWatcher] Development input watcher failed:",
           error,
         );
-        onLost?.();
       }
+      lose(directory, error);
       for (const file of paths) onChange(file);
     });
     for (const [child, files] of children) {

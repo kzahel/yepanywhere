@@ -25,8 +25,12 @@ export function retryWindowsFileContention(operation) {
   }
 }
 
-/** The same retry without holding the event loop between attempts. */
+/**
+ * The same retry without holding the event loop between attempts. An aborted
+ * signal starts no further attempt.
+ */
 export async function retryWindowsFileContentionAsync(operation, signal) {
+  signal?.throwIfAborted();
   if (process.platform !== "win32") return operation();
   const deadline = performance.now() + FILE_CONTENTION_MS;
   for (let delayMs = 5; ; delayMs = Math.min(50, delayMs * 2)) {
@@ -37,5 +41,6 @@ export async function retryWindowsFileContentionAsync(operation, signal) {
         throw error;
     }
     await sleepFor(delayMs, undefined, { signal });
+    signal?.throwIfAborted();
   }
 }

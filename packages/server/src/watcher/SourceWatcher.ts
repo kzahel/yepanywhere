@@ -2,8 +2,8 @@ import type * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  coverDevDependencyDrift,
   getDevReloadSourceRoot,
-  holdDevDependencyDriftWatch,
   initializeDevDependencyDrift,
 } from "../dev-reload-dependencies.js";
 import {
@@ -104,21 +104,11 @@ export class SourceWatcher {
       signal,
     );
     if (root) {
-      const releaseDrift = holdDevDependencyDriftWatch();
-      const stopWatching = watchDevDependencies(
+      this.stopWatchingDependencies = this.watchDependencies(
         root,
-        () => {
-          if (signal.aborted) return;
-          this.pendingDependencyCheck = true;
-          this.scheduleEvent();
-        },
+        signal,
         onGap,
-        releaseDrift,
       );
-      this.stopWatchingDependencies = () => {
-        releaseDrift();
-        stopWatching();
-      };
     }
 
     try {
@@ -144,6 +134,46 @@ export class SourceWatcher {
     } catch (error) {
       console.error("[SourceWatcher] Failed to start:", error);
     }
+  }
+
+  private watchDependencies(
+    root: string,
+    signal: AbortSignal,
+    onGap: () => void,
+  ): () => void {
+    const check = () => {
+      if (signal.aborted) return;
+      this.pendingDependencyCheck = true;
+      this.scheduleEvent();
+    };
+    // Windows cannot watch the installed lockfile itself, so status reads also
+    // ask for a check. One that is already due stays due.
+    const recheck =
+      process.platform === "win32"
+        ? () => {
+            if (!this.pendingDependencyCheck) check();
+          }
+        : undefined;
+    let release: (() => void) | undefined;
+    const setCoverage = (covered: boolean) => {
+      release?.();
+      release = covered ? coverDevDependencyDrift(recheck) : undefined;
+    };
+    setCoverage(true);
+    const stopWatching = watchDevDependencies(
+      root,
+      check,
+      () => {
+        // Distrust earlier checks until one follows the gap.
+        if (release) setCoverage(true);
+        onGap();
+      },
+      setCoverage,
+    );
+    return () => {
+      release?.();
+      stopWatching();
+    };
   }
 
   /**

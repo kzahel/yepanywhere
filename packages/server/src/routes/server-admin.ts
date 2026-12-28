@@ -82,7 +82,7 @@ export async function triggerServerRestart({
   // A supervised generation disposes its readers during wrapper-owned shutdown.
   if (await requestWrapperReload()) return;
   await runBeforeRestart(beforeRestart, beforeRestartTimeoutMs);
-  markDevReloadRequested();
+  await markDevReloadRequested();
 
   // Process supervisor (scripts/dev.js, systemd, pm2) will restart the process.
   setTimeout(() => {

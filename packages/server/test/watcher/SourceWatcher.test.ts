@@ -48,7 +48,7 @@ let root: string;
 let sourceDir: string;
 let watcher: SourceWatcher;
 let events: SourceChangeEvent[];
-let driftWatched = false;
+let coverage: { recheck?: () => void } | undefined;
 
 vi.mock("../../src/watcher/SharedDirectoryWatcher.js", () => ({
   watchSharedDirectory: (
@@ -67,10 +67,11 @@ vi.mock("../../src/dev-reload-dependencies.js", () => ({
   getDevDependencyDriftAsync: vi.fn(async (signal, skipped) =>
     skipped ? undefined : checkDevDependencyDriftAsync(root, signal),
   ),
-  holdDevDependencyDriftWatch: () => {
-    driftWatched = true;
+  coverDevDependencyDrift: (recheck?: () => void) => {
+    const covering = { recheck };
+    coverage = covering;
     return () => {
-      driftWatched = false;
+      if (coverage === covering) coverage = undefined;
     };
   },
   isDevReloadPreflightSkippedAsync: shouldSkipDevReloadPreflightAsync,
@@ -425,25 +426,100 @@ it("batches native dependency notices and publishes the async baseline drift", a
   expect(check).toHaveBeenCalledTimes(1);
 });
 
-it("vouches for its drift result only while every dependency watch works", async () => {
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  try {
-    await watcher.start();
-    expect(driftWatched).toBe(true);
-    watchOf(join(root, "packages/server")).emit(
+describe("dependency coverage", () => {
+  // The manual restart notice also watches the root.
+  const emitAt = (directory: string, ...event: [string, ...unknown[]]) => {
+    for (const watch of [...watches])
+      if (watch.directory === join(root, directory)) watch.emit(...event);
+  };
+  const fail = (directory: string, code: string) =>
+    emitAt(
+      directory,
       "error",
-      Object.assign(new Error("watch limit"), { code: "ENOSPC" }),
+      Object.assign(new Error("watch failed"), { code }),
     );
-    expect(driftWatched).toBe(false);
-    expect(warn).toHaveBeenCalledOnce();
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    warn.mockRestore();
+  });
+
+  it("ends when the root watch fails, even if the root is only missing", async () => {
+    await watcher.start();
+    expect(coverage).toBeDefined();
+    fail(".", "ENOENT");
+    expect(coverage).toBeUndefined();
     watcher.stop();
     await watcher.start();
-    expect(driftWatched).toBe(true);
+    expect(coverage).toBeDefined();
     watcher.stop();
-    expect(driftWatched).toBe(false);
-  } finally {
-    warn.mockRestore();
-  }
+    expect(coverage).toBeUndefined();
+  });
+
+  it("survives a missing child whose parent watch can restore it", async () => {
+    await watcher.start();
+    rmSync(join(root, "packages/client"), { recursive: true });
+    fail("packages/client", "ENOENT");
+    expect(coverage).toBeDefined();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("returns as a new coverage once a failed child is watched again", async () => {
+    await watcher.start();
+    const before = coverage;
+    fail("packages/client", "EMFILE");
+    fail("packages/server", "ENOSPC");
+    expect(coverage).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(2);
+    const reappear = (name: string) =>
+      emitAt("packages", "change", "rename", name);
+    reappear("client");
+    expect(coverage).toBeUndefined();
+    reappear("server");
+    // Only a check that starts from here on may be trusted again.
+    expect(coverage).toBeDefined();
+    expect(coverage).not.toBe(before);
+    const check = vi.mocked(getDevDependencyDriftAsync).mockClear();
+    await advance(DEBOUNCE_MS);
+    expect(check).toHaveBeenCalled();
+  });
+
+  it("restarts at an observation gap", async () => {
+    await watcher.start();
+    const before = coverage;
+    emitAt(".", "observation-gap");
+    expect(coverage).toBeDefined();
+    expect(coverage).not.toBe(before);
+  });
+
+  it("announces a Windows install that only a status read can notice", async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    try {
+      await watcher.start();
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+    await settle();
+    write(installedLock, staleLock);
+    await advance(10 * DEBOUNCE_MS);
+    expect(events).toEqual([]);
+    const check = vi.mocked(getDevDependencyDriftAsync).mockClear();
+    // Frequent reads must not postpone the check they ask for.
+    for (let read = 0; read < 4; read++) {
+      coverage?.recheck?.();
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS / 4);
+    }
+    await finishReads();
+    await vi.waitFor(() =>
+      expect(events).toMatchObject([
+        { dependencyDrift: { issues: expect.any(Array) } },
+      ]),
+    );
+    expect(check).toHaveBeenCalledTimes(1);
+  });
 });
 
 it("resolves a concurrent second start only once the watches are attached", async () => {

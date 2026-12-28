@@ -4,6 +4,7 @@ import type {
   SafeRestartState,
 } from "@yep-anywhere/shared/safe-restart";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getDevDependencyDriftAsync } from "../../src/dev-reload-dependencies.js";
 import { DevReloadRejected } from "../../src/dev-wrapper-client.js";
 import { SafeRestartService } from "../../src/services/SafeRestartService.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
@@ -12,6 +13,7 @@ const checkDrift = vi.hoisted(() =>
   vi.fn<() => Promise<DevDependencyDrift | undefined>>(),
 );
 vi.mock("../../../../scripts/dev-reload-dependencies.mjs", () => ({
+  loadDevDependencyParsers: async () => {},
   shouldSkipDevReloadPreflightAsync: async () => false,
   checkDevDependencyDriftAsync: checkDrift,
 }));
@@ -99,6 +101,102 @@ describe("SafeRestartService", () => {
     } finally {
       service.dispose();
     }
+  });
+
+  it.each([
+    { name: "blocked", replacement: staleDrift, restarts: 0 },
+    { name: "restarted", replacement: undefined, restarts: 1 },
+  ])(
+    "leaves a rescheduled restart $name by its own check, not the cancelled one's",
+    async ({ replacement, restarts }) => {
+      // The newest result outlives a test, so start from a clean one.
+      await getDevDependencyDriftAsync();
+      checkDrift.mockClear();
+      const queue: string[] = [];
+      const resumed = Promise.withResolvers<void>();
+      const restart = vi.fn();
+      const service = new SafeRestartService({
+        eventBus: new EventBus(),
+        getWorkerActivity: () => ({
+          activeWorkers: 0,
+          queueLength: 0,
+          hasActiveWork: false,
+        }),
+        restart,
+        pauseProjectQueueDispatch: async () => {
+          queue.push("pause");
+          return true;
+        },
+        resumeProjectQueueDispatch: async () => {
+          await resumed.promise;
+          queue.push("resume");
+        },
+        cancelPreservedWork: () => queue.push("forget"),
+        preparePreservedWork: () => {
+          queue.push("preserve");
+        },
+      });
+      const cancelledCheck = Promise.withResolvers<
+        DevDependencyDrift | undefined
+      >();
+      const ownCheck = Promise.withResolvers<DevDependencyDrift | undefined>();
+      checkDrift
+        .mockReturnValueOnce(cancelledCheck.promise)
+        .mockReturnValueOnce(ownCheck.promise);
+      try {
+        const first = service.schedule();
+        await vi.waitFor(() => expect(checkDrift).toHaveBeenCalledTimes(1));
+        const cancelled = service.cancel();
+        const second = service.schedule();
+        resumed.resolve();
+        await cancelled;
+        await vi.waitFor(() => expect(checkDrift).toHaveBeenCalledTimes(2));
+
+        // The cancelled check says the opposite of the replacement's own.
+        cancelledCheck.resolve(replacement ? undefined : staleDrift);
+        await first;
+        expect(restart).not.toHaveBeenCalled();
+        expect(service.getState()).toMatchObject({
+          status: "scheduled",
+          blockers: [],
+        });
+
+        ownCheck.resolve(replacement);
+        await second;
+        expect(restart).toHaveBeenCalledTimes(restarts);
+        expect(queue).toEqual([
+          "pause",
+          "resume",
+          "forget",
+          "pause",
+          ...(restarts ? ["preserve"] : []),
+        ]);
+      } finally {
+        service.dispose();
+      }
+    },
+  );
+
+  it("does not commit a handoff once disposed", async () => {
+    const committed = vi.fn();
+    const service = new SafeRestartService({
+      eventBus: new EventBus(),
+      getWorkerActivity: () => ({
+        activeWorkers: 0,
+        queueLength: 0,
+        hasActiveWork: false,
+      }),
+      restart: (canCommit) => {
+        service.dispose();
+        committed(canCommit());
+        return false;
+      },
+    });
+    await service.schedule();
+    expect(committed).toHaveBeenCalledExactlyOnceWith(false);
+    committed.mockClear();
+    await service.schedule();
+    expect(committed).not.toHaveBeenCalled();
   });
 
   it("reports dependencies that went stale during a refused handoff and stops retrying", async () => {

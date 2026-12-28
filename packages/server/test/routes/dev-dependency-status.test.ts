@@ -2,9 +2,9 @@ import { fileURLToPath } from "node:url";
 import type { DevDependencyDrift } from "@yep-anywhere/shared/safe-restart";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  coverDevDependencyDrift,
   getDevDependencyDriftAsync,
   getLatestDevDependencyDrift,
-  holdDevDependencyDriftWatch,
 } from "../../src/dev-reload-dependencies.js";
 import { createDevRoutes } from "../../src/routes/dev.js";
 import {
@@ -25,6 +25,7 @@ const syncRead = vi.hoisted(() =>
 vi.mock("../../../../scripts/dev-reload-dependencies.mjs", () => ({
   shouldSkipDevReloadPreflight: syncRead,
   checkDevDependencyDrift: syncRead,
+  loadDevDependencyParsers: async () => {},
   shouldSkipDevReloadPreflightAsync: async () => false,
   checkDevDependencyDriftAsync: check,
 }));
@@ -90,21 +91,27 @@ it("shares one check among concurrent polls and rereads for the next without a w
 });
 
 it("answers polls from the watched result while a check is stalled", async () => {
-  releaseWatch = holdDevDependencyDriftWatch();
-  check.mockResolvedValueOnce(drift("watched"));
+  check.mockResolvedValueOnce(drift("before the watch"));
   await getDevDependencyDriftAsync();
+  const recheck = vi.fn();
+  releaseWatch = coverDevDependencyDrift(recheck);
+  // A write between that check and the watch would have gone unnoticed.
+  check.mockResolvedValueOnce(drift("watched"));
+  expect((await get("/status")).dependencyDrift).toEqual(drift("watched"));
+  expect(recheck).not.toHaveBeenCalled();
   const stalled = Promise.withResolvers<undefined>();
   check.mockReturnValueOnce(stalled.promise);
-  const recheck = getDevDependencyDriftAsync();
+  const stalledCheck = getDevDependencyDriftAsync();
 
   expect((await get("/status")).dependencyDrift).toEqual(drift("watched"));
   expect((await get("/safe-restart")).blockers).toEqual([
     { type: "stale-dependencies", count: 1 },
   ]);
+  expect(recheck).toHaveBeenCalledTimes(2);
   stalled.resolve(undefined);
-  await recheck;
+  await stalledCheck;
   expect(await get("/status")).not.toHaveProperty("dependencyDrift");
-  expect(check).toHaveBeenCalledTimes(2);
+  expect(check).toHaveBeenCalledTimes(3);
 
   // A lost watch leaves nobody to refresh the result.
   releaseWatch();
@@ -124,7 +131,7 @@ it("does not let a slow check replace the result of a later one", async () => {
 });
 
 it("refuses an immediate restart from the current files, not the watched result", async () => {
-  releaseWatch = holdDevDependencyDriftWatch();
+  releaseWatch = coverDevDependencyDrift();
   await getDevDependencyDriftAsync();
   check.mockResolvedValueOnce(drift("changed"));
   const beforeRestart = vi.fn();

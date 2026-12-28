@@ -44,7 +44,7 @@ const poll = (read) => expect.poll(read, { timeout: 15_000 });
 vi.mock("../../src/dev-reload-dependencies.js", () => ({
   getDevReloadSourceRoot: () => root,
   readDevDependencyDrift: async () => undefined,
-  holdDevDependencyDriftWatch: () => () => {},
+  coverDevDependencyDrift: () => () => {},
   getDevDependencyDriftAsync: async () => undefined,
   getDevManualRestartDescriptorPath: () => env.YEP_PROVIDER_RUNTIME_DESCRIPTOR,
   readDevManualRestartStatus: (signal) => inspectRuntime(root, env, signal),
@@ -234,7 +234,23 @@ describe("with watches that report no writes", () => {
 
   const start = async (recheckMs = 10_000) => {
     stop = watchDevManualRestart(root, eventBus, 20, recheckMs);
-    await vi.advanceTimersByTimeAsync(0);
+    await finishReads();
+  };
+  /** The fake clock must not outrun the real file reads. */
+  const finishReads = async () => {
+    const { results } = inspectRuntime.mock;
+    let finished = -1;
+    while (finished !== results.length) {
+      finished = results.length;
+      await Promise.allSettled(results.map(({ value }) => value));
+      await vi.advanceTimersByTimeAsync(0);
+    }
+  };
+  const advance = async (ms) => {
+    for (let elapsed = 0; elapsed < ms; elapsed += 20) {
+      await vi.advanceTimersByTimeAsync(20);
+      await finishReads();
+    }
   };
   const reportGap = () => [...silentWatches].at(-1).emit("observation-gap");
 
@@ -248,10 +264,10 @@ describe("with watches that report no writes", () => {
   it("notices a write made before its new watches start", async () => {
     await start();
     // Outlast the scan that directly follows attachment.
-    await vi.advanceTimersByTimeAsync(20);
+    await advance(20);
     expect(inspectRuntime).toHaveBeenCalledTimes(2);
     await write(wrapperHelper, "export const helper = 2;");
-    await vi.advanceTimersByTimeAsync(20_000);
+    await advance(20_000);
     expect(getDevManualRestartNotice(eventBus)).toEqual(notice);
   });
 
@@ -262,11 +278,11 @@ describe("with watches that report no writes", () => {
     "rescans promptly when other watches change %s",
     async (_when, age, timers) => {
       await start();
-      await vi.advanceTimersByTimeAsync(age);
+      await advance(age);
       expect(vi.getTimerCount()).toBe(timers);
       await write(wrapperHelper, "export const helper = 2;");
       reportGap();
-      await vi.advanceTimersByTimeAsync(20);
+      await advance(20);
       expect(getDevManualRestartNotice(eventBus)).toEqual(notice);
     },
   );
@@ -283,8 +299,10 @@ describe("with watches that report no writes", () => {
         verifyHost,
       }));
       await start(recheckMs);
-      while (!verifyHost.mock.calls.length)
+      while (!verifyHost.mock.calls.length) {
         await vi.advanceTimersToNextTimerAsync();
+        await finishReads();
+      }
       await write(wrapperHelper, "export const helper = 2;");
       if (phase === "running") {
         verifyHost.mockImplementationOnce(async () => {
@@ -293,7 +311,7 @@ describe("with watches that report no writes", () => {
         });
         await vi.advanceTimersToNextTimerAsync();
       } else reportGap();
-      await vi.advanceTimersByTimeAsync(20);
+      await advance(20);
       expect(getDevManualRestartNotice(eventBus)).toEqual(notice);
     },
   );
@@ -301,14 +319,14 @@ describe("with watches that report no writes", () => {
   it("schedules nothing when stopping closes its watches one by one", async () => {
     env.YEP_PROVIDER_RUNTIME_DESCRIPTOR = paths.descriptorPath;
     await start();
-    await vi.advanceTimersByTimeAsync(20_000);
+    await advance(20_000);
     expect(vi.getTimerCount()).toBe(0);
     expect(silentWatches.size).toBeGreaterThan(2);
     const inspections = inspectRuntime.mock.calls.length;
     stop();
     expect(silentWatches.size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
-    await vi.advanceTimersByTimeAsync(20_000);
+    await advance(20_000);
     expect(inspectRuntime).toHaveBeenCalledTimes(inspections);
   });
 });

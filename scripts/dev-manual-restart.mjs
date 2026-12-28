@@ -1,9 +1,13 @@
 import { execFile } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { realpath } from "node:fs";
 import { promisify } from "node:util";
-import { readDevRuntimeSource } from "./dev-runtime-source.mjs";
+import { readDevRuntimeSourceAsync } from "./dev-runtime-source.mjs";
 import { isSameProviderProcess } from "./provider-process-identity.mjs";
 import { readProviderHostDescriptorAsync } from "./provider-runtime-discovery.mjs";
+
+// The host records its root with JavaScript realpath. `fs/promises` uses the
+// native variant, which spells some Windows paths differently.
+const realpathAsync = promisify(realpath);
 
 function devProviderHostPaths(env = process.env) {
   const {
@@ -54,11 +58,13 @@ export async function readDevManualRestartStatus(
   signal,
   activeHost,
 ) {
-  const canonicalRoot = realpathSync(root);
-  const wrapper = readDevRuntimeSource(canonicalRoot, "wrapper");
+  const canonicalRoot = await realpathAsync(root);
   const hostPaths = devProviderHostPaths(env);
-  const host =
-    hostPaths && readDevRuntimeSource(canonicalRoot, "provider-host");
+  const [wrapper, host] = await Promise.all([
+    readDevRuntimeSourceAsync(canonicalRoot, "wrapper", signal),
+    hostPaths &&
+      readDevRuntimeSourceAsync(canonicalRoot, "provider-host", signal),
+  ]);
   const descriptor =
     hostPaths && (await readHostDescriptor(canonicalRoot, hostPaths, signal));
   const identity = descriptor?.sourceIdentity;

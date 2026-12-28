@@ -513,7 +513,7 @@ async function handleReload(res: http.ServerResponse): Promise<void> {
     sendJson(res, 409, error.failure);
     return;
   }
-  markDevReloadRequested();
+  await markDevReloadRequested();
 
   sendJson(res, 200, {
     message: "Server restarting...",

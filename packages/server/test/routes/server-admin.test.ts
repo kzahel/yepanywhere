@@ -1,4 +1,8 @@
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createServerAdminRoutes,
@@ -83,6 +87,23 @@ describe("server admin routes", () => {
 
     expect(exit).toHaveBeenCalledWith(0);
     expect(order).toEqual(["cleanup", "exit:0"]);
+  });
+
+  it("writes the wrapper's reload marker before it schedules the exit", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "ya-reload-marker-"));
+    const marker = join(directory, "reload");
+    vi.stubEnv("YEP_DEV_RELOAD_SIGNAL_FILE", marker);
+    vi.useFakeTimers();
+    try {
+      await triggerServerRestart({
+        exit: vi.fn(),
+        requestWrapperReload: async () => false,
+      });
+      expect(existsSync(marker)).toBe(true);
+      expect(vi.getTimerCount()).toBe(1);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it("continues restart after cleanup timeout", async () => {

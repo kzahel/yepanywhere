@@ -1394,13 +1394,17 @@ backend is blocked, Ctrl+Shift+R reloads a pending frontend or falls through
 to the browser. Older clients can ignore the new response fields, and older
 servers can omit them.
 
-Dependency and host-descriptor reads for these routes and watchers never block
-the server's event loop, including while Windows holds a file. The status
-routes answer from the watcher's last dependency check, so a stalled disk does
-not delay them. Before the first check, without a backend watcher, or after a
-dependency watch fails, concurrent status requests share one check of the
-current files. Immediate and safe restarts always check the current files
-first. Cancelling a safe restart during that check prevents the restart.
+Dependency, runtime-source and host-descriptor reads for these routes and
+watchers never block the server's event loop, including while Windows holds a
+file. The status routes answer from the last dependency check that began after
+the watches covered every input, so a stalled disk does not delay them. Without
+such a check, including after a watch fails with no parent watch to restore it,
+concurrent status requests share one check of the current files. On Windows,
+where the installed lockfile cannot be watched, a status request also asks for
+a background check, and a difference it finds is announced like any other.
+Immediate and safe restarts always check the current files first. Cancelling a
+safe restart during that check prevents the restart, and scheduling another one
+runs its own check.
 
 Immediate reload requests through the authenticated API or wrapper
 `SIGHUP` can interrupt backend-local work. Shutdown logs identify affected

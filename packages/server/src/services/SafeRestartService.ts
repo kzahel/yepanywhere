@@ -45,6 +45,13 @@ const RELEVANT_EVENT_TYPES = new Set([
   "queue-position-changed",
   "session-queue-persistence-changed",
 ]);
+/** One pass over a schedule's blockers. Events during it can call for another. */
+interface Evaluation {
+  done: Promise<void>;
+  reevaluate: boolean;
+  inputsChanged: boolean;
+}
+
 const HANDOFF_RETRY_BASE_MS = 1_000;
 const MAX_HANDOFF_RETRIES = 5;
 
@@ -67,9 +74,11 @@ export class SafeRestartService {
   private updatedAt: string;
   private restartTriggered = false;
   private projectQueuePausedBySchedule = false;
-  private evaluationPromise: Promise<void> | undefined;
-  private reevaluateAfterAttempt = false;
-  private reloadInputsChangedDuringAttempt = false;
+  /** Identifies the current schedule; cancelling or disposing aborts it. */
+  private activeSchedule: AbortController | undefined;
+  /** Belongs to `activeSchedule`. */
+  private evaluation: Evaluation | undefined;
+  private queueWork: Promise<unknown> = Promise.resolve();
   private handoffRetries = 0;
   private handoffRetryTimer: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
@@ -89,7 +98,7 @@ export class SafeRestartService {
     this.unsubscribe = this.eventBus.subscribe((event) => {
       if (event.type === "source-change") {
         if (event.target !== "backend" && !this.preflightFailure) return;
-        this.reloadInputsChangedDuringAttempt = !!this.evaluationPromise;
+        if (this.evaluation) this.evaluation.inputsChanged = true;
         this.preflightFailure = undefined;
         this.handoffRetries = 0;
         if (this.status === "idle" && event.dependencyDrift !== undefined) {
@@ -98,14 +107,14 @@ export class SafeRestartService {
           return;
         }
       } else if (!RELEVANT_EVENT_TYPES.has(event.type)) return;
-      if (this.evaluationPromise !== undefined)
-        this.reevaluateAfterAttempt = true;
+      if (this.evaluation) this.evaluation.reevaluate = true;
       else void this.evaluateAndMaybeRestart();
     });
   }
 
   dispose(): void {
     this.disposed = true;
+    this.activeSchedule?.abort();
     this.unsubscribe();
     this.cancelHandoffRetry();
   }
@@ -142,11 +151,17 @@ export class SafeRestartService {
     this.preflightFailure = undefined;
     this.handoffRetries = 0;
     if (this.status === "idle") {
+      this.activeSchedule = new AbortController();
+      const { signal } = this.activeSchedule;
       this.status = "scheduled";
       this.scheduledAt = this.timestamp();
       this.updatedAt = this.scheduledAt;
-      this.projectQueuePausedBySchedule =
-        (await this.pauseProjectQueueDispatch?.()) ?? false;
+      await this.inQueueOrder(async () => {
+        if (signal.aborted) return;
+        this.projectQueuePausedBySchedule =
+          (await this.pauseProjectQueueDispatch?.()) ?? false;
+      });
+      if (signal.aborted) return this.getState();
       this.emitChange();
     }
 
@@ -159,19 +174,34 @@ export class SafeRestartService {
       return this.readState();
     }
 
+    this.activeSchedule?.abort();
+    this.activeSchedule = undefined;
+    this.evaluation = undefined;
     this.status = "idle";
     this.preflightFailure = undefined;
     this.scheduledAt = undefined;
     this.updatedAt = this.timestamp();
     this.restartTriggered = false;
     this.cancelHandoffRetry();
-    if (this.projectQueuePausedBySchedule) {
-      await this.resumeProjectQueueDispatch?.();
-    }
-    this.projectQueuePausedBySchedule = false;
-    this.cancelPreservedWork?.();
+    await this.inQueueOrder(async () => {
+      if (this.projectQueuePausedBySchedule) {
+        await this.resumeProjectQueueDispatch?.();
+      }
+      this.projectQueuePausedBySchedule = false;
+      this.cancelPreservedWork?.();
+    });
     this.emitChange();
     return this.getState();
+  }
+
+  /**
+   * Keeps a cancelled schedule's queue pause, preservation and their undoing
+   * from interleaving with those of the schedule that replaces it.
+   */
+  private inQueueOrder<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.queueWork.then(work);
+    this.queueWork = result.catch(() => {});
+    return result;
   }
 
   private getBlockers(
@@ -231,42 +261,54 @@ export class SafeRestartService {
   }
 
   private evaluateAndMaybeRestart(): Promise<void> {
-    if (this.evaluationPromise !== undefined) {
-      return this.evaluationPromise;
-    }
-    this.evaluationPromise = this.evaluateAndMaybeRestartOnce().finally(() => {
-      this.evaluationPromise = undefined;
-      const reevaluate = this.reevaluateAfterAttempt;
-      this.reevaluateAfterAttempt = false;
-      this.reloadInputsChangedDuringAttempt = false;
-      if (reevaluate && this.status === "scheduled")
+    const signal = this.activeSchedule?.signal;
+    if (this.disposed || !signal || signal.aborted) return Promise.resolve();
+    if (this.evaluation) return this.evaluation.done;
+    const evaluation: Evaluation = {
+      done: Promise.resolve(),
+      reevaluate: false,
+      inputsChanged: false,
+    };
+    this.evaluation = evaluation;
+    evaluation.done = this.evaluateAndMaybeRestartOnce(
+      evaluation,
+      signal,
+    ).finally(() => {
+      // A cancelled evaluation can outlast the start of its replacement.
+      if (this.evaluation !== evaluation) return;
+      this.evaluation = undefined;
+      if (evaluation.reevaluate && this.status === "scheduled")
         void this.evaluateAndMaybeRestart();
     });
-    return this.evaluationPromise;
+    return evaluation.done;
   }
 
-  private async evaluateAndMaybeRestartOnce(): Promise<void> {
-    if (this.disposed || this.status !== "scheduled" || this.restartTriggered)
-      return;
+  /** After each await, an aborted `signal` means the schedule is gone. */
+  private async evaluateAndMaybeRestartOnce(
+    evaluation: Evaluation,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (this.status !== "scheduled" || this.restartTriggered) return;
     this.cancelHandoffRetry();
 
     this.updatedAt = this.timestamp();
-    if (this.preflightFailure || (await getDevDependencyDriftAsync())) {
-      if (this.isWaiting()) this.emitChange();
+    if (this.preflightFailure || (await this.checkDependencies(signal))) {
+      if (!signal.aborted) this.emitChange();
       return;
     }
-    if (!this.isWaiting()) return;
-    if (this.preparePreservedWork) {
+    if (signal.aborted) return;
+    await this.inQueueOrder(async () => {
+      if (signal.aborted) return;
       try {
-        await this.preparePreservedWork();
+        await this.preparePreservedWork?.();
       } catch (error) {
         console.warn(
           "[SafeRestartService] Failed to prepare preserved restart work:",
           error,
         );
       }
-    }
-    if (!this.isWaiting()) return;
+    });
+    if (signal.aborted) return;
     const blockers = this.getBlockers(getLatestDevDependencyDrift());
     if (blockers.length > 0) {
       this.emitChange();
@@ -281,36 +323,49 @@ export class SafeRestartService {
       const committed = await this.restart(
         // The write fence allows no await here. The wrapper checks the
         // current files itself before it asks.
-        () => this.getBlockers(getLatestDevDependencyDrift()).length === 0,
+        () =>
+          !signal.aborted &&
+          this.getBlockers(getLatestDevDependencyDrift()).length === 0,
       );
       if (committed !== false) return;
     } catch (error) {
-      if (error instanceof DevReloadRejected) {
-        if (
-          ["backend-preflight-failed", "client-build-failed"].includes(
-            error.failure.code,
-          ) &&
-          !this.reloadInputsChangedDuringAttempt
-        ) {
-          this.preflightFailure = error.failure;
-        }
-      } else {
-        console.warn("[SafeRestartService] Restart handoff failed:", error);
-      }
+      this.recordHandoffFailure(error, evaluation);
     }
+    if (signal.aborted) return;
     this.status = "scheduled";
     this.restartTriggered = false;
     this.updatedAt = this.timestamp();
     this.emitChange();
-    const drift = await getDevDependencyDriftAsync();
-    if (!this.isWaiting()) return;
+    const drift = await this.checkDependencies(signal);
+    if (signal.aborted) return;
     if (drift) this.emitChange();
     if (this.getBlockers(drift).length === 0) this.scheduleHandoffRetry();
   }
 
-  /** A cancellation or disposal can arrive during any await. */
-  private isWaiting(): boolean {
-    return !this.disposed && this.status === "scheduled";
+  /** The current files' drift, or nothing once the schedule is gone. */
+  private async checkDependencies(
+    signal: AbortSignal,
+  ): Promise<DevDependencyDrift | undefined> {
+    try {
+      return await getDevDependencyDriftAsync(signal);
+    } catch (error) {
+      if (signal.aborted) return undefined;
+      throw error;
+    }
+  }
+
+  private recordHandoffFailure(error: unknown, evaluation: Evaluation): void {
+    if (!(error instanceof DevReloadRejected)) {
+      console.warn("[SafeRestartService] Restart handoff failed:", error);
+      return;
+    }
+    if (
+      ["backend-preflight-failed", "client-build-failed"].includes(
+        error.failure.code,
+      ) &&
+      !evaluation.inputsChanged
+    )
+      this.preflightFailure = error.failure;
   }
 
   private scheduleHandoffRetry(): void {

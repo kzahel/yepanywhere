@@ -1449,8 +1449,13 @@ export async function assertPrivateWindowsStorageAsync(
   files = [],
   signal,
 ) {
+  signal?.throwIfAborted();
   const parent = await plainWindowsPathAsync(directory, "directory");
-  for (const path of files) await plainWindowsPathAsync(path, "file");
+  for (const path of files) {
+    signal?.throwIfAborted();
+    await plainWindowsPathAsync(path, "file");
+  }
+  signal?.throwIfAborted();
   if (verifiedDirectories.has(parent.key)) return;
   const { user, entries } = parseWindowsAccess(
     await runHelper(
@@ -1461,6 +1466,7 @@ export async function assertPrivateWindowsStorageAsync(
     ),
     1,
   );
+  signal?.throwIfAborted();
   if (!isPrivateWindowsAccess(user, entries[0]))
     throw new Error(`Provider host path is not private: ${directory}`);
   verifiedDirectories.add(parent.key);

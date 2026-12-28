@@ -60,14 +60,51 @@ export async function shouldSkipDevReloadPreflightAsync(root, signal) {
 const error = "Development dependencies are stale or missing.";
 const hint = "Run pnpm install (or pnpm setup:core), then reload.";
 
+const syncParsers = {
+  get yaml() {
+    return require("yaml");
+  },
+  get semver() {
+    return require("semver");
+  },
+};
+let asyncParsers;
+
+/**
+ * Loads the parsers ahead of a check. A broken install can lack either, so a
+ * failed load surfaces only where a check uses that parser.
+ */
+export async function loadDevDependencyParsers() {
+  if (asyncParsers) return asyncParsers;
+  const [yaml, semver] = await Promise.allSettled([
+    import("yaml"),
+    import("semver"),
+  ]);
+  const loaded = (result) => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value.default;
+  };
+  const parsers = {
+    get yaml() {
+      return loaded(yaml);
+    },
+    get semver() {
+      return loaded(semver);
+    },
+  };
+  if (yaml.status === "fulfilled" && semver.status === "fulfilled")
+    asyncParsers = parsers;
+  return parsers;
+}
+
 let desiredSnapshot;
 let installedSnapshot;
 
-function snapshot(source, previous) {
+function snapshot(source, previous, parsers) {
   if (previous?.source === source) return previous;
   // pnpm keeps the install inputs above the package and snapshot graphs.
   const header = source.split(/^(?:packages|snapshots):/m, 1)[0];
-  const lock = require("yaml").parse(header);
+  const lock = parsers.yaml.parse(header);
   if (!lock?.importers || typeof lock.importers !== "object") {
     throw new Error("Missing lockfile importers");
   }
@@ -117,8 +154,16 @@ function readOverrides(overrides) {
   });
 }
 
-function applyOverride(name, specifier, manifest, overrides, root, importer) {
-  const { validRange, subset, satisfies } = require("semver");
+function applyOverride(
+  name,
+  specifier,
+  manifest,
+  overrides,
+  root,
+  importer,
+  parsers,
+) {
+  const { validRange, subset, satisfies } = parsers.semver;
   const matches = (range) =>
     !range ||
     range === specifier ||
@@ -158,6 +203,7 @@ function manifestMatches(
   overrides,
   root,
   importerName,
+  parsers,
 ) {
   // pnpm merges automatically installed peers into dependencies and records
   // the effective specifier after overrides. Optional and prod deps win over dev.
@@ -195,6 +241,7 @@ function manifestMatches(
             overrides,
             root,
             importerName,
+            parsers,
           ),
         ])
         .filter(
@@ -223,6 +270,7 @@ export function checkDevDependencyDrift(root) {
     installed = installedSnapshot = snapshot(
       readFileSync(join(root, installedLock), "utf8"),
       installedSnapshot,
+      syncParsers,
     );
   } catch (cause) {
     return installedLockIssue(cause);
@@ -231,6 +279,7 @@ export function checkDevDependencyDrift(root) {
     desired = desiredSnapshot = snapshot(
       readFileSync(join(root, rootLock), "utf8"),
       desiredSnapshot,
+      syncParsers,
     );
   } catch {
     return desiredLockIssue();
@@ -242,10 +291,18 @@ export function checkDevDependencyDrift(root) {
       return undefined;
     }
   });
-  return compareInputs(root, desired.lock, installed.lock, manifests);
+  return compareInputs(
+    root,
+    desired.lock,
+    installed.lock,
+    manifests,
+    syncParsers,
+  );
 }
 
 export async function checkDevDependencyDriftAsync(root, signal) {
+  signal?.throwIfAborted();
+  const parsers = await loadDevDependencyParsers();
   signal?.throwIfAborted();
   const options = { encoding: "utf8", signal };
   let installed;
@@ -253,7 +310,11 @@ export async function checkDevDependencyDriftAsync(root, signal) {
   try {
     const source = await readFile(join(root, installedLock), options);
     signal?.throwIfAborted();
-    installed = installedSnapshot = snapshot(source, installedSnapshot);
+    installed = installedSnapshot = snapshot(
+      source,
+      installedSnapshot,
+      parsers,
+    );
   } catch (cause) {
     signal?.throwIfAborted();
     return installedLockIssue(cause);
@@ -261,7 +322,7 @@ export async function checkDevDependencyDriftAsync(root, signal) {
   try {
     const source = await readFile(join(root, rootLock), options);
     signal?.throwIfAborted();
-    desired = desiredSnapshot = snapshot(source, desiredSnapshot);
+    desired = desiredSnapshot = snapshot(source, desiredSnapshot, parsers);
   } catch {
     signal?.throwIfAborted();
     return desiredLockIssue();
@@ -272,10 +333,10 @@ export async function checkDevDependencyDriftAsync(root, signal) {
     ),
   );
   signal?.throwIfAborted();
-  return compareInputs(root, desired.lock, installed.lock, manifests);
+  return compareInputs(root, desired.lock, installed.lock, manifests, parsers);
 }
 
-function compareInputs(root, desired, installed, manifests) {
+function compareInputs(root, desired, installed, manifests, parsers) {
   const issues = [];
   for (const section of ["overrides", "patchedDependencies"]) {
     if (!isDeepStrictEqual(desired[section] ?? {}, installed[section] ?? {})) {
@@ -300,6 +361,7 @@ function compareInputs(root, desired, installed, manifests) {
           overrides,
           root,
           importer,
+          parsers,
         )
       ) {
         issues.push({ kind: "manifest-specifiers", path, importer });

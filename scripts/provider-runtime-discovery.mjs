@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   chmodSync,
   closeSync,
+  constants,
   existsSync,
   fchmodSync,
   fsyncSync,
@@ -16,7 +17,7 @@ import {
   rmSync,
   writeSync,
 } from "node:fs";
-import { lstat, readFile } from "node:fs/promises";
+import { lstat, open } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import {
@@ -112,21 +113,56 @@ function assertPrivateOwnedPath(path, expectedType, { fresh = false } = {}) {
 }
 
 async function assertPrivateOwnedFileAsync(path, signal) {
-  const stat = await lstat(path);
+  const stat = await lstat(path, { bigint: true });
+  signal?.throwIfAborted();
   if (isWindows)
     await assertPrivateWindowsStorageAsync(dirname(path), [path], signal);
   else assertPrivateOwnedStat(path, "file", stat);
+  return stat;
+}
+
+// On Windows, libuv can report the volume of a path and of an open handle
+// differently. The verified directory already fixes the volume there.
+function isSameFile(checked, opened) {
+  return (
+    opened.ino === checked.ino && (isWindows || opened.dev === checked.dev)
+  );
+}
+
+const MAX_REPLACED_OPENS = 5;
+
+/**
+ * Reads the very file that passed the path checks. A writer can replace the
+ * entry before it is opened, so a different file is checked from the start.
+ */
+async function readPrivateOwnedFileAsync(path, signal) {
+  for (let attempt = 1; attempt <= MAX_REPLACED_OPENS; attempt++) {
+    signal?.throwIfAborted();
+    const checked = await assertPrivateOwnedFileAsync(path, signal);
+    signal?.throwIfAborted();
+    const file = await open(
+      path,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+    );
+    try {
+      if (isSameFile(checked, await file.stat({ bigint: true })))
+        return await file.readFile({ encoding: "utf8", signal });
+    } finally {
+      await file.close();
+    }
+  }
+  throw new Error(`Provider host path keeps changing: ${path}`);
 }
 
 function assertPrivateOwnedStat(path, expectedType, stat) {
   const uid = currentUid();
-  if (uid !== undefined && stat.uid !== uid) {
+  if (uid !== undefined && Number(stat.uid) !== uid) {
     throw new Error(`Provider host path is not owned by uid ${uid}: ${path}`);
   }
   if (expectedType === "directory" ? !stat.isDirectory() : !stat.isFile()) {
     throw new Error(`Provider host path is not a ${expectedType}: ${path}`);
   }
-  if ((stat.mode & 0o077) !== 0) {
+  if ((Number(stat.mode) & 0o077) !== 0) {
     throw new Error(`Provider host path is not private: ${path}`);
   }
   return stat;
@@ -476,14 +512,12 @@ export function readProviderHostDescriptor(paths) {
 
 /** The same checked read, for a server that must keep serving meanwhile. */
 export async function readProviderHostDescriptorAsync(paths, signal) {
-  await assertPrivateOwnedFileAsync(paths.descriptorPath, signal);
-  return parseProviderHostDescriptor(
-    await retryWindowsFileContentionAsync(
-      () => readFile(paths.descriptorPath, { encoding: "utf8", signal }),
-      signal,
-    ),
-    paths,
+  const raw = await retryWindowsFileContentionAsync(
+    () => readPrivateOwnedFileAsync(paths.descriptorPath, signal),
+    signal,
   );
+  signal?.throwIfAborted();
+  return parseProviderHostDescriptor(raw, paths);
 }
 
 export function writeProviderHostDescriptor(paths, descriptor) {

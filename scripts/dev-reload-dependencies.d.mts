@@ -9,6 +9,7 @@ export function shouldSkipDevReloadPreflightAsync(
   root: string,
   signal?: AbortSignal,
 ): Promise<boolean>;
+export function loadDevDependencyParsers(): Promise<unknown>;
 export function checkDevDependencyDrift(
   root: string,
 ): DevDependencyDrift | undefined;
