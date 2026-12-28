@@ -93,9 +93,10 @@ describe("provider SQLite worker warnings", () => {
   it("reports failures without the path or SQL their errors quote", async () => {
     const warnings = captureWarnings();
     start(1_000);
-    // An uninstalled provider's database is absent on every poll.
+    // An uninstalled provider's database is absent on every poll. Starting the
+    // worker may make this first job slow on a loaded host.
     await expect(host.run(query("opencode.db", "absent"))).rejects.toThrow();
-    expect(warnings.all()).toEqual([]);
+    expect(warnings.of("provider_sqlite_worker_failed")).toEqual([]);
     const failing = () => host.run(query("thread_history_1.sqlite", "fail"));
     await expect(failing()).rejects.toThrow(HOME);
     await expect(failing()).rejects.toThrow(HOME);

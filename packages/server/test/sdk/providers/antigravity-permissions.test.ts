@@ -380,10 +380,14 @@ describe("Antigravity permission requests", () => {
       expect(await session.interrupt?.()).toBe(true);
       expect((await done).at(-1)?.type).toBe("result");
       expect(asked.map((entry) => entry.signal.aborted)).toEqual([true, true]);
-      expect((await answers()).sort()).toEqual([
-        'answer "1" cancelled',
-        'answer "2" cancelled',
-      ]);
+      // The turn ends on the first answer; the agent may still be logging the
+      // second.
+      await vi.waitFor(async () =>
+        expect((await answers()).sort()).toEqual([
+          'answer "1" cancelled',
+          'answer "2" cancelled',
+        ]),
+      );
     } finally {
       await abortSession(session);
     }

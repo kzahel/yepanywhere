@@ -60,7 +60,13 @@ it.runIf(process.platform === "win32")(
             // Already reaped.
           }
         }
-        await rm(directory, { recursive: true, force: true });
+        // Windows can hold a dead process's working directory briefly.
+        await rm(directory, {
+          recursive: true,
+          force: true,
+          maxRetries: 5,
+          retryDelay: 50,
+        });
       }
     }
   },

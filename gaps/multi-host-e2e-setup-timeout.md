@@ -37,3 +37,13 @@ seconds, three times that measured lower bound. It reports server startup,
 remote-access configuration and relay registration separately. Browser
 case limits and relay assertions stay in their existing scopes. Collect a
 comparable hosted window before closing this finding.
+
+## Follow-up 2026-12-28
+
+Contributing-model: opus-5.6
+
+The "separate host tabs" case itself ran out of its inherited 15 seconds in
+two hosted runs (15.2 and 16.0 seconds,
+[one of them](https://github.com/kzahel/yepanywhere/actions/runs/52338189009));
+a passing hosted run took 11.9. It now has 45 seconds. Its individual waits
+keep their own limits.

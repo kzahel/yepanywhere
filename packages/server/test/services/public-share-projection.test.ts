@@ -3,6 +3,7 @@ import {
   type AppSession,
   isPublicSessionShareResponse,
   PROJECT_BOSS_NEWS_TEXT,
+  splitProjectBossNote,
   toUrlProjectId,
   wrapProjectBossNote,
 } from "@yep-anywhere/shared";
@@ -277,6 +278,13 @@ describe("projectPublicShareSession", () => {
     for (const messages of transcripts) {
       const session = makeSession(messages);
       const expected = visibleRows(session).map((row) => {
+        // The viewer's one intended difference: YA's own news stays private.
+        if (
+          row.type === "user_prompt" &&
+          typeof row.content === "string" &&
+          splitProjectBossNote(row.content).text === PROJECT_BOSS_NEWS_TEXT
+        )
+          return { ...row, content: "" };
         if (row.type !== "tool_call" || !row.toolResult?.structured) return row;
         const { originalFile: _unread, ...structured } = row.toolResult
           .structured as Record<string, unknown>;

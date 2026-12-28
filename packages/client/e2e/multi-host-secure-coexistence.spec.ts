@@ -328,6 +328,9 @@ test("separate host tabs retain scoped credentials through reconnect and restora
   remoteClientURL,
   remotePreviewURL,
 }) => {
+  // Two hosts are provisioned and six pages loaded: about 12 seconds on a
+  // healthy hosted runner. Each wait below keeps its own shorter limit.
+  test.setTimeout(45_000);
   if (!harness) throw new Error("Multi-host harness did not start");
   const { projectId, sessionId, hosts } = harness;
   const [alpha, beta] = hosts;
