@@ -298,3 +298,29 @@ that only display it pass `reconcile: false`; every provider must honor that.
 - Codex self-started turns (goals, thread queue) carry no trigger field over
   app-server; YA can record that a turn began without a YA `turn/start`, not
   why.
+
+## External API-registered waits (v0)
+
+Status: specified (pending implementation; API contract in
+[HTTP API v0](http-api-v0.md#session-waits)).
+
+Provider-reported work (`providerRetention` above) only sees tasks held inside
+a live provider process; out-of-process jobs such as `agentctl --user-service`
+runs, Spot workers, and async peer RPC calls survive provider teardown and YA
+restarts without appearing in any provider SDK snapshot.
+
+External waits fill that gap as durable SQLite metadata (`session_waits`)
+attached to the YA session id rather than to a live provider process:
+
+- **No provider retention.** Pending external waits never retain an idle
+  provider process or defer idle reaping; the session may close its provider
+  process and later wake on a new input (`createInput` with
+  `resolvesWaitIds`), clearing the wait atomically.
+- **No background polling.** Expiry (`expiresAt`) and overdue status
+  (`expectedAt`) evaluate lazily on read; no repeating timer polls idle
+  sessions ([architecture mandates](architecture-mandates.md)).
+- **UI surface (future client follow-up).** Session detail and Inbox rows
+  receive `pendingWaitCount` (and bounded `pendingWaits` on session detail),
+  letting the UI show an expandable `"Awaiting N notifications"` drawer with
+  on-demand `inspect` links (`log`, `json`, `file`) alongside provider waits
+  without injecting token overhead into the model context.

@@ -20,7 +20,9 @@ turn ended while a subagent still runs
 ([completion rule](#session-state-following)). Revision `2026-12-23.2` adds
 `providerUsage` and account quota windows in `selection`. Revision
 `2026-12-26.2` adds `worktreePath` to
-[session creation](#run-in-a-git-worktree) and to session reads. The API
+[session creation](#run-in-a-git-worktree) and to session reads. Revision
+`2026-12-28.1` (specified below, pending implementation) adds
+[session waits](#session-waits) and `resolvesWaitIds` on `createInput`. The API
 remains alpha and deliberately unstable.
 
 ## Inbox snapshots and following
@@ -335,6 +337,10 @@ requests. Examples below are proposed routes, not installed endpoints:
 | `POST /v0/servers/{serverId}/sessions/{sessionId}/inputs` | Queue a prompt or compaction through YA's queue |
 | `GET /v0/servers/{serverId}/sessions/{sessionId}/inputs` | Pending queued input |
 | `POST /v0/servers/{serverId}/sessions/{sessionId}/inputs/{inputId}/cancel` | Remove pending queued input |
+| `GET /v0/servers/{serverId}/sessions/{sessionId}/waits` | Pending or recent external waits registered for a session |
+| `POST /v0/servers/{serverId}/sessions/{sessionId}/waits` | Register or idempotently upsert a pending external wait |
+| `POST /v0/servers/{serverId}/sessions/{sessionId}/waits/{waitId}/update` | Refresh ETA, summary, resources, or inspect links on a pending wait |
+| `POST /v0/servers/{serverId}/sessions/{sessionId}/waits/{waitId}/resolve` | Mark a pending wait completed, failed, or cancelled |
 | `GET /v0/servers/{serverId}/sessions/{sessionId}/relationships` | Recorded provenance and optional related-session links |
 
 A `sessionId` is the session's YA id for its whole life: collections, detail,
@@ -1319,6 +1325,120 @@ soonest deadline.
   recorded require all-projects access. Peers can supply boot instructions
   as text. Local boot instruction paths require a local caller. A missing
   operation grant returns 403 and a revoked credential 401.
+
+## Session waits
+
+Status: specified for revision `2026-12-28.1` (pending implementation).
+
+Durable, server-owned tracking of external asynchronous notifications a session
+is waiting on (such as `agentctl --user-service` jobs, Spot workers, cron
+callbacks, or async peer RPC calls), separate from provider-reported in-process
+work ([provider waits and background work](provider-wait-and-background-work.md#external-api-registered-waits-v0)).
+Because tools register waits out-of-band over the v0 API (or `ya-v0 wait`),
+the UI and peer supervisors can inspect what an idle session is awaiting
+without polling loops, transcript regexes, or inline token overhead in the
+model context.
+
+| Operation | Method and path under `/v0/servers/{serverId}` |
+| --- | --- |
+| `waits` | `GET /sessions/{sessionId}/waits?status=pending\|resolved\|all&limit=&cursor=` |
+| `createWait` | `POST /sessions/{sessionId}/waits` |
+| `updateWait` | `POST /sessions/{sessionId}/waits/{waitId}/update` |
+| `resolveWait` | `POST /sessions/{sessionId}/waits/{waitId}/resolve` |
+
+- **Capability discovery.** `GET .../capabilities` advertises
+  `sessionWaits: true`. Older targets omit it; callers check `sessionWaits`
+  before registering waits or passing `resolvesWaitIds` to `createInput`.
+- **Authority.**
+  - **Self-session launch credentials** (`caller.kind === "superuser"`, bound
+    `launch.id === sessionId`): allowed to call `waits`, `createWait`,
+    `updateWait`, and `resolveWait` on their own bound session whenever Agent
+    API discovery is enabled—even on a read-only launch lease where
+    `launch.management` is false. An unbound launch returns `409 identity_pending`.
+    Acting on a *different* session still requires `agentApiManagementEnabled`
+    and explicit `launch.management`.
+  - **Ordinary authenticated superuser operators:** allowed to call `waits` on
+    any session; `createWait`, `updateWait`, and `resolveWait` require
+    `agentApiManagementEnabled` (matching `updateSessionMetadata`).
+  - **Limited users:** refused (`403 forbidden`).
+  - **Peers:** require explicit per-operation grants (`waits`, `createWait`,
+    `updateWait`, `resolveWait`), plus `session` for mutations, scoped to the
+    peer's authorized projects (`404 session_not_found` outside project grants).
+    `createInput` with `resolvesWaitIds` needs no separate wait grant because
+    resolution applies only to the session already authorized to receive the
+    input.
+- **Fields and bounds.**
+  - `waitId`: optional on `createWait` (server generates a UUID when omitted);
+    when supplied, 1–128 characters matching `[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}`
+    (e.g. `agentctl:omniasr-g11:20261228T120015Z` or `rpc:a1b2c3`).
+  - `source`: required, 1–64 characters (e.g. `agentctl`, `peer-rpc`, `spot`,
+    `custom`).
+  - `label`: required, 1–120 characters, short pill label shown in UI.
+  - `summary`: optional, up to 500 characters, one-line human description.
+  - `status`: `pending`, `completed`, `failed`, `cancelled`, `expired`, or
+    `orphaned`.
+  - `outcome`: optional on `resolveWait`, up to 500 characters.
+  - `createdAt`, `updatedAt`, `resolvedAt?`, `expectedAt?`, `expiresAt`:
+    RFC 3339 timestamps. `expiresAt` defaults to `createdAt + 24h` and caps at
+    30 days from creation; an `expiresAt` already in the past returns
+    `400 invalid_request`. `overdue` (`boolean`, computed on read) is true when
+    `status === "pending"` and `expectedAt` is in the past.
+  - `resolvedByInputId?`: receipt/input id when resolved atomically by
+    `createInput`.
+  - `resources?`: up to 16 bounded strings (≤ 64 characters each, e.g.
+    `["gpu0:24G"]`).
+  - `liveness?`: optional `{kind: "pid" | "systemd-user-service" | "custom", pid?: positive int, unit?: ≤ 128 chars, host?: ≤ 128 chars}`.
+  - `inspect?`: up to 8 entries of `{label: ≤ 64 chars, kind: "log" | "json" | "file" | "url", path: ≤ 512 chars}` for on-demand user inspection (null bytes and non-http(s) URL schemes rejected with `400 invalid_request`).
+- **Limits and retention.** At most 64 `pending` waits per session
+  (`409 wait_limit_reached`). Re-submitting `createWait` with an existing
+  `pending` `waitId` updates that wait in place (upsert) instead of consuming
+  another slot; reusing a `waitId` whose existing record is already settled
+  returns `409 wait_already_resolved`. Resolved/expired/orphaned waits are
+  pruned lazily beyond the 100 most recent settled waits per session.
+- **Persistence and zero-timer compliance.** Stored in the profile's SQLite
+  database (`session_waits`, migration `052-session-waits.ts`) so waits survive
+  YA restarts and provider teardown. No new repeating timer (`setInterval`) or
+  background sweep is added ([architecture mandates](architecture-mandates.md)).
+  Expiry (`expiresAt <= now`) transitions `pending -> expired` lazily on read,
+  list, count, or mutation. On `GET .../sessions/{sessionId}/waits`, a same-host
+  wait with `liveness.kind === "pid"` (and `liveness.host` absent or matching
+  the local hostname) may run an O(1) `process.kill(pid, 0)` liveness check and
+  transition dead PIDs (`ESRCH`) to `orphaned`; no subprocesses (e.g.
+  `systemctl`) are spawned in read paths, and list/inbox counts never probe
+  PIDs.
+- **No provider retention.** External waits never retain an idle provider
+  process or defer idle reaping; the session may close its provider process
+  while its durable waits remain visible until resolved or expired.
+- **Retries (`Idempotency-Key`).** `createWait`, `updateWait`, and
+  `resolveWait` require `Idempotency-Key` (8–128 chars) with process-lifetime
+  bounded memory (up to 256 keys, matching `updateSessionMetadata` /
+  `schedules`). Reusing a key with the same target and body returns the
+  recorded response; a different session, wait id, or body returns
+  `409 request_id_conflict`.
+- **Atomic clear-on-wake via `createInput`.**
+  `POST .../sessions/{sessionId}/inputs` accepts optional
+  `resolvesWaitIds?: string[]` (1–16 valid `waitId` strings; unknown fields or
+  malformed ids return `400 invalid_request`). Once `createInput` admits the
+  input, YA resolves every matching `pending` wait on `{sessionId}` to
+  `status: "completed"`, `resolvedAt: now`, `resolvedByInputId: receiptId`.
+  Missing or already-settled ids in `resolvesWaitIds` are tolerated as no-ops
+  so wake delivery is never blocked by races or retries. Wait mutations and
+  `createInput` wait resolutions advance the session/inbox change revision so
+  `followSession` and `followInbox` observe them without polling.
+- **Session & Inbox projection.** `GET .../sessions/{sessionId}`,
+  `GET .../sessions`, and `GET .../inbox` include `pendingWaitCount` (count of
+  unexpired `pending` waits on that session). `GET .../sessions/{sessionId}`
+  also includes `pendingWaits` (up to 8 soonest/newest pending wait summaries).
+- **CLI (`ya-v0`).** `scripts/ya-v0.mjs` provides:
+  - `ya-v0 wait add [--session <id>] [--wait-id <id>] [--source <name>] --label <text> [--summary <text>] [--eta <dur|iso>] [--expires <dur|iso>] [--resource <tag>]... [--log <path>] [--state <path>] [--inspect <label:kind:path>]... [--unit <name>] [--pid <n>]`
+  - `ya-v0 wait list [--session <id>] [--status pending|resolved|all] [--all]` (alias `ya-v0 waits`)
+  - `ya-v0 wait update <waitId> [--session <id>] [--summary <text>] [--eta <dur|iso>] [--expires <dur|iso>] [--resource <tag>]...`
+  - `ya-v0 wait resolve <waitId> [--session <id>] [--status completed|failed|cancelled] [--outcome <text>]`
+  - `ya-v0 send <sessionId> ... --resolves-wait <waitId>` (repeatable; passes `resolvesWaitIds` on `createInput`).
+  When `--session` is omitted, `ya-v0 wait` resolves the owning session id from
+  `GET /v0/me` (refusing with exit 2 if `/v0/me` carries no bound session).
+  Duration shorthands (`30m`, `4h`, `2d`) convert to RFC 3339 timestamps
+  relative to current time.
 
 ## Local agent runtime factory
 
