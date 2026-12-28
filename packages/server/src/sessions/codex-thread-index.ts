@@ -157,10 +157,14 @@ function suffixWithin(root: string, path: string): string | undefined {
     : suffix;
 }
 
-async function fileStamp(path: string): Promise<string | null> {
+async function fileStamp(
+  path: string,
+): Promise<{ identity: string; stamp: string } | null> {
   try {
     const s = await stat(path);
-    return `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}`;
+    // A database recreated at the same path can reuse the previous inode.
+    const identity = `${s.dev}:${s.ino}:${s.birthtimeMs}`;
+    return { identity, stamp: `${identity}:${s.size}:${s.mtimeMs}` };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
@@ -172,8 +176,8 @@ async function fileStamp(path: string): Promise<string | null> {
  * whenever it persists that thread's rollout (non-metadata appends at most
  * every five seconds), so rows updated since the last read name the rollouts
  * worth re-checking. An unchanged database and WAL cost two `stat`s; a change
- * costs one short read-only connection. A missing, replaced or unreadable
- * database returns null so the watcher reconciles rollout date buckets.
+ * costs one short read-only connection. A missing or unreadable database
+ * returns null so the watcher reconciles rollout date buckets.
  */
 export function createCodexThreadChangeHints(
   sessionsDir: string,
@@ -186,7 +190,7 @@ export function createCodexThreadChangeHints(
   let retryAt = 0;
   let locate = createCodexRolloutPathMapper(sessionsDir);
   const seen = new Map<string, number>();
-  const reset = (databaseIdentity?: string) => {
+  const reset = (databaseIdentity: string) => {
     identity = databaseIdentity;
     stamp = highWaterMs = undefined;
     retryAt = 0;
@@ -236,18 +240,16 @@ export function createCodexThreadChangeHints(
       try {
         const database = await fileStamp(databasePath);
         if (!database) {
-          reset();
+          stamp = undefined;
           report("unavailable: no database beside the sessions root");
           return null;
         }
-        const databaseIdentity = database.split(":").slice(0, 2).join(":");
-        if (databaseIdentity !== identity) {
-          reset(databaseIdentity);
-        }
+        if (database.identity !== identity) reset(database.identity);
         if (performance.now() < retryAt) return null;
         // Read before querying: a commit landing mid-read changes the stamp
         // again, so the next tick re-reads rather than skipping it.
-        const next = `${database}|${await fileStamp(`${databasePath}-wal`)}`;
+        const wal = await fileStamp(`${databasePath}-wal`);
+        const next = `${database.stamp}|${wal?.stamp ?? ""}`;
         if (highWaterMs !== undefined && next === stamp) return [];
         const baseline = highWaterMs === undefined;
         const sinceMs = (highWaterMs ?? Date.now()) - OVERLAP_MS;
@@ -258,14 +260,14 @@ export function createCodexThreadChangeHints(
         for (const row of rows) {
           maxMs = Math.max(maxMs, row.updatedAtMs);
           if (seen.get(row.id) === row.updatedAtMs) continue;
-          seen.set(row.id, row.updatedAtMs);
-          if (!baseline) {
-            const located = await locate(row.rolloutPath);
-            // An escaped row names no file enumeration would visit; skip it.
-            if (located.kind === "outside") foreign = true;
-            else if (located.kind === "active") changed.push(located.path);
-          }
+          const located = await locate(row.rolloutPath);
+          // An escaped row names no file enumeration would visit; skip it.
+          if (located.kind === "outside") foreign = true;
+          else if (located.kind === "active") changed.push(located.path);
         }
+        // Commit the cursor and dedupe entries together so a failed check can
+        // replay the entire interval.
+        for (const row of rows) seen.set(row.id, row.updatedAtMs);
         // A row stamped by a fast clock must not hide later rows for as long
         // as that clock was ahead.
         highWaterMs = Math.min(maxMs, Date.now());
@@ -276,13 +278,11 @@ export function createCodexThreadChangeHints(
           report("unavailable: rows name rollouts outside the sessions root");
           return null;
         }
-        // The first read establishes where to resume. Filesystem scans
-        // reconcile the paths that this read leaves unverified.
-        if (baseline) return null;
+        if (baseline && changed.length === 0) return null;
         report("active");
         return changed;
       } catch (error) {
-        reset(identity);
+        stamp = undefined;
         const failedAt = performance.now();
         // Back off after an expensive failure. A quick lock error can retry
         // on the next tick while the filesystem fallback covers this tick.

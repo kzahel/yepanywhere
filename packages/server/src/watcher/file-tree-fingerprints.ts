@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 export interface FileFingerprint {
   mtimeMs: number;
@@ -34,7 +34,7 @@ function isAbsent(error: unknown, target: string): boolean {
   const failure = error as NodeJS.ErrnoException | null;
   return (
     (failure?.code === "ENOENT" || failure?.code === "ENOTDIR") &&
-    (!failure.path || failure.path === target)
+    (!failure.path || relative(target, failure.path) === "")
   );
 }
 

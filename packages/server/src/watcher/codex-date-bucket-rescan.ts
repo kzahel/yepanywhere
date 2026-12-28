@@ -1,4 +1,4 @@
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import path, { type PlatformPath } from "node:path";
 
 const RECENT_DAYS = 3;
 const HEALTHY_RECENT_INTERVAL_MS = 60_000;
@@ -6,11 +6,13 @@ const BACKUP_INTERVAL_MS = 30_000;
 const BACKUP_BATCH_SIZE = 4;
 const SLOW_RATIO = 0.2;
 const SLOW_CAP_MS = 250;
-const MAX_ADAPTIVE_DELAY_MS = 10 * 60_000;
+const SLOW_SCAN_DELAY_FACTOR = 10;
+const MAX_RECENT_DELAY_MS = 60_000;
+const MAX_BACKUP_DELAY_MS = 5 * 60_000;
 
 export function isCodexDateBucket(
   relativeDir: string,
-  separator = sep,
+  separator = path.sep,
 ): boolean {
   const parts = relativeDir.split(separator);
   return (
@@ -19,12 +21,13 @@ export function isCodexDateBucket(
   );
 }
 
-function recentBuckets(): Set<string> {
+function recentBuckets(paths: PlatformPath): Set<string> {
   const day = new Date(Date.now());
+  day.setDate(day.getDate() + 1);
   const buckets = new Set<string>();
-  for (let offset = 0; offset < RECENT_DAYS; offset++) {
+  for (let offset = -1; offset < RECENT_DAYS; offset++) {
     buckets.add(
-      join(
+      paths.join(
         String(day.getFullYear()),
         String(day.getMonth() + 1).padStart(2, "0"),
         String(day.getDate()).padStart(2, "0"),
@@ -47,21 +50,28 @@ export class CodexRescanScope {
     readonly shallow: ReadonlySet<string>,
     readonly buckets: ReadonlySet<string>,
     readonly minimumDelayMs: number,
+    private readonly paths: PlatformPath,
   ) {
     for (const dir of [...shallow, ...buckets]) {
-      for (let parent = dirname(dir); parent !== "."; parent = dirname(parent))
+      for (
+        let parent = paths.dirname(dir);
+        parent !== ".";
+        parent = paths.dirname(parent)
+      ) {
         this.ancestors.add(parent);
+      }
       this.ancestors.add(".");
     }
   }
 
   private relativePath(fullPath: string): string {
-    return relative(this.root, fullPath) || ".";
+    return this.paths.relative(this.root, fullPath) || ".";
   }
 
   private inBucket(dir: string): boolean {
     for (const bucket of this.buckets)
-      if (dir === bucket || dir.startsWith(`${bucket}${sep}`)) return true;
+      if (dir === bucket || dir.startsWith(`${bucket}${this.paths.sep}`))
+        return true;
     return false;
   }
 
@@ -75,20 +85,26 @@ export class CodexRescanScope {
   covers(fullPath: string): boolean {
     const suffix = this.relativePath(fullPath);
     return (
-      this.shallow.has(dirname(suffix)) ||
+      this.shallow.has(this.paths.dirname(suffix)) ||
       this.shallow.has(suffix) ||
       this.inBucket(suffix)
     );
   }
 
   markUnreadable(fullPath: string): void {
-    this.unreadable.add(fullPath);
+    this.unreadable.add(this.relativePath(fullPath));
   }
 
   isUnreadable(fullPath: string): boolean {
-    for (const entry of this.unreadable)
-      if (entry === fullPath || fullPath.startsWith(`${entry}${sep}`))
+    const suffix = this.relativePath(fullPath);
+    for (const entry of this.unreadable) {
+      if (
+        entry === "." ||
+        entry === suffix ||
+        suffix.startsWith(`${entry}${this.paths.sep}`)
+      )
         return true;
+    }
     return false;
   }
 }
@@ -124,6 +140,7 @@ export class CodexDateBucketRescan {
     private readonly root: string,
     private readonly intervalMs: number,
     private readonly maxDelayMs: number,
+    private readonly paths: PlatformPath = path,
   ) {
     this.recent = { finishedAt: performance.now(), delayMs: intervalMs };
     this.backup = {
@@ -140,17 +157,18 @@ export class CodexDateBucketRescan {
   }
 
   private fileGroup(fullPath: string): string | undefined {
+    const { dirname, isAbsolute, relative, sep } = this.paths;
     const suffix = relative(this.root, dirname(fullPath));
     if (isAbsolute(suffix) || suffix === ".." || suffix.startsWith(`..${sep}`))
       return undefined;
     const bucket = suffix.split(sep, 3).join(sep);
-    return isCodexDateBucket(bucket) ? bucket : suffix || ".";
+    return isCodexDateBucket(bucket, sep) ? bucket : suffix || ".";
   }
 
   *knownPaths(scope: CodexRescanScope): Iterable<string> {
     for (const dir of [...scope.shallow, ...scope.buckets]) {
       // A directory may itself have a fingerprint from a native event.
-      if (dir !== ".") yield join(this.root, dir);
+      if (dir !== ".") yield this.paths.join(this.root, dir);
       yield* this.filesByGroup.get(dir) ?? [];
     }
   }
@@ -162,9 +180,9 @@ export class CodexDateBucketRescan {
     if (!files?.delete(fullPath) || files.size) return;
     this.filesByGroup.delete(group);
     this.knownBuckets.delete(group);
-    for (let dir = group; dir !== "."; dir = dirname(dir)) {
+    for (let dir = group; dir !== "."; dir = this.paths.dirname(dir)) {
       if (this.children.has(dir) || this.filesByGroup.has(dir)) break;
-      const parent = dirname(dir);
+      const parent = this.paths.dirname(dir);
       const siblings = this.children.get(parent);
       siblings?.delete(dir);
       if (siblings?.size === 0) this.children.delete(parent);
@@ -182,9 +200,9 @@ export class CodexDateBucketRescan {
     }
     this.filesByGroup.set(group, new Set([fullPath]));
     if (group === ".") return;
-    if (isCodexDateBucket(group)) this.knownBuckets.add(group);
-    for (let dir = group; dir !== "."; dir = dirname(dir)) {
-      const parent = dirname(dir);
+    if (isCodexDateBucket(group, this.paths.sep)) this.knownBuckets.add(group);
+    for (let dir = group; dir !== "."; dir = this.paths.dirname(dir)) {
+      const parent = this.paths.dirname(dir);
       let entries = this.children.get(parent);
       if (!entries) {
         entries = new Set();
@@ -214,23 +232,28 @@ export class CodexDateBucketRescan {
         "codex-recent",
         this.root,
         new Set(["."]),
-        recentBuckets(),
+        recentBuckets(this.paths),
         recentMinimum,
+        this.paths,
       );
     }
     if (backupDue) {
-      const recent = recentBuckets();
+      const recent = recentBuckets(this.paths);
       const batch = this.pending.length
-        ? this.pending.slice(-BACKUP_BATCH_SIZE)
+        ? this.pending.slice(-BACKUP_BATCH_SIZE).reverse()
         : ["."];
+      const { sep } = this.paths;
       return new CodexRescanScope(
         "codex-backup",
         this.root,
-        new Set(batch.filter((dir) => !isCodexDateBucket(dir))),
+        new Set(batch.filter((dir) => !isCodexDateBucket(dir, sep))),
         new Set(
-          batch.filter((dir) => isCodexDateBucket(dir) && !recent.has(dir)),
+          batch.filter(
+            (dir) => isCodexDateBucket(dir, sep) && !recent.has(dir),
+          ),
         ),
         backupDelay,
+        this.paths,
       );
     }
     return undefined;
@@ -253,17 +276,21 @@ export class CodexDateBucketRescan {
     const slow = durationMs >= Math.min(SLOW_CAP_MS, minimum * SLOW_RATIO);
     pace.finishedAt = performance.now();
     if (overlap || slow) {
-      const maximum = Math.min(this.maxDelayMs, MAX_ADAPTIVE_DELAY_MS);
+      const maximum = Math.min(
+        this.maxDelayMs,
+        backup ? MAX_BACKUP_DELAY_MS : MAX_RECENT_DELAY_MS,
+      );
       pace.delayMs = Math.min(
-        Math.max(scope.minimumDelayMs, maximum),
-        2 * Math.max(previous, scope.minimumDelayMs),
+        Math.max(minimum, maximum),
+        Math.max(2 * minimum, Math.ceil(durationMs * SLOW_SCAN_DELAY_FACTOR)),
       );
     } else {
       pace.delayMs = Math.max(minimum, Math.ceil(previous / 2));
     }
     let bucketsVisited = 0;
     for (const bucket of scope.buckets)
-      if (seenDirectories.has(join(this.root, bucket))) bucketsVisited++;
+      if (seenDirectories.has(this.paths.join(this.root, bucket)))
+        bucketsVisited++;
     return {
       scanMode: scope.mode,
       dateBucketsVisited: bucketsVisited,
@@ -298,8 +325,8 @@ export class CodexDateBucketRescan {
     this.pending.splice(Math.max(0, this.pending.length - BACKUP_BATCH_SIZE));
     const found = new Map<string, Set<string>>();
     for (const fullPath of seenDirectories) {
-      const dir = relative(this.root, fullPath);
-      const parent = dirname(dir);
+      const dir = this.paths.relative(this.root, fullPath);
+      const parent = this.paths.dirname(dir);
       if (!scope.shallow.has(parent)) continue;
       let entries = found.get(parent);
       if (!entries) {
@@ -311,7 +338,7 @@ export class CodexDateBucketRescan {
     const next: string[] = [];
     for (const dir of scope.shallow) {
       const observed = found.get(dir) ?? new Set<string>();
-      if (scope.isUnreadable(join(this.root, dir))) continue;
+      if (scope.isUnreadable(this.paths.join(this.root, dir))) continue;
       // Known fingerprints keep their directory eligible even after it goes
       // missing or a previous pass could not read it.
       for (const child of new Set([
@@ -320,7 +347,8 @@ export class CodexDateBucketRescan {
       ]))
         next.push(child);
     }
-    next.sort((left, right) => right.localeCompare(left));
+    // The stack takes its newest date paths from the end.
+    next.sort((left, right) => left.localeCompare(right));
     for (const dir of next) this.pending.push(dir);
   }
 }

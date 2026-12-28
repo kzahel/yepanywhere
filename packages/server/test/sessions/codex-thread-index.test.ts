@@ -20,7 +20,7 @@ import * as sharedDirectoryWatcher from "../../src/watcher/SharedDirectoryWatche
 const driver = codexStateDriver;
 
 async function rollout(sessionsDir: string, name: string): Promise<string> {
-  const dir = join(sessionsDir, "2026", "11", "08");
+  const dir = join(sessionsDir, "2001", "11", "08");
   await mkdir(dir, { recursive: true });
   const path = join(dir, name);
   await writeFile(path, "{}\n");
@@ -54,8 +54,8 @@ describe.skipIf(!driver)("Codex thread change hints", () => {
     codex.write("a", a);
     const hints = createCodexThreadChangeHints(codex.sessionsDir);
 
-    // The first read only finds where to resume; the watcher rescans once.
-    expect(await hints.changedPaths()).toBeNull();
+    // A rollout in an old bucket can be written after the watcher baseline.
+    expect(await hints.changedPaths()).toEqual([a]);
     expect(await hints.changedPaths()).toEqual([]);
 
     codex.write("b", b);
@@ -96,11 +96,11 @@ describe.skipIf(!driver)("Codex thread change hints", () => {
 
     codex.write(
       "real",
-      join(canonical, "sessions", "2026", "11", "08", "rollout-real.jsonl"),
+      join(canonical, "sessions", "2001", "11", "08", "rollout-real.jsonl"),
     );
     codex.write("archived", join(canonical, "archived_sessions", "r.jsonl"));
     expect(await hints.changedPaths()).toEqual([
-      join(alias, "sessions", "2026", "11", "08", "rollout-real.jsonl"),
+      join(alias, "sessions", "2001", "11", "08", "rollout-real.jsonl"),
     ]);
 
     // An index describing some other tree cannot vouch for this one.
@@ -137,9 +137,11 @@ describe.skipIf(!driver)("Codex thread change hints", () => {
     expect(await schemaDrift.changedPaths()).toBeNull();
   });
 
-  it("uses filesystem fallback without resubmitting a failed read on each WAL change", async () => {
+  it("hints older rollouts after the read cooldown without retrying on each WAL change", async () => {
     const codex = home();
     const a = await rollout(codex.sessionsDir, "rollout-a.jsonl");
+    const b = await rollout(codex.sessionsDir, "rollout-b.jsonl");
+    const quiet = await rollout(codex.sessionsDir, "rollout-quiet.jsonl");
     const host = new ProviderSqliteWorkerHost();
     const clock = vi.spyOn(performance, "now");
     const run = vi.spyOn(host, "run");
@@ -149,9 +151,12 @@ describe.skipIf(!driver)("Codex thread change hints", () => {
         codex.databasePath,
         host,
       );
-      expect(await hints.changedPaths()).toBeNull();
+      const initialStamp = Date.now();
+      codex.write("a", a, initialStamp);
+      codex.write("quiet", quiet, initialStamp);
+      expect(new Set(await hints.changedPaths())).toEqual(new Set([a, quiet]));
       clock.mockReturnValue(0);
-      codex.write("a", a);
+      codex.write("a", a, initialStamp + 1);
       run.mockImplementationOnce(async () => {
         clock.mockReturnValue(15_000);
         throw new Error("Provider SQLite worker stalled");
@@ -161,19 +166,15 @@ describe.skipIf(!driver)("Codex thread change hints", () => {
       expect(run).toHaveBeenCalledTimes(2);
 
       clock.mockReturnValue(20_000);
-      codex.write("b", a);
+      codex.write("b", b);
       expect(await hints.changedPaths()).toBeNull();
       expect(run).toHaveBeenCalledTimes(2);
 
       clock.mockReturnValue(45_000);
       expect(hints.readBackoffMs?.()).toBe(0);
-      expect(await hints.changedPaths()).toBeNull();
+      expect(new Set(await hints.changedPaths())).toEqual(new Set([a, b]));
       expect(await hints.changedPaths()).toEqual([]);
       expect(run).toHaveBeenCalledTimes(3);
-
-      const fresh = await rollout(codex.sessionsDir, "rollout-fresh.jsonl");
-      codex.write("fresh", fresh);
-      expect(await hints.changedPaths()).toEqual([fresh]);
     } finally {
       clock.mockRestore();
       await host.close();

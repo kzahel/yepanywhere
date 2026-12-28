@@ -209,10 +209,13 @@ full-tree walk:
   through its ordinary fingerprinted event path. Rows naming files outside
   the sessions tree are ignored; a plain path whose file was compressed
   resolves to its `.zst`.
-- When the index cannot vouch for the interval, the watcher checks recent
-  date buckets on its filesystem schedule. This covers the first index read,
-  a missing or replaced database, an unreadable one, and a schema without
-  the pinned `idx_threads_updated_at` index.
+- The first successful read of a database can hint validated paths from the
+  60-second overlap, including older rollouts resumed just after startup. An
+  empty initial read, a missing or unreadable database, or a schema without
+  the pinned `idx_threads_updated_at` index falls back to the recent date
+  buckets. Transient failures preserve the last successful cursor and
+  deduplication state so the next good read catches up across the gap. A
+  different database identity starts a fresh overlap.
 - SQLite hint checks keep the configured cadence independently of filesystem
   backoff. The progressive backup below also runs with healthy hints to
   detect missed native renames or deletions, which can leave a thread row's
@@ -359,7 +362,9 @@ decompression.
 ## Periodic Filesystem Reconciliation
 
 Codex uses local calendar dates for `sessions/YYYY/MM/DD`. A recent scan
-checks today and the two preceding days and files directly under `sessions`.
+checks tomorrow, today, the two preceding days, and files directly under
+`sessions`. Tomorrow covers rollouts created before a clock or time zone
+change.
 When hints are unavailable, recent scans start at the configured interval.
 With usable hints, recent scans start at one per minute to catch dropped
 native events. Startup and recovery baselines, explicit full rescans, and
@@ -367,19 +372,26 @@ rescans requested by a native observation gap still cover the whole tree.
 
 The watcher advances one backup slice at a time, initially every 30 seconds
 or at the configured interval if longer. Each slice selects at most four
-targets. It discovers older date directories through shallow reads and walks
-the selected day buckets recursively. Directories outside the date layout
-also progress through shallow reads. After reaching the end, the next sweep
-starts at the root so newly imported buckets are discovered. Repair latency
-for a missed event in cold history depends on the size of the tree and the
-current pace.
+targets. It discovers older date directories through shallow reads and
+prioritizes newer cold buckets. It walks selected day buckets recursively
+and uses shallow reads for directories outside the date layout. After
+reaching the end, the next sweep starts at the root and picks up imports
+that appeared after discovery. At the default quiet pace, a sweep through
+about 90 date buckets over a few months takes roughly 15 minutes including
+directory discovery. The time varies with the tree shape and backoff.
 
 During a SQLite read cooldown, the interval between recent walks is at least
 30 seconds and the interval between backup slices is at least one minute.
 A scan costing at least 20% of its base interval or 250 ms, whichever is
-lower, backs off its scope, as does overlap. Cheap passes reduce the adaptive
-delay. The watcher uses its existing non-overlapping periodic timer. A scope
-that overlaps an in-flight scan waits for a later tick.
+lower, requests a delay of ten times the scan duration with a floor of
+twice the base interval. Overlap uses the same delay rule. Recent scans cap
+the adaptive delay at one minute and backup slices cap it at five minutes.
+The configured interval still sets the minimum. With the default 5-second
+interval, a steady 300 ms recent scan runs about every 10 seconds while
+hints are unavailable and SQLite is outside its cooldown. Cheap passes
+reduce the adaptive delay toward the base interval. The watcher uses its
+existing periodic timer, and a scope that overlaps an in-flight scan waits
+for a later tick.
 
 A scoped walk compares fingerprints and proves file absence only in the
 selected scope. It retains known files outside that scope and in directories
@@ -391,8 +403,8 @@ keep the same observation epoch.
 The `file_watcher_rescan` event reports `scanMode` (`full`, `codex-recent`
 or `codex-backup`) alongside `directoriesVisited` and `filesScanned`.
 Scoped scans also report `dateBucketsVisited`, `knownDateBuckets` (buckets with
-tracked fingerprints), and the scope's delay and backoff reason. The periodic timer fields
-continue to describe the timer used to check hints.
+tracked fingerprints), and the scope's delay and backoff reason. The periodic
+timer fields continue to describe the timer used to check hints.
 
 Known gaps include the reader's walk for an uncached rollout lineage ancestor,
 the absence of a date-bucket high-water mark in active-list discovery, and
