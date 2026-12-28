@@ -560,14 +560,14 @@ it("shows waits on every projection only to callers who may list them", async ()
     ) =>
       rows
         .filter((row) => "pendingWaitCount" in row)
-        .map((row) => row.id ?? row.sessionId);
+        .map((row) => row.id ?? row.sessionId ?? "");
     const read: string[] = [];
     for (const id of ["worker", "other"])
       if ((await f.get(waitsPath(id))).status === 200) read.push(id);
     return {
       read,
       detail: ids(detail),
-      sessions: ids(items).sort().reverse(),
+      sessions: ids(items).sort((a, b) => b.localeCompare(a)),
       inbox: ids([...inbox.active, inbox.parents.other]),
     };
   };

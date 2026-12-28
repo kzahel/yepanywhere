@@ -200,7 +200,9 @@ it("orphans a dead local pid only when waits are listed", () => {
   ).toEqual(expect.arrayContaining(["dead", "dead-named"]));
   expect(store.pendingCounts(["s"])).toEqual(new Map([["s", 4]]));
   expect(changes).toEqual(["s"]);
-  expect(probe.mock.calls.map(([id]) => id).sort()).toEqual([10, 11, 13, 14]);
+  expect(probe.mock.calls.map(([id]) => id).sort((a, b) => a - b)).toEqual([
+    10, 11, 13, 14,
+  ]);
 });
 
 it("probes this machine's processes by default", () => {

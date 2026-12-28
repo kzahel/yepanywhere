@@ -28,7 +28,7 @@ interface ScriptFixture {
   ids: string[];
 }
 
-export interface DemoFleetFixture {
+interface DemoFleetFixture {
   hosts: Json[];
   peerItems: Json[];
 }
