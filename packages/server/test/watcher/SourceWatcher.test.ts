@@ -281,6 +281,8 @@ it("ignores spurious native change events for unmodified source files while stil
 
   watchOf(sourceDir).emit("change", "change", "index.ts");
   watchOf(sourceDir).emit("change", "change", join("nested", "view.tsx"));
+  watchOf(sourceDir).emit("change", "change", "nested/view.tsx");
+  watchOf(sourceDir).emit("change", "rename", "nonexistent.ts");
   await advance(DEBOUNCE_MS);
   expect(events).toEqual([]);
 
@@ -292,6 +294,30 @@ it("ignores spurious native change events for unmodified source files while stil
   watchOf(sourceDir).emit("observation-gap");
   await settle();
   expect(events).toHaveLength(1);
+});
+
+it("reports native source file creations and deletions once without repeating on rescan", async () => {
+  await watcher.start();
+  await settle();
+
+  const created = join("nested", "created.ts");
+  write("packages/server/src/nested/created.ts", "export const created = 1;");
+  watchOf(sourceDir).emit("change", "rename", created);
+  await advance(DEBOUNCE_MS);
+  expect(events).toMatchObject([{ files: [created] }]);
+
+  rmSync(join(sourceDir, created));
+  watchOf(sourceDir).emit("change", "rename", created);
+  await advance(DEBOUNCE_MS);
+  expect(events).toHaveLength(2);
+  expect(events[1]).toMatchObject({ files: [created] });
+
+  // A follow-up event for the already-deleted file and a gap rescan stay silent.
+  watchOf(sourceDir).emit("change", "rename", created);
+  await advance(DEBOUNCE_MS);
+  watchOf(sourceDir).emit("observation-gap");
+  await settle();
+  expect(events).toHaveLength(2);
 });
 
 it("preserves a scan-verified source file when a native event arrives in the same debounce window", async () => {
@@ -309,6 +335,56 @@ it("preserves a scan-verified source file when a native event arrives in the sam
 
   await settle();
   expect(events).toHaveLength(1);
+});
+
+it("ignores spurious native events on unmodified dependency inputs while preserving real and scan-verified changes", async () => {
+  await watcher.start();
+  await settle();
+
+  const notifyDir = (directory: string, file: string | null) => {
+    for (const watch of watches) {
+      if (watch.directory === directory) watch.emit("change", "change", file);
+    }
+  };
+
+  notifyDir(root, "package.json");
+  notifyDir(root, rootLock);
+  notifyDir(join(root, "packages/server"), "package.json");
+  notifyDir(root, null);
+  await advance(DEBOUNCE_MS);
+  expect(events).toEqual([]);
+
+  write("packages/server/package.json", '{"dependencies":{"hono":"4"}}');
+  notifyDir(join(root, "packages/server"), "package.json");
+  await advance(DEBOUNCE_MS);
+  expect(events).toMatchObject([
+    {
+      files: ["packages/server/package.json"],
+      ...drift("manifest-specifiers"),
+    },
+  ]);
+
+  // A scan-verified dependency change survives a same-window native event.
+  write(rootLock, staleLock);
+  const dependencyRootWatch = [...watches].findLast(
+    ({ directory }) => directory === root,
+  );
+  dependencyRootWatch?.emit("observation-gap");
+  await advance(DEBOUNCE_MS);
+  expect(events).toHaveLength(1);
+
+  notifyDir(root, rootLock);
+  await advance(DEBOUNCE_MS);
+  expect(events).toHaveLength(2);
+  expect(events[1]).toMatchObject({
+    files: [rootLock],
+    dependencyDrift: {
+      issues: [{ kind: "importer" }, { kind: "manifest-specifiers" }],
+    },
+  });
+
+  await settle();
+  expect(events).toHaveLength(2);
 });
 
 it("batches native dependency notices and publishes the async baseline drift", async () => {

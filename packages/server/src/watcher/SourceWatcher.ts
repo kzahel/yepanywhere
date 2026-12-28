@@ -40,7 +40,7 @@ export class SourceWatcher {
   private debounceTimer: NodeJS.Timeout | null = null;
   private pendingVerifiedFiles: Set<string> = new Set();
   private pendingUnverifiedFiles: Set<string> = new Set();
-  private pendingDependencyFiles: Set<string> = new Set();
+  private pendingDependencyCheck = false;
   private watchDir: string;
   private stopWatchingDependencies?: () => void;
   private missedDependencyChanges = false;
@@ -105,9 +105,9 @@ export class SourceWatcher {
     if (root) {
       this.stopWatchingDependencies = watchDevDependencies(
         root,
-        (file) => {
+        () => {
           if (signal.aborted) return;
-          this.pendingDependencyFiles.add(file);
+          this.pendingDependencyCheck = true;
           this.scheduleEvent();
         },
         onGap,
@@ -122,7 +122,7 @@ export class SourceWatcher {
           if (this.watcher !== watcher) return;
           if (!filename) onGap();
           else if (isBackendSourceFile(filename))
-            this.handleFileEvent(filename, false);
+            this.handleFileEvent(path.normalize(filename), false);
         },
       );
       this.watcher = watcher;
@@ -164,7 +164,7 @@ export class SourceWatcher {
     }
     this.pendingVerifiedFiles.clear();
     this.pendingUnverifiedFiles.clear();
-    this.pendingDependencyFiles.clear();
+    this.pendingDependencyCheck = false;
 
     console.log("[SourceWatcher] Stopped");
   }
@@ -226,8 +226,8 @@ export class SourceWatcher {
     this.pendingVerifiedFiles.clear();
     const unverifiedFiles = new Set(this.pendingUnverifiedFiles);
     this.pendingUnverifiedFiles.clear();
-    const dependencyFiles = new Set(this.pendingDependencyFiles);
-    this.pendingDependencyFiles.clear();
+    const checkDependencies = this.pendingDependencyCheck;
+    this.pendingDependencyCheck = false;
     let dependenciesChanged = this.missedDependencyChanges;
     this.missedDependencyChanges = false;
 
@@ -240,13 +240,10 @@ export class SourceWatcher {
       }
     }
     if (signal.aborted) return;
-    if (dependencyFiles.size) {
+    if (checkDependencies) {
       const changed = (await dependencies?.takeChanges()) ?? [];
       if (signal.aborted) return;
-      // The baseline reports .env only when the preflight override changes.
-      dependencyFiles.delete(".env");
-      for (const file of changed) dependencyFiles.add(file);
-      for (const file of dependencyFiles) {
+      for (const file of changed) {
         files.add(file);
         dependenciesChanged = true;
       }

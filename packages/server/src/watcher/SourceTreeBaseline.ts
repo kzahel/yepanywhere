@@ -1,5 +1,5 @@
 import { readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 
 const ignoredDirectories = new Set(["node_modules", "dist"]);
 
@@ -42,17 +42,18 @@ export class SourceTreeBaseline {
   /** Takes over a file's current state and resolves to whether it differed. */
   async adopt(file: string): Promise<boolean> {
     if (this.signal.aborted) return false;
+    const key = normalize(file);
     let fingerprint: string | undefined;
     try {
-      fingerprint = await readFileFingerprint(join(this.root, file));
+      fingerprint = await readFileFingerprint(join(this.root, key));
     } catch {
       // Unreadable for now is not evidence of a change.
       return false;
     }
-    if (this.signal.aborted || fingerprint === this.files.get(file))
+    if (this.signal.aborted || fingerprint === this.files.get(key))
       return false;
-    if (fingerprint) this.files.set(file, fingerprint);
-    else this.files.delete(file);
+    if (fingerprint) this.files.set(key, fingerprint);
+    else this.files.delete(key);
     return true;
   }
 
