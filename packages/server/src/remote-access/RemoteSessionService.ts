@@ -433,6 +433,21 @@ export class RemoteSessionService {
     }
   }
 
+  /**
+   * Record the principal on a pre-upgrade session once verified on resume,
+   * so it remains explicitly bound if limited users are enabled later.
+   */
+  async bindLegacyPrincipal(
+    sessionId: string,
+    principal: SrpPrincipal,
+  ): Promise<void> {
+    const session = this.state.sessions[sessionId];
+    if (session && !session.principal) {
+      session.principal = principal;
+      await this.saver.save();
+    }
+  }
+
   async attachSecurityClient(
     sessionId: string,
     username: string,
@@ -492,18 +507,37 @@ export class RemoteSessionService {
 
   /**
    * Invalidate all sessions for a user (e.g., on password change).
-   * When `principalKind` is given, only sessions recorded with that principal
-   * kind are removed.
+   * When `nonOwnerOnly` is true, sessions explicitly recorded as `owner` are
+   * preserved while both `limited` and legacy principal-less sessions are
+   * removed.
    */
   async invalidateUserSessions(
     username: string,
-    options?: { principalKind?: SrpPrincipal["kind"] },
+    options?: { nonOwnerOnly?: boolean },
   ): Promise<number> {
-    const principalKind = options?.principalKind;
+    const nonOwnerOnly = options?.nonOwnerOnly === true;
     let count = 0;
     for (const [sessionId, session] of Object.entries(this.state.sessions)) {
       if (session.username !== username) continue;
-      if (principalKind && session.principal?.kind !== principalKind) continue;
+      if (nonOwnerOnly && session.principal?.kind === "owner") continue;
+      delete this.state.sessions[sessionId];
+      count++;
+    }
+    if (count > 0) {
+      await this.saver.save();
+    }
+    return count;
+  }
+
+  /**
+   * Remove all legacy sessions saved without a recorded principal. Used when
+   * Limited Users is enabled or holds user records so ambiguous pre-upgrade
+   * sessions cannot linger and later be promoted if limited users are cleared.
+   */
+  async purgeLegacySessions(): Promise<number> {
+    let count = 0;
+    for (const [sessionId, session] of Object.entries(this.state.sessions)) {
+      if (session.principal) continue;
       delete this.state.sessions[sessionId];
       count++;
     }

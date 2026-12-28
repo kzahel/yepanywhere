@@ -424,14 +424,9 @@ export function createRemoteAccessRoutes(
           409,
         );
       }
-      // The password's verifier belongs to one username.
-      if (configured && username !== existingUsername) {
-        throw new Error(
-          "Changing the username needs a new password. Set both together.",
-        );
-      }
 
       const refusal = refuseSelfDisconnect(c, {
+        endsLoginsOf: username !== existingUsername ? existingUsername : null,
         dropsRelay: dropsRelay(relayUrl, username),
       });
       if (refusal) return refusal;

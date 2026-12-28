@@ -240,7 +240,7 @@ describe("WebSocket Local Cookie Auth E2E", () => {
       expect((await resumed.request("GET", "/health")).status).toBe(200);
     });
 
-    it("judges a login by its password and refuses legacy sessions without a principal", async () => {
+    it("judges a login by its password and upgrades legacy owner sessions seamlessly", async () => {
       const saved = await login();
       const session = remoteSessionService.getSession(saved.sessionId)!;
       // The clock stepped back between setting the password and logging in.
@@ -248,11 +248,24 @@ describe("WebSocket Local Cookie Auth E2E", () => {
       const resume = async () => srpResume(await connectWebSocket(), saved);
       await expect(resume()).resolves.toBeDefined();
 
-      // Legacy sessions saved without a principal are ambiguous across name
-      // transitions and must authenticate fresh, regardless of timestamp.
+      // A pre-upgrade session without a recorded principal created before the
+      // current password is refused.
       session.principal = undefined;
-      session.createdAt = new Date().toISOString();
+      session.createdAt = new Date(Date.now() - 60_000).toISOString();
       await expect(resume()).rejects.toThrow(/srp_invalid/);
+
+      // On a single-owner install (no limited users), a pre-upgrade owner
+      // session created after the current password resumes seamlessly and
+      // records its owner principal.
+      session.createdAt = new Date(Date.now() + 1_000).toISOString();
+      const upgraded = await resume();
+      expect((await upgraded.request("GET", "/health")).status).toBe(200);
+      expect(
+        remoteSessionService.getSession(saved.sessionId)?.principal,
+      ).toEqual({
+        kind: "owner",
+        credentialSalt: remoteAccessService.getCredentials()!.salt,
+      });
     });
 
     it("is refused once the password is replaced behind the session store", async () => {

@@ -1051,6 +1051,7 @@ export async function handleMessage(
       parsed,
       remoteSessionService,
       remoteAccessService,
+      limitedUsers,
     );
     return;
   }
@@ -1062,6 +1063,7 @@ export async function handleMessage(
       parsed,
       remoteSessionService,
       remoteAccessService,
+      limitedUsers,
     );
     return;
   }

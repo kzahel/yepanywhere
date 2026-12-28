@@ -85,6 +85,7 @@ describe("SRP login authority over a live socket", () => {
         limitedUsers: {
           isEnabled: () =>
             serverSettingsService.getSetting("limitedUsersEnabled") === true,
+          hasUsers: () => limitedUsersService.hasUsers(),
           getSrpChallengeInputs: (username) =>
             limitedUsersService.getSrpChallengeInputs(username),
         },
@@ -212,8 +213,16 @@ describe("SRP login authority over a live socket", () => {
     expect((await resumedOwner.request("GET", "/api/users")).status).toBe(200);
   });
 
-  it("refuses to resume a legacy session that lacks a recorded principal", async () => {
+  it("refuses a legacy session without a principal when limited users exist or are enabled", async () => {
     expect(await configureOwner("owner", PASSWORD)).toBe(200);
+    // Earlier tests already enabled limited users; verify refusal both while
+    // enabled and while disabled with a limited user still on record.
+    expect(
+      await atBrowser("POST", "/api/users", {
+        username: "legacy-guard",
+        password: PASSWORD,
+      }),
+    ).toBe(201);
     const legacyKey = new Uint8Array(32).fill(7);
     const legacySessionId = await remoteSessions.createSession(
       "owner",
@@ -226,6 +235,99 @@ describe("SRP login authority over a live socket", () => {
         baseSessionKey: legacyKey,
       }),
     ).rejects.toThrow(/srp_invalid/);
+
+    // Even after disabling limited users, the existing user record keeps
+    // principal-less sessions refused.
+    expect(
+      await atBrowser("PUT", "/api/settings", { limitedUsersEnabled: false }),
+    ).toBe(200);
+    await expect(
+      srpResume(await connect(), {
+        identity: "owner",
+        sessionId: legacySessionId,
+        baseSessionKey: legacyKey,
+      }),
+    ).rejects.toThrow(/srp_invalid/);
+
+    // Clean up and re-enable for subsequent tests.
+    expect(await atBrowser("DELETE", "/api/users/legacy-guard")).toBe(200);
+    expect(
+      await atBrowser("PUT", "/api/settings", { limitedUsersEnabled: true }),
+    ).toBe(200);
+  });
+
+  it("revokes colliding legacy principal-less sessions when deleting a limited user", async () => {
+    expect(await configureOwner("owner", PASSWORD)).toBe(200);
+    expect(
+      await atBrowser("POST", "/api/users", {
+        username: "overlap-legacy",
+        password: PASSWORD,
+      }),
+    ).toBe(201);
+    // Legacy overlap: owner takes the colliding name, while a pre-upgrade
+    // principal-less session (e.g. from the limited user) exists under that name.
+    await remoteAccess.configure(PASSWORD, { username: "overlap-legacy" });
+    const { login: ownerLogin } = await srpLogin(
+      await connect(),
+      "overlap-legacy",
+      PASSWORD,
+    );
+    const legacyKey = new Uint8Array(32).fill(9);
+    const legacySessionId = await remoteSessions.createSession(
+      "overlap-legacy",
+      legacyKey,
+    );
+
+    // Deleting the colliding limited user must revoke the principal-less
+    // session while preserving the owner's explicitly bound session.
+    expect(await atBrowser("DELETE", "/api/users/overlap-legacy")).toBe(200);
+    // Turning Limited Users completely off (zero users, disabled) must NOT
+    // allow the deleted user's legacy session to resume as the owner.
+    expect(
+      await atBrowser("PUT", "/api/settings", { limitedUsersEnabled: false }),
+    ).toBe(200);
+    await expect(
+      srpResume(await connect(), {
+        identity: "overlap-legacy",
+        sessionId: legacySessionId,
+        baseSessionKey: legacyKey,
+      }),
+    ).rejects.toThrow(/srp_invalid/);
+
+    // Explicit owner session still works.
+    const resumedOwner = await srpResume(await connect(), ownerLogin);
+    expect((await resumedOwner.request("GET", "/api/users")).status).toBe(200);
+
+    // Restore Limited Users enabled for subsequent tests.
+    expect(
+      await atBrowser("PUT", "/api/settings", { limitedUsersEnabled: true }),
+    ).toBe(200);
+  });
+
+  it("allows legacy PUT /relay rename with same password while closing old owner sockets", async () => {
+    expect(
+      await atBrowser("POST", "/api/remote-access/configure", {
+        username: "old-owner",
+        password: PASSWORD,
+        relayEnabled: true,
+        relayUrl: "wss://relay.example/ws",
+      }),
+    ).toBe(200);
+    const oldSocket = await connect();
+    await srpLogin(oldSocket, "old-owner", PASSWORD);
+    const closed = closeOf(oldSocket);
+
+    expect(
+      await atBrowser("PUT", "/api/remote-access/relay", {
+        url: "wss://relay.example/ws",
+        username: "renamed-owner",
+      }),
+    ).toBe(200);
+    expect(await closed).toBe("4001 Credentials changed");
+
+    // Existing password works immediately under the new username.
+    const renamed = await srpLogin(await connect(), "renamed-owner", PASSWORD);
+    expect((await renamed.request("GET", "/api/users")).status).toBe(200);
   });
 
   it("serializes concurrent owner and limited-user reservation of the same name", async () => {

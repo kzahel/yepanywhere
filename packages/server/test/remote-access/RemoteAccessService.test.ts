@@ -247,16 +247,42 @@ describe("RemoteAccessService account and relay mode", () => {
     }
   });
 
-  it("does not accept a password set for another username", async () => {
+  it("carries credentials across a relay rename and rejects mismatched files", async () => {
     const service = await load();
     await service.configure(PASSWORD, {
       username: "alice",
-      relayEnabled: false,
+      relayEnabled: true,
+      relayUrl: CUSTOM_RELAY,
     });
+    const oldCreds = service.getCredentials()!;
     await service.setRelayConfig({ url: CUSTOM_RELAY, username: "bob" });
-    expect(service.isEnabled()).toBe(false);
-    expect(service.getCredentials()).toBeNull();
-    await expect(service.enable()).rejects.toThrow(/configure/);
+    expect(service.isEnabled()).toBe(true);
+    expect(service.getUsername()).toBe("bob");
+    expect(service.getCredentials()).toEqual(oldCreds);
+    expect(
+      service.isCurrentOwnerLogin({
+        username: "alice",
+        principal: { kind: "owner", credentialSalt: oldCreds.salt },
+      }),
+    ).toBe(false);
+
+    // A file on disk whose credential username mismatches the account username
+    // is still rejected.
+    const saved = await readFile();
+    await fs.writeFile(
+      filePath(),
+      JSON.stringify({
+        ...saved,
+        credentials: {
+          ...(saved.credentials as Record<string, unknown>),
+          username: "alice",
+        },
+      }),
+    );
+    const reloaded = await load();
+    expect(reloaded.isEnabled()).toBe(false);
+    expect(reloaded.getCredentials()).toBeNull();
+    await expect(reloaded.enable()).rejects.toThrow(/configure/);
   });
 
   it("applies overlapping changes whole and in order", async () => {

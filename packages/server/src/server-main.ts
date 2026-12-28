@@ -575,6 +575,12 @@ async function startServer() {
   markStartup("remoteSessionService persistence setting applied");
   await remoteSessionService.initialize();
   markStartup("remoteSessionService initialized");
+  if (
+    serverSettingsService.getSetting("limitedUsersEnabled") === true ||
+    limitedUsersService.hasUsers()
+  ) {
+    await remoteSessionService.purgeLegacySessions();
+  }
   await securityClientService.initialize();
   securityClientForShutdown = securityClientService;
   markStartup("securityClientService initialized");

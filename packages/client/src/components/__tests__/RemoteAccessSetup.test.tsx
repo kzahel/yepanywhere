@@ -379,11 +379,27 @@ describe("RemoteAccessSetup", () => {
     ).toBeNull();
   });
 
-  it("requires a new password for a username change and saves the pair atomically", async () => {
+  it("renames in relay mode without a new password, and requires a password in Direct-only mode", async () => {
     await openSetup();
     edit(usernameInput(), "new-owner");
     await save();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "remoteSetupUpdate" }),
+      ).toBeNull(),
+    );
+    expect(writes()).toEqual([
+      [
+        "/remote-access/relay",
+        "PUT",
+        { enabled: true, url: customRelayUrl, username: "new-owner" },
+      ],
+    ]);
 
+    vi.mocked(fetchJSON).mockClear();
+    edit(relayServer(), "none");
+    edit(usernameInput(), "direct-owner");
+    await save();
     expect(screen.getByRole("alert").textContent).toContain(
       "remoteSetupErrorUsernameNeedsPassword",
     );
@@ -397,7 +413,11 @@ describe("RemoteAccessSetup", () => {
       ).toBeNull(),
     );
     expect(writes()).toEqual([
-      ["/remote-access/configure", "POST", { username: "new-owner", password }],
+      [
+        "/remote-access/configure",
+        "POST",
+        { username: "direct-owner", password, relayEnabled: false },
+      ],
     ]);
   });
 

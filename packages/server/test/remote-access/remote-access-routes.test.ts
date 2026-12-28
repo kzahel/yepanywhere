@@ -191,27 +191,55 @@ describe("Remote Access routes", () => {
     ).toBe(200);
   });
 
-  it("renames a configured account only together with a new password", async () => {
+  it("supports both legacy PUT /relay renames and atomic POST /configure renames", async () => {
     await configureRelay();
     await sessions.createSession("alice", new Uint8Array(32));
     // Left by whoever used the new name before.
     await sessions.createSession("bob", new Uint8Array(32));
+
+    // A Direct SRP caller renaming via PUT /relay is warned before its own login ends.
+    expect(
+      await send(
+        "PUT",
+        "/relay",
+        { url: RELAY, username: "bob" },
+        srpCaller("direct"),
+      ),
+    ).toMatchObject({
+      status: 409,
+      body: {
+        connectionImpact: { reasons: [{ kind: "remote-session-ended" }] },
+      },
+    });
+
+    loginsAtRelayChange = [];
     expect(
       (await send("PUT", "/relay", { url: RELAY, username: "bob" })).status,
-    ).toBe(400);
-    expect(service.getUsername()).toBe("alice");
+    ).toBe(200);
+    expect(service.getRelayConfig()).toEqual({ url: RELAY, username: "bob" });
+    expect(service.isEnabled()).toBe(true);
+    // Both ended, and before the relay could carry a new connection.
+    expect(loginsAtRelayChange).toEqual([0]);
 
+    // Older clients that follow with POST /configure { password } also succeed.
+    expect(
+      (await send("POST", "/configure", { password: PASSWORD })).status,
+    ).toBe(200);
+    expect(service.getRelayConfig()).toEqual({ url: RELAY, username: "bob" });
+
+    // Newer clients can rename and rotate password atomically in one call.
+    await sessions.createSession("bob", new Uint8Array(32));
+    await sessions.createSession("carol", new Uint8Array(32));
     loginsAtRelayChange = [];
     expect(
       (
         await send("POST", "/configure", {
-          username: "bob",
+          username: "carol",
           password: PASSWORD,
         })
       ).status,
     ).toBe(200);
-    expect(service.getRelayConfig()).toEqual({ url: RELAY, username: "bob" });
-    // Both ended, and before the relay could carry a new connection.
+    expect(service.getRelayConfig()).toEqual({ url: RELAY, username: "carol" });
     expect(loginsAtRelayChange).toEqual([0]);
   });
 

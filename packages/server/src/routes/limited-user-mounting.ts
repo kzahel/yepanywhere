@@ -88,6 +88,9 @@ export function mountLimitedUsers(
           await options.serverSettingsService?.updateSettings({
             limitedUsersEnabled: enabled,
           });
+          if (enabled) {
+            await options.remoteSessionService?.purgeLegacySessions();
+          }
         },
         ...(options.userUsageService
           ? { userUsage: options.userUsageService }
@@ -95,13 +98,13 @@ export function mountLimitedUsers(
         revokeUserLogins: async (username) => {
           await authService.invalidateUserSessions(username);
           // Even when an older install holds a limited user under the owner's
-          // Remote Access name, explicitly limited SRP logins must be revoked
-          // without ending the owner's own sessions.
+          // Remote Access name, revoke both explicitly limited and legacy
+          // principal-less SRP sessions without ending explicit owner sessions.
           const isOwnerName =
             username === options.remoteAccessService?.getUsername();
           await options.remoteSessionService?.invalidateUserSessions(
             username,
-            isOwnerName ? { principalKind: "limited" } : undefined,
+            isOwnerName ? { nonOwnerOnly: true } : undefined,
           );
         },
         revokeRelaySession: async (sessionId) => {

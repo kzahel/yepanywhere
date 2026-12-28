@@ -269,6 +269,13 @@ export class RemoteAccessService {
     };
   }
 
+  /** When the active credentials were created, or null if not configured. */
+  getCredentialsCreatedAtMs(): number | null {
+    if (!this.state.credentials || !this.isConfigured()) return null;
+    const ms = Date.parse(this.state.credentials.createdAt);
+    return Number.isFinite(ms) ? ms : null;
+  }
+
   /**
    * Whether a login is the owner's under the username and password in force
    * now. Disabling Remote Access changes neither.
@@ -413,15 +420,31 @@ export class RemoteAccessService {
   }
 
   /**
-   * Set the relay and username, leaving Direct-only mode. A new username has
-   * no password until configure() sets one.
+   * Set the relay and username, leaving Direct-only mode. Both tssrp6a and
+   * mobile-core derive SRP x = H(s, H(P)) independently of the username, so an
+   * existing verifier carries over cleanly on a rename (keeping older hosted
+   * clients' two-step PUT /relay + optional POST /configure rename working).
    */
   async setRelayConfig(config: RelayConfig): Promise<void> {
     await this.mutate((state) => {
       assertUsername(config.username);
+      const renamed =
+        state.username !== undefined && state.username !== config.username;
+      const credentials =
+        renamed &&
+        state.credentials &&
+        (state.credentials.username === undefined ||
+          state.credentials.username === state.username)
+          ? {
+              ...state.credentials,
+              username: config.username,
+              createdAt: new Date().toISOString(),
+            }
+          : state.credentials;
       return {
         ...state,
         ...relayModeFields(state, config.username, config.url),
+        ...(credentials ? { credentials } : {}),
       };
     });
   }

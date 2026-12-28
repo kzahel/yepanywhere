@@ -77,6 +77,8 @@ const SRP_HELLO_RESPONSE_FLOOR_MS = 250;
  */
 export interface SrpLimitedUserLookup {
   isEnabled: () => boolean;
+  /** Whether any limited user record exists (even if the feature is off). */
+  hasUsers?: () => boolean;
   /** Salt and verifier for an identity, real or decoy, never distinguishable. */
   getSrpChallengeInputs: (username: string) => {
     salt: string;
@@ -387,23 +389,48 @@ function sendSrpMessage(
  * Whose login a saved session resumes as, or why it may not resume now. A
  * password set by another process, such as the command line, leaves this
  * server's saved logins in place, so an owner login must still match the
- * password it proved. A legacy session saved without a principal is ambiguous
- * across name transitions and must authenticate fresh.
+ * password it proved.
+ *
+ * Pre-upgrade sessions lack `principal`: on single-owner installs (limited
+ * users off and no limited users exist), a session for the owner created at or
+ * after the active credentials resumes seamlessly as the owner. When limited
+ * users are enabled or any limited user exists, principal-less sessions are
+ * ambiguous across name transitions and must authenticate fresh.
  */
 function resumePrincipal(
   session: Pick<RemoteSession, "username" | "createdAt" | "principal">,
   remoteAccessService: RemoteAccessService | undefined,
+  limitedUsers?: SrpLimitedUserLookup,
 ):
-  | { principal: SrpPrincipal }
+  | { principal: SrpPrincipal; legacyUpgraded?: true }
   | { refusal: "remote_access_disabled" | "credentials_changed" } {
   if (!remoteAccessService?.isEnabled())
     return { refusal: "remote_access_disabled" };
   const { username, principal } = session;
-  if (!principal) return { refusal: "credentials_changed" };
-  return principal.kind === "limited" ||
-    remoteAccessService.isCurrentOwnerLogin({ username, principal })
-    ? { principal }
-    : { refusal: "credentials_changed" };
+  if (principal) {
+    return principal.kind === "limited" ||
+      remoteAccessService.isCurrentOwnerLogin({ username, principal })
+      ? { principal }
+      : { refusal: "credentials_changed" };
+  }
+  if (limitedUsers?.isEnabled() || limitedUsers?.hasUsers?.())
+    return { refusal: "credentials_changed" };
+  const credentials = remoteAccessService.getCredentials();
+  const credentialsCreatedAtMs =
+    remoteAccessService.getCredentialsCreatedAtMs();
+  const sessionCreatedAtMs = Date.parse(session.createdAt);
+  if (
+    !credentials ||
+    credentialsCreatedAtMs === null ||
+    !Number.isFinite(sessionCreatedAtMs) ||
+    username !== remoteAccessService.getUsername() ||
+    sessionCreatedAtMs < credentialsCreatedAtMs
+  )
+    return { refusal: "credentials_changed" };
+  return {
+    principal: { kind: "owner", credentialSalt: credentials.salt },
+    legacyUpgraded: true,
+  };
 }
 
 /** Record that SRP proved this socket's login, once its keys are in place. */
@@ -433,6 +460,7 @@ export async function handleSrpResumeInit(
   msg: SrpSessionResumeInit,
   remoteSessionService: RemoteSessionService | undefined,
   remoteAccessService: RemoteAccessService | undefined,
+  limitedUsers?: SrpLimitedUserLookup,
 ): Promise<void> {
   const refuse = (reason: string) =>
     getLogger().info(
@@ -488,7 +516,11 @@ export async function handleSrpResumeInit(
       return;
     }
 
-    const resumable = resumePrincipal(session, remoteAccessService);
+    const resumable = resumePrincipal(
+      session,
+      remoteAccessService,
+      limitedUsers,
+    );
     if ("refusal" in resumable) {
       refuse(resumable.refusal);
       sendSrpMessage(ws, { type: "srp_invalid", reason: "invalid_proof" });
@@ -532,6 +564,7 @@ export async function handleSrpResume(
   msg: SrpSessionResume,
   remoteSessionService: RemoteSessionService | undefined,
   remoteAccessService: RemoteAccessService | undefined,
+  limitedUsers?: SrpLimitedUserLookup,
 ): Promise<void> {
   const refuse = (reason: string) =>
     getLogger().info(
@@ -614,13 +647,28 @@ export async function handleSrpResume(
     // Judged after the last wait: Remote Access may have been disabled, the
     // login revoked, or this socket closed since the proof was checked.
     if (connState.cleanupStarted) return;
-    const resumable = remoteSessionService.getSession(session.sessionId)
-      ? resumePrincipal(session, remoteAccessService)
+    let resumable = remoteSessionService.getSession(session.sessionId)
+      ? resumePrincipal(session, remoteAccessService, limitedUsers)
       : { refusal: "missing_session" };
     if ("refusal" in resumable) {
       refuse(resumable.refusal);
       sendSrpMessage(ws, { type: "srp_invalid", reason: "invalid_proof" });
       return;
+    }
+    if (resumable.legacyUpgraded) {
+      await remoteSessionService.bindLegacyPrincipal(
+        session.sessionId,
+        resumable.principal,
+      );
+      if (connState.cleanupStarted) return;
+      resumable = remoteSessionService.getSession(session.sessionId)
+        ? resumePrincipal(session, remoteAccessService, limitedUsers)
+        : { refusal: "missing_session" };
+      if ("refusal" in resumable) {
+        refuse(resumable.refusal);
+        sendSrpMessage(ws, { type: "srp_invalid", reason: "invalid_proof" });
+        return;
+      }
     }
 
     const baseSessionKey = Buffer.from(session.sessionKey, "base64");

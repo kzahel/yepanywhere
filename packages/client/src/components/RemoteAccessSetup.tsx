@@ -322,7 +322,7 @@ export function RemoteAccessSetup({
     if (!hasCredentials && !password) {
       return t("remoteSetupErrorPasswordRequired" as never);
     }
-    if (hasCredentials && usernameChanged && !password) {
+    if (hasCredentials && usernameChanged && !usingRelay && !password) {
       return t("remoteSetupErrorUsernameNeedsPassword");
     }
     if (password && password.length < 8) {

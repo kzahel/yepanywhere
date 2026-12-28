@@ -135,6 +135,7 @@ export function createLimitedUserAccess(
     limitedUsers: limitedUsersService
       ? {
           isEnabled: isLimitedUsersEnabled,
+          hasUsers: () => limitedUsersService.hasUsers(),
           getSrpChallengeInputs: (username) =>
             limitedUsersService.getSrpChallengeInputs(username),
         }
