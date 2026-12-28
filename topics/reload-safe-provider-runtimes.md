@@ -1391,8 +1391,16 @@ watches settle, and an unchanged comparison announces nothing. The reload
 banner and Development settings disable immediate restart while dependencies
 are stale and re-enable it without requiring a browser refresh. While the
 backend is blocked, Ctrl+Shift+R reloads a pending frontend or falls through
-to the browser. The status and restart routes check current files on demand. Older clients can ignore
-the new response fields, and older servers can omit them.
+to the browser. Older clients can ignore the new response fields, and older
+servers can omit them.
+
+Dependency and host-descriptor reads for these routes and watchers never block
+the server's event loop, including while Windows holds a file. The status
+routes answer from the watcher's last dependency check, so a stalled disk does
+not delay them. Before the first check, without a backend watcher, or after a
+dependency watch fails, concurrent status requests share one check of the
+current files. Immediate and safe restarts always check the current files
+first. Cancelling a safe restart during that check prevents the restart.
 
 Immediate reload requests through the authenticated API or wrapper
 `SIGHUP` can interrupt backend-local work. Shutdown logs identify affected

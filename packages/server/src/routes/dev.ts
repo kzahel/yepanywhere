@@ -1,4 +1,4 @@
-import { getDevDependencyDrift } from "../dev-reload-dependencies.js";
+import { readDevDependencyDrift } from "../dev-reload-dependencies.js";
 import { runProviderHostRollover } from "../sdk/providers/provider-host-rollover.js";
 import { Hono } from "hono";
 import type { SafeRestartState } from "@yep-anywhere/shared";
@@ -48,12 +48,12 @@ export function createDevRoutes(deps: DevDeps): Hono {
   });
 
   // GET /api/dev/status - Get dev mode status including dirty flag
-  routes.get("/status", (c) => {
+  routes.get("/status", async (c) => {
     return c.json({
       noBackendReload: process.env.NO_BACKEND_RELOAD === "true",
       noFrontendReload: process.env.NO_FRONTEND_RELOAD === "true",
       backendDirty,
-      dependencyDrift: getDevDependencyDrift(),
+      dependencyDrift: await readDevDependencyDrift(),
       manualRestartNotice: getDevManualRestartNotice(deps.eventBus),
       timestamp: new Date().toISOString(),
     });
@@ -64,9 +64,9 @@ export function createDevRoutes(deps: DevDeps): Hono {
   );
 
   // GET /api/dev/safe-restart - Get scheduled safe restart state
-  routes.get("/safe-restart", (c) => {
+  routes.get("/safe-restart", async (c) => {
     return c.json<SafeRestartState>(
-      deps.safeRestartService?.getState() ?? {
+      (await deps.safeRestartService?.readState()) ?? {
         status: "idle",
         blockers: [],
         canRestartNow: true,

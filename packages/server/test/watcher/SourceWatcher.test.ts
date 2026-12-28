@@ -48,6 +48,7 @@ let root: string;
 let sourceDir: string;
 let watcher: SourceWatcher;
 let events: SourceChangeEvent[];
+let driftWatched = false;
 
 vi.mock("../../src/watcher/SharedDirectoryWatcher.js", () => ({
   watchSharedDirectory: (
@@ -66,6 +67,12 @@ vi.mock("../../src/dev-reload-dependencies.js", () => ({
   getDevDependencyDriftAsync: vi.fn(async (signal, skipped) =>
     skipped ? undefined : checkDevDependencyDriftAsync(root, signal),
   ),
+  holdDevDependencyDriftWatch: () => {
+    driftWatched = true;
+    return () => {
+      driftWatched = false;
+    };
+  },
   isDevReloadPreflightSkippedAsync: shouldSkipDevReloadPreflightAsync,
   getDevManualRestartDescriptorPath: () => undefined,
   readDevManualRestartStatus: async () => ({ files: ["scripts/*"] }),
@@ -416,6 +423,27 @@ it("batches native dependency notices and publishes the async baseline drift", a
   expect(events).toHaveLength(2);
   expect(events[1]).toMatchObject({ files: [".env"], dependencyDrift: null });
   expect(check).toHaveBeenCalledTimes(1);
+});
+
+it("vouches for its drift result only while every dependency watch works", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await watcher.start();
+    expect(driftWatched).toBe(true);
+    watchOf(join(root, "packages/server")).emit(
+      "error",
+      Object.assign(new Error("watch limit"), { code: "ENOSPC" }),
+    );
+    expect(driftWatched).toBe(false);
+    expect(warn).toHaveBeenCalledOnce();
+    watcher.stop();
+    await watcher.start();
+    expect(driftWatched).toBe(true);
+    watcher.stop();
+    expect(driftWatched).toBe(false);
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 it("resolves a concurrent second start only once the watches are attached", async () => {

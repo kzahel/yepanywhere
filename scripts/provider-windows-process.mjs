@@ -1,8 +1,10 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { lstatSync, mkdirSync, realpath, realpathSync } from "node:fs";
+import { lstat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
+import { promisify } from "node:util";
 
 export { retryWindowsFileContention } from "./windows-file-contention.mjs";
 
@@ -721,12 +723,12 @@ function reportedHelperError(error, stderr, timeout) {
   return detail ? new Error(detail, { cause: error }) : error;
 }
 
-function runHelper(input, timeout, signal) {
+function runHelper(input, timeout, signal, maxBuffer = OUTPUT_LIMIT) {
   return new Promise((resolve, reject) => {
     const child = execFile(
       windowsPowerShellPath(),
       POWERSHELL_ARGS,
-      { ...helperOptions(timeout), signal },
+      { ...helperOptions(timeout), maxBuffer, signal },
       (error, stdout, stderr) => {
         if (error) reject(reportedHelperError(error, stderr, timeout));
         else resolve(stdout);
@@ -1320,9 +1322,9 @@ export function holdWorkerMessages(child) {
 
 // The only strings in this JSON are Windows SIDs and ACE enum names. Paths
 // stay in the input, and a null DACL must remain distinct from an empty one.
-function readWindowsAccess(paths, { create = false } = {}) {
+function windowsAccessInput(paths, { create = false } = {}) {
   const encoded = paths.map((path) => Buffer.from(path).toString("base64"));
-  const script = `
+  return scriptInput(`
 ${create ? PRIVATE_DIRECTORY : ""}
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $entries = foreach ($encoded in '${encoded.join("','")}') {
@@ -1343,26 +1345,33 @@ $entries = foreach ($encoded in '${encoded.join("','")}') {
   '{"reparsePoint":' + $link.ToString().ToLowerInvariant() + ',"owner":"' + $descriptor.Owner.Value + '","rules":' + $rules + '}'
 }
 [Console]::WriteLine('{"user":"' + $user + '","entries":[' + ($entries -join ',') + ']}')
-`;
+`);
+}
+
+function parseWindowsAccess(stdout, count) {
+  const access = JSON.parse(stdout);
+  if (
+    typeof access.user !== "string" ||
+    !Array.isArray(access.entries) ||
+    access.entries.length !== count
+  )
+    throw new Error("Ambiguous Windows access rules");
+  return access;
+}
+
+function readWindowsAccess(paths, options) {
   let stdout;
   try {
     stdout = execFileSync(windowsPowerShellPath(), POWERSHELL_ARGS, {
       ...helperOptions(ACCESS_TIMEOUT_MS),
       maxBuffer: ACCESS_OUTPUT_LIMIT,
       stdio: ["pipe", "pipe", "pipe"],
-      input: scriptInput(script),
+      input: windowsAccessInput(paths, options),
     });
   } catch (error) {
     throw reportedHelperError(error, error.stderr, ACCESS_TIMEOUT_MS);
   }
-  const access = JSON.parse(stdout);
-  if (
-    typeof access.user !== "string" ||
-    !Array.isArray(access.entries) ||
-    access.entries.length !== paths.length
-  )
-    throw new Error("Ambiguous Windows access rules");
-  return access;
+  return parseWindowsAccess(stdout, paths.length);
 }
 
 /** Whether only this user, SYSTEM and Administrators can reach the object. */
@@ -1383,15 +1392,32 @@ export function isPrivateWindowsAccess(user, { reparsePoint, owner, rules }) {
 
 const verifiedDirectories = new Set();
 
-function plainWindowsPath(path, type) {
-  const stat = lstatSync(path, { bigint: true });
+// A dangling link must fail here, before resolving it could report ENOENT.
+function requireWindowsPathType(path, type, stat) {
   if (type === "directory" ? !stat.isDirectory() : !stat.isFile())
     throw new Error(`Provider host path is not a ${type}: ${path}`);
-  // JavaScript realpath keeps 8.3 names such as RUNNER~1; the native variant
-  // expands them and would reject an ordinary directory.
-  if (realpathSync(path).toLowerCase() !== win32.resolve(path).toLowerCase())
+}
+
+function unlinkedWindowsPath(path, stat, resolved) {
+  if (resolved.toLowerCase() !== win32.resolve(path).toLowerCase())
     throw new Error(`Provider host path passes through a link: ${path}`);
   return { path, key: `${stat.dev}:${stat.ino}:${path.toLowerCase()}` };
+}
+
+// JavaScript realpath keeps 8.3 names such as RUNNER~1; the native variant,
+// which `fs/promises` uses, expands them and would reject an ordinary directory.
+const realpathAsync = promisify(realpath);
+
+function plainWindowsPath(path, type) {
+  const stat = lstatSync(path, { bigint: true });
+  requireWindowsPathType(path, type, stat);
+  return unlinkedWindowsPath(path, stat, realpathSync(path));
+}
+
+async function plainWindowsPathAsync(path, type) {
+  const stat = await lstat(path, { bigint: true });
+  requireWindowsPathType(path, type, stat);
+  return unlinkedWindowsPath(path, stat, await realpathAsync(path));
 }
 
 /**
@@ -1414,6 +1440,29 @@ export function assertPrivateWindowsStorage(
   for (const [index, { path }] of targets.entries())
     if (!isPrivateWindowsAccess(user, entries[index]))
       throw new Error(`Provider host path is not private: ${path}`);
+  verifiedDirectories.add(parent.key);
+}
+
+/** The check above without `fresh`, off the event loop. */
+export async function assertPrivateWindowsStorageAsync(
+  directory,
+  files = [],
+  signal,
+) {
+  const parent = await plainWindowsPathAsync(directory, "directory");
+  for (const path of files) await plainWindowsPathAsync(path, "file");
+  if (verifiedDirectories.has(parent.key)) return;
+  const { user, entries } = parseWindowsAccess(
+    await runHelper(
+      windowsAccessInput([directory]),
+      ACCESS_TIMEOUT_MS,
+      signal,
+      ACCESS_OUTPUT_LIMIT,
+    ),
+    1,
+  );
+  if (!isPrivateWindowsAccess(user, entries[0]))
+    throw new Error(`Provider host path is not private: ${directory}`);
   verifiedDirectories.add(parent.key);
 }
 

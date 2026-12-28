@@ -22,6 +22,13 @@ const manualRestartUrl = new URL(
 let detector: Detector | undefined;
 let loading: Promise<void> | undefined;
 
+/** The newest finished drift check, whoever asked for it. */
+let latestDrift: DevDependencyDrift | undefined;
+let latestCheck = 0;
+let startedChecks = 0;
+let statusCheck: Promise<DevDependencyDrift | undefined> | undefined;
+const driftWatches = new Set<symbol>();
+
 function configuredSourceRoot(): string | undefined {
   const wrapperRoot = process.env.YEP_DEV_SOURCE_ROOT;
   if (wrapperRoot && resolve(wrapperRoot) === resolve(sourceRoot)) {
@@ -81,10 +88,6 @@ export async function readDevManualRestartStatus(
   );
 }
 
-export function isDevReloadPreflightSkipped(root: string): boolean {
-  return detector?.shouldSkipDevReloadPreflight(root) ?? false;
-}
-
 export async function isDevReloadPreflightSkippedAsync(
   root: string,
   signal?: AbortSignal,
@@ -94,6 +97,7 @@ export async function isDevReloadPreflightSkippedAsync(
   );
 }
 
+/** Reads the current files. A restart decision must not trust an older check. */
 export async function getDevDependencyDriftAsync(
   signal?: AbortSignal,
   preflightSkipped?: boolean,
@@ -106,26 +110,49 @@ export async function getDevDependencyDriftAsync(
     signal?.throwIfAborted();
     if (!detector) return;
   }
-  if (
-    preflightSkipped ??
-    (await isDevReloadPreflightSkippedAsync(root, signal))
-  )
-    return;
+  const check = ++startedChecks;
+  const skipped =
+    preflightSkipped ?? (await isDevReloadPreflightSkippedAsync(root, signal));
   signal?.throwIfAborted();
-  return detector.checkDevDependencyDriftAsync(root, signal);
+  const drift = skipped
+    ? undefined
+    : await detector.checkDevDependencyDriftAsync(root, signal);
+  // A slow check must not replace the result of one that started after it.
+  if (check > latestCheck) {
+    latestCheck = check;
+    latestDrift = drift;
+  }
+  return drift;
 }
 
-export function getDevDependencyDrift(): DevDependencyDrift | undefined {
-  const root = getDevReloadSourceRoot();
-  if (!root) return;
-  if (!detector) {
-    void initializeDevDependencyDrift();
-    return;
-  }
-  if (!isDevReloadPreflightSkipped(root)) {
-    return detector.checkDevDependencyDrift(root);
-  }
-  return undefined;
+/** The newest finished check, for callers that cannot wait for another. */
+export function getLatestDevDependencyDrift(): DevDependencyDrift | undefined {
+  return latestDrift;
+}
+
+/**
+ * Drift for status reads. While a watcher rechecks every change this is its
+ * last result, so a stalled disk cannot delay a poll. Otherwise concurrent
+ * callers share one check of the current files.
+ */
+export function readDevDependencyDrift(): Promise<
+  DevDependencyDrift | undefined
+> {
+  if (driftWatches.size > 0 && latestCheck > 0)
+    return Promise.resolve(latestDrift);
+  statusCheck ??= getDevDependencyDriftAsync().finally(() => {
+    statusCheck = undefined;
+  });
+  return statusCheck;
+}
+
+/** Declares that the caller rechecks drift on every change until released. */
+export function holdDevDependencyDriftWatch(): () => void {
+  const watch = Symbol("dev-dependency-drift");
+  driftWatches.add(watch);
+  return () => {
+    driftWatches.delete(watch);
+  };
 }
 
 export function staleDependenciesFailure(

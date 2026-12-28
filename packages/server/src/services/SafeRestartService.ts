@@ -1,4 +1,5 @@
 import type {
+  DevDependencyDrift,
   DevReloadFailure,
   SafeRestartBlocker,
   SafeRestartChangedEvent,
@@ -7,7 +8,9 @@ import type {
   SafeRestartStatus,
 } from "@yep-anywhere/shared/safe-restart";
 import {
-  getDevDependencyDrift,
+  getDevDependencyDriftAsync,
+  getLatestDevDependencyDrift,
+  readDevDependencyDrift,
   staleDependenciesFailure,
 } from "../dev-reload-dependencies.js";
 import { DevReloadRejected } from "../dev-wrapper-client.js";
@@ -107,8 +110,14 @@ export class SafeRestartService {
     this.cancelHandoffRetry();
   }
 
+  async readState(): Promise<SafeRestartState> {
+    await readDevDependencyDrift();
+    return this.getState();
+  }
+
+  /** State from the latest finished dependency check. */
   getState(): SafeRestartState {
-    const drift = getDevDependencyDrift();
+    const drift = getLatestDevDependencyDrift();
     const blockers = this.getBlockers(drift);
     const preserved = this.getPreservedWork();
     const state: SafeRestartState = {
@@ -147,7 +156,7 @@ export class SafeRestartService {
 
   async cancel(): Promise<SafeRestartState> {
     if (this.status !== "scheduled") {
-      return this.getState();
+      return this.readState();
     }
 
     this.status = "idle";
@@ -166,7 +175,7 @@ export class SafeRestartService {
   }
 
   private getBlockers(
-    drift: ReturnType<typeof getDevDependencyDrift>,
+    drift: DevDependencyDrift | undefined,
   ): SafeRestartBlocker[] {
     const activity = this.getWorkerActivity();
     const interruptibleSessionCount =
@@ -242,10 +251,11 @@ export class SafeRestartService {
     this.cancelHandoffRetry();
 
     this.updatedAt = this.timestamp();
-    if (this.preflightFailure || getDevDependencyDrift()) {
-      this.emitChange();
+    if (this.preflightFailure || (await getDevDependencyDriftAsync())) {
+      if (this.isWaiting()) this.emitChange();
       return;
     }
+    if (!this.isWaiting()) return;
     if (this.preparePreservedWork) {
       try {
         await this.preparePreservedWork();
@@ -256,8 +266,8 @@ export class SafeRestartService {
         );
       }
     }
-    if (this.disposed || this.status !== "scheduled") return;
-    const blockers = this.getBlockers(getDevDependencyDrift());
+    if (!this.isWaiting()) return;
+    const blockers = this.getBlockers(getLatestDevDependencyDrift());
     if (blockers.length > 0) {
       this.emitChange();
       return;
@@ -269,7 +279,9 @@ export class SafeRestartService {
     this.emitChange();
     try {
       const committed = await this.restart(
-        () => this.getBlockers(getDevDependencyDrift()).length === 0,
+        // The write fence allows no await here. The wrapper checks the
+        // current files itself before it asks.
+        () => this.getBlockers(getLatestDevDependencyDrift()).length === 0,
       );
       if (committed !== false) return;
     } catch (error) {
@@ -290,8 +302,15 @@ export class SafeRestartService {
     this.restartTriggered = false;
     this.updatedAt = this.timestamp();
     this.emitChange();
-    if (this.getBlockers(getDevDependencyDrift()).length === 0)
-      this.scheduleHandoffRetry();
+    const drift = await getDevDependencyDriftAsync();
+    if (!this.isWaiting()) return;
+    if (drift) this.emitChange();
+    if (this.getBlockers(drift).length === 0) this.scheduleHandoffRetry();
+  }
+
+  /** A cancellation or disposal can arrive during any await. */
+  private isWaiting(): boolean {
+    return !this.disposed && this.status === "scheduled";
   }
 
   private scheduleHandoffRetry(): void {

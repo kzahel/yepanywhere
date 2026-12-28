@@ -1,21 +1,39 @@
-import type { SafeRestartState } from "@yep-anywhere/shared";
-import { describe, expect, it, vi } from "vitest";
-import * as dependencyStatus from "../../src/dev-reload-dependencies.js";
+import { fileURLToPath } from "node:url";
+import type {
+  DevDependencyDrift,
+  SafeRestartState,
+} from "@yep-anywhere/shared/safe-restart";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DevReloadRejected } from "../../src/dev-wrapper-client.js";
 import { SafeRestartService } from "../../src/services/SafeRestartService.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
 
+const checkDrift = vi.hoisted(() =>
+  vi.fn<() => Promise<DevDependencyDrift | undefined>>(),
+);
+vi.mock("../../../../scripts/dev-reload-dependencies.mjs", () => ({
+  shouldSkipDevReloadPreflightAsync: async () => false,
+  checkDevDependencyDriftAsync: checkDrift,
+}));
+
+const staleDrift: DevDependencyDrift = {
+  issues: [{ kind: "missing-lockfile", path: "node_modules/.pnpm/lock.yaml" }],
+  error: "Development dependencies are stale or missing.",
+  hint: "Run pnpm install, then reload.",
+};
+
 describe("SafeRestartService", () => {
+  beforeEach(() => {
+    vi.stubEnv(
+      "YEP_DEV_SOURCE_ROOT",
+      fileURLToPath(new URL("../../../..", import.meta.url)),
+    );
+    checkDrift.mockReset().mockResolvedValue(undefined);
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
   it("waits for a dependency install, then re-evaluates the scheduled reload", async () => {
-    const drift = vi
-      .spyOn(dependencyStatus, "getDevDependencyDrift")
-      .mockReturnValue({
-        issues: [
-          { kind: "missing-lockfile", path: "node_modules/.pnpm/lock.yaml" },
-        ],
-        error: "Development dependencies are stale or missing.",
-        hint: "Run pnpm install, then reload.",
-      });
+    checkDrift.mockResolvedValue(staleDrift);
     const eventBus = new EventBus();
     const committed = Promise.withResolvers<boolean>();
     const restart = vi.fn((canCommit: () => boolean) => {
@@ -40,7 +58,7 @@ describe("SafeRestartService", () => {
         reloadFailure: { code: "stale-dependencies" },
       });
       expect(restart).not.toHaveBeenCalled();
-      drift.mockReturnValue(undefined);
+      checkDrift.mockResolvedValue(undefined);
       eventBus.emit({
         type: "source-change",
         target: "backend",
@@ -54,8 +72,65 @@ describe("SafeRestartService", () => {
         blockers: [],
       });
     } finally {
-      drift.mockRestore();
       service.dispose();
+    }
+  });
+
+  it("does not restart after a cancellation during a slow dependency check", async () => {
+    const restart = vi.fn();
+    const service = new SafeRestartService({
+      eventBus: new EventBus(),
+      getWorkerActivity: () => ({
+        activeWorkers: 0,
+        queueLength: 0,
+        hasActiveWork: false,
+      }),
+      restart,
+    });
+    const check = Promise.withResolvers<undefined>();
+    checkDrift.mockReturnValueOnce(check.promise);
+    try {
+      const scheduled = service.schedule();
+      await vi.waitFor(() => expect(checkDrift).toHaveBeenCalled());
+      expect((await service.cancel()).status).toBe("idle");
+      check.resolve(undefined);
+      expect((await scheduled).status).toBe("idle");
+      expect(restart).not.toHaveBeenCalled();
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it("reports dependencies that went stale during a refused handoff and stops retrying", async () => {
+    vi.useFakeTimers();
+    const restart = vi.fn(async () => {
+      checkDrift.mockResolvedValue(staleDrift);
+      throw new DevReloadRejected({
+        ok: false,
+        code: "stale-dependencies",
+        error: staleDrift.error,
+        hint: staleDrift.hint,
+      });
+    });
+    const service = new SafeRestartService({
+      eventBus: new EventBus(),
+      getWorkerActivity: () => ({
+        activeWorkers: 0,
+        queueLength: 0,
+        hasActiveWork: false,
+      }),
+      restart,
+    });
+    try {
+      expect(await service.schedule()).toMatchObject({
+        status: "scheduled",
+        blockers: [{ type: "stale-dependencies", count: 1 }],
+      });
+      expect(vi.getTimerCount()).toBe(0);
+      expect(restart).toHaveBeenCalledTimes(1);
+    } finally {
+      service.dispose();
+      vi.useRealTimers();
     }
   });
 
@@ -158,9 +233,8 @@ describe("SafeRestartService", () => {
       ...activity,
       timestamp: new Date().toISOString(),
     });
-    await Promise.resolve();
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
 
-    expect(restart).toHaveBeenCalledTimes(1);
     expect(service.getState().status).toBe("restarting");
     expect(states).toContain("scheduled");
     expect(states).toContain("restarting");
@@ -359,11 +433,11 @@ describe("SafeRestartService", () => {
       type: "session-queue-persistence-changed",
       timestamp: new Date().toISOString(),
     });
-    await Promise.resolve();
-
-    expect(states.at(-1)?.preserved).toEqual([
-      { type: "recovered-session-queue", count: 3 },
-    ]);
+    await vi.waitFor(() =>
+      expect(states.at(-1)?.preserved).toEqual([
+        { type: "recovered-session-queue", count: 3 },
+      ]),
+    );
   });
 
   it("counts per-session queued messages separately from worker queue length", async () => {

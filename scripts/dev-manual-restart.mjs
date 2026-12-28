@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { promisify } from "node:util";
 import { readDevRuntimeSource } from "./dev-runtime-source.mjs";
 import { isSameProviderProcess } from "./provider-process-identity.mjs";
-import { readProviderHostDescriptor } from "./provider-runtime-discovery.mjs";
+import { readProviderHostDescriptorAsync } from "./provider-runtime-discovery.mjs";
 
 function devProviderHostPaths(env = process.env) {
   const {
@@ -24,9 +24,9 @@ function devProviderHostPaths(env = process.env) {
   return { runtimeDir, descriptorPath, controlSocketPath, tokenPath };
 }
 
-function readHostDescriptor(root, paths) {
+async function readHostDescriptor(root, paths, signal) {
   try {
-    const descriptor = readProviderHostDescriptor(paths);
+    const descriptor = await readProviderHostDescriptorAsync(paths, signal);
     if (descriptor.sourceIdentity.projectRoot === root) return descriptor;
   } catch (error) {
     // A removed descriptor is evidence of absence. An unreadable one is not.
@@ -59,7 +59,8 @@ export async function readDevManualRestartStatus(
   const hostPaths = devProviderHostPaths(env);
   const host =
     hostPaths && readDevRuntimeSource(canonicalRoot, "provider-host");
-  const descriptor = hostPaths && readHostDescriptor(canonicalRoot, hostPaths);
+  const descriptor =
+    hostPaths && (await readHostDescriptor(canonicalRoot, hostPaths, signal));
   const identity = descriptor?.sourceIdentity;
   const wrapperStartupHash = env.YEP_DEV_WRAPPER_IDENTITY;
   let wrapperChanged =

@@ -16,6 +16,7 @@ import {
   rmSync,
   writeSync,
 } from "node:fs";
+import { lstat, readFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import {
@@ -42,10 +43,12 @@ import {
 } from "./provider-process-identity.mjs";
 import {
   assertPrivateWindowsStorage,
+  assertPrivateWindowsStorageAsync,
   ensurePrivateWindowsDirectory,
   reapRecordedWindowsJobs,
   retryWindowsFileContention,
 } from "./provider-windows-process.mjs";
+import { retryWindowsFileContentionAsync } from "./windows-file-contention.mjs";
 export {
   captureProcessIdentity,
   isNamedPipePath,
@@ -105,6 +108,17 @@ function assertPrivateOwnedPath(path, expectedType, { fresh = false } = {}) {
     else assertPrivateWindowsStorage(dirname(path), [path], { fresh });
     return stat;
   }
+  return assertPrivateOwnedStat(path, expectedType, stat);
+}
+
+async function assertPrivateOwnedFileAsync(path, signal) {
+  const stat = await lstat(path);
+  if (isWindows)
+    await assertPrivateWindowsStorageAsync(dirname(path), [path], signal);
+  else assertPrivateOwnedStat(path, "file", stat);
+}
+
+function assertPrivateOwnedStat(path, expectedType, stat) {
   const uid = currentUid();
   if (uid !== undefined && stat.uid !== uid) {
     throw new Error(`Provider host path is not owned by uid ${uid}: ${path}`);
@@ -455,6 +469,18 @@ export function readProviderHostDescriptor(paths) {
   return parseProviderHostDescriptor(
     retryWindowsFileContention(() =>
       readFileSync(paths.descriptorPath, "utf8"),
+    ),
+    paths,
+  );
+}
+
+/** The same checked read, for a server that must keep serving meanwhile. */
+export async function readProviderHostDescriptorAsync(paths, signal) {
+  await assertPrivateOwnedFileAsync(paths.descriptorPath, signal);
+  return parseProviderHostDescriptor(
+    await retryWindowsFileContentionAsync(
+      () => readFile(paths.descriptorPath, { encoding: "utf8", signal }),
+      signal,
     ),
     paths,
   );

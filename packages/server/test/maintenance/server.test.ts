@@ -107,7 +107,10 @@ describe("Maintenance Server", () => {
     });
 
     it("checks installed dependencies before contacting the wrapper", async () => {
-      vi.spyOn(dependencyStatus, "getDevDependencyDrift").mockReturnValue({
+      vi.spyOn(
+        dependencyStatus,
+        "getDevDependencyDriftAsync",
+      ).mockResolvedValue({
         issues: [
           { kind: "missing-lockfile", path: "node_modules/.pnpm/lock.yaml" },
         ],

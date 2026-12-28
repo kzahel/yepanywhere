@@ -31,7 +31,7 @@ import {
   requestDevWrapperReload,
 } from "../dev-wrapper-client.js";
 import {
-  getDevDependencyDrift,
+  getDevDependencyDriftAsync,
   staleDependenciesFailure,
 } from "../dev-reload-dependencies.js";
 import { markDevReloadRequested } from "../dev-reload-signal.js";
@@ -495,7 +495,7 @@ async function handleSetProxyDebug(
 /** POST /reload */
 async function handleReload(res: http.ServerResponse): Promise<void> {
   console.log("[Maintenance] Reload requested...");
-  const drift = getDevDependencyDrift();
+  const drift = await getDevDependencyDriftAsync();
   if (drift) {
     sendJson(res, 409, staleDependenciesFailure(drift));
     return;

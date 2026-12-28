@@ -5,7 +5,7 @@ import {
   requestDevWrapperReload,
 } from "../dev-wrapper-client.js";
 import {
-  getDevDependencyDrift,
+  getDevDependencyDriftAsync,
   staleDependenciesFailure,
 } from "../dev-reload-dependencies.js";
 import { markDevReloadRequested } from "../dev-reload-signal.js";
@@ -76,7 +76,7 @@ export async function triggerServerRestart({
   exitDelayMs = 100,
   requestWrapperReload = requestDevWrapperReload,
 }: TriggerServerRestartOptions = {}): Promise<void> {
-  const drift = getDevDependencyDrift();
+  const drift = await getDevDependencyDriftAsync();
   if (drift) throw new DevReloadRejected(staleDependenciesFailure(drift));
   await notificationService?.flush();
   // A supervised generation disposes its readers during wrapper-owned shutdown.

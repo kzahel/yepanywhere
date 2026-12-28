@@ -320,7 +320,7 @@ it("loads compiled dev-reload wiring in a layout without checkout scripts", asyn
     const adapter = await import(pathToFileURL(process.argv[1]).href);
     await adapter.initializeDevDependencyDrift();
     assert.equal(adapter.getDevReloadSourceRoot(), undefined);
-    assert.equal(adapter.getDevDependencyDrift(), undefined);
+    assert.equal(await adapter.readDevDependencyDrift(), undefined);
     assert.equal(await adapter.getDevDependencyDriftAsync(), undefined);
     assert.equal(await adapter.readDevManualRestartStatus(), undefined);
   `,

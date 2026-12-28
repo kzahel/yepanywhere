@@ -28,8 +28,9 @@ export function watchDevDependencies(
   root: string,
   onChange: (file: string) => void,
   onGap?: () => void,
+  onLost?: () => void,
 ): () => void {
-  return watchDevInputs(root, inputs, onChange, onGap);
+  return watchDevInputs(root, inputs, onChange, onGap, onLost);
 }
 
 interface InputState {
@@ -129,6 +130,8 @@ export function watchDevInputs(
   onChange: (file: string) => void,
   /** A write to the inputs may have gone unreported. */
   onGap?: () => void,
+  /** Later writes to some inputs will go unreported. */
+  onLost?: () => void,
 ): () => void {
   // One lease per ancestor of the fixed input paths. Watching the parent of
   // each directory also covers missing or atomically replaced directories.
@@ -180,6 +183,7 @@ export function watchDevInputs(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
         console.warn("[SourceWatcher] Cannot watch development inputs:", error);
+        onLost?.();
       }
       return;
     }
@@ -195,6 +199,7 @@ export function watchDevInputs(
           "[SourceWatcher] Development input watcher failed:",
           error,
         );
+        onLost?.();
       }
       for (const file of paths) onChange(file);
     });

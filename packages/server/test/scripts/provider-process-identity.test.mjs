@@ -47,6 +47,7 @@ import {
 } from "../../../../scripts/provider-runtime-discovery.mjs";
 import {
   WindowsJobManager,
+  assertPrivateWindowsStorageAsync,
   ensurePrivateWindowsDirectory,
   formatWindowsJobName,
   isNamedWindowsJobAlive,
@@ -1057,9 +1058,15 @@ describe.skipIf(process.platform !== "win32")(
         execFileSync("icacls.exe", [tokenPath, "/grant", `*${everyone}:R`]);
         expect(() => readProviderHostToken(tokenPath)).toThrow("not private");
 
+        resetVerifiedWindowsDirectories();
+        await assertPrivateWindowsStorageAsync(directory, [tokenPath]);
+
         const insecure = join(root, "insecure");
         await mkdir(insecure);
         execFileSync("icacls.exe", [insecure, "/grant", `*${everyone}:R`]);
+        await expect(
+          assertPrivateWindowsStorageAsync(insecure),
+        ).rejects.toThrow("not private");
         const rules = () => String(execFileSync("icacls.exe", [insecure]));
         const before = rules();
         expect(() => ensurePrivateProviderHostDirectory(insecure)).toThrow(
@@ -1071,6 +1078,9 @@ describe.skipIf(process.platform !== "win32")(
         const link = join(root, "link");
         await symlink(directory, link, "junction");
         expect(() => ensurePrivateProviderHostDirectory(link)).toThrow(
+          "not a directory",
+        );
+        await expect(assertPrivateWindowsStorageAsync(link)).rejects.toThrow(
           "not a directory",
         );
         ensurePrivateProviderHostDirectory(join(directory, "nested"));

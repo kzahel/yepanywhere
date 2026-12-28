@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   getDevReloadSourceRoot,
+  holdDevDependencyDriftWatch,
   initializeDevDependencyDrift,
 } from "../dev-reload-dependencies.js";
 import {
@@ -103,7 +104,8 @@ export class SourceWatcher {
       signal,
     );
     if (root) {
-      this.stopWatchingDependencies = watchDevDependencies(
+      const releaseDrift = holdDevDependencyDriftWatch();
+      const stopWatching = watchDevDependencies(
         root,
         () => {
           if (signal.aborted) return;
@@ -111,7 +113,12 @@ export class SourceWatcher {
           this.scheduleEvent();
         },
         onGap,
+        releaseDrift,
       );
+      this.stopWatchingDependencies = () => {
+        releaseDrift();
+        stopWatching();
+      };
     }
 
     try {
