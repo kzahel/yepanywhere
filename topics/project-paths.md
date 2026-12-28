@@ -102,6 +102,13 @@ worktree of a project, from the repository's files and without running `git`:
   file makes no folder a worktree of someone else's repository, and neither
   does a registered worktree when it, or its own `.git`, was replaced by a
   link.
+- On Windows, git's pointer files may spell a drive as WSL mounts it by
+  default: `/mnt/c/repo` in a worktree made by `git` in WSL is `C:\repo`. Either
+  file, or both, may do so, and every check here applies to the translated path.
+  The path as Windows reads it wins when something exists there. Other WSL
+  paths, such as `/mnt/wsl/...`, `/home/...` or a changed mount root, are not
+  translated, so those folders count as no worktree. Paths a caller sends, such
+  as v0's `worktreePath`, are not translated either.
 - The registration and the repository must each have a valid `HEAD`, and the
   repository its object and ref stores. Otherwise the folder counts as no
   worktree; a detached `HEAD` only has no branch.

@@ -12,17 +12,26 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { promisify } from "node:util";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { resolveWorktreeTarget } from "../../src/core-api/worktree-target.js";
 import {
   isLinkedWorktreeOf,
   listLinkedWorktrees,
   resolveGitWorktree,
+  resolvePointer,
 } from "../../src/git/worktrees.js";
+import { canonicalizeProjectPath } from "../../src/projects/paths.js";
 
 const execFileAsync = promisify(execFile);
 const posix = it.skipIf(process.platform === "win32");
+const windows = it.runIf(process.platform === "win32");
+
+// A Windows development host scans each new file for about 150ms when it is
+// first read. Cases here took 0.4-5.9s on it, and several hit the default 5s
+// while it was busy.
+if (process.platform === "win32") vi.setConfig({ testTimeout: 20_000 });
 
 let root: string;
 let main: string;
@@ -51,6 +60,15 @@ async function repository(name: string) {
   await git(dir, "add", "-A");
   await git(dir, "commit", "-q", "-m", "one");
   return dir;
+}
+
+/**
+ * Git for Windows hides a worktree's `.git` file, and Windows refuses to
+ * truncate a hidden file.
+ */
+async function replaceFile(path: string, content: string) {
+  await rm(path);
+  await writeFile(path, content);
 }
 
 /** A folder whose `.git` file claims `gitDir`. */
@@ -128,7 +146,10 @@ describe("resolveGitWorktree", () => {
     const tree = join(root, "relative-tree");
     await git(repo, "worktree", "add", "-q", "--detach", tree);
     const gitDir = join(repo, ".git", "worktrees", "relative-tree");
-    await writeFile(join(tree, ".git"), `gitdir: ${relative(tree, gitDir)}\n`);
+    await replaceFile(
+      join(tree, ".git"),
+      `gitdir: ${relative(tree, gitDir)}\n`,
+    );
     await writeFile(
       join(gitDir, "gitdir"),
       `${relative(gitDir, join(tree, ".git"))}\n`,
@@ -293,11 +314,11 @@ describe("resolveGitWorktree", () => {
       const aside = join(root, "files-aside");
       const valid = await readFile(file, "utf8");
       // Line endings alone keep the content valid at any size.
-      await writeFile(file, valid.padEnd(limit * 1024, "\n"));
+      await replaceFile(file, valid.padEnd(limit * 1024, "\n"));
       expect(await check(), `${file} at its limit`).toBe(true);
-      await writeFile(file, valid.padEnd(limit * 1024 + 1, "\n"));
+      await replaceFile(file, valid.padEnd(limit * 1024 + 1, "\n"));
       expect(await check(), `${file} over its limit`).toBe(false);
-      await writeFile(file, valid);
+      await replaceFile(file, valid);
       if (process.platform === "win32") continue;
       await rename(file, aside);
       await symlink(aside, file);
@@ -616,5 +637,178 @@ describe("isLinkedWorktreeOf", () => {
     await rm(join(repo, app, ".git"), { recursive: true });
     await git(join(tree, app), "init", "-q");
     expect(await check()).toBe(false);
+  });
+});
+
+describe("resolvePointer", () => {
+  const base = "D:\\repo\\.git\\worktrees\\tree";
+  const nothing = async () => false;
+  const onWindows = (path: string) =>
+    resolvePointer(base, path, "win32", nothing);
+
+  it("reads a drive WSL mounts as that drive", async () => {
+    for (const [path, expected] of [
+      ["/mnt/c/Users/a b/repo/.git", "C:\\Users\\a b\\repo\\.git"],
+      ["/mnt/c", "C:\\"],
+      ["/mnt/c/", "C:\\"],
+      // A doubled separator must not turn into a network path.
+      ["/mnt/c//host/share/.git", "C:\\host\\share\\.git"],
+    ] as const)
+      expect(await onWindows(path), path).toBe(expected);
+  });
+
+  it("keeps every other path as Windows reads it", async () => {
+    for (const [path, expected] of [
+      ["C:/repo/.git", "C:\\repo\\.git"],
+      ["../..", "D:\\repo\\.git"],
+      ["/repo/.git", "D:\\repo\\.git"],
+      ["/mnt/wsl/repo/.git", "D:\\mnt\\wsl\\repo\\.git"],
+      ["/mnt/cd/repo/.git", "D:\\mnt\\cd\\repo\\.git"],
+      ["/mnt/C/repo/.git", "D:\\mnt\\C\\repo\\.git"],
+      ["/x/mnt/c/repo/.git", "D:\\x\\mnt\\c\\repo\\.git"],
+      ["mnt/c/.git", `${base}\\mnt\\c\\.git`],
+      ["/mnt/c/a/../repo/.git", "D:\\mnt\\c\\repo\\.git"],
+      ["/mnt/c/a\\..\\repo/.git", "D:\\mnt\\c\\repo\\.git"],
+      ["/mnt/c/repo:x/.git", "D:\\mnt\\c\\repo:x\\.git"],
+    ] as const)
+      expect(await onWindows(path), path).toBe(expected);
+  });
+
+  it("prefers what exists under the path as written", async () => {
+    const literal = "D:\\mnt\\c\\repo\\.git";
+    const exists = async (path: string) => path === literal;
+    expect(
+      await resolvePointer(base, "/mnt/c/repo/.git", "win32", exists),
+    ).toBe(literal);
+  });
+
+  it("translates nothing on other systems", async () => {
+    for (const platform of ["linux", "darwin"] as const)
+      expect(
+        await resolvePointer("/base", "/mnt/c/repo/.git", platform, nothing),
+      ).toBe("/mnt/c/repo/.git");
+  });
+});
+
+describe("worktrees made by git in WSL", () => {
+  const app = join("packages", "app");
+  const wsl = (path: string) =>
+    path
+      .replace(
+        /^([a-z]):/i,
+        (_, drive: string) => `/mnt/${drive.toLowerCase()}`,
+      )
+      .replaceAll("\\", "/");
+
+  /** A repository with one worktree, and writers for its two pointer files. */
+  async function linked(name: string) {
+    const repo = await repository(name);
+    const tree = join(root, `${name}-tree`);
+    await git(repo, "worktree", "add", "-q", "-b", "work/wsl", tree);
+    const entry = join(repo, ".git", "worktrees", `${name}-tree`);
+    const dotGit = join(tree, ".git");
+    const claim = (path: string) => replaceFile(dotGit, `gitdir: ${path}\n`);
+    const register = (path: string) =>
+      writeFile(join(entry, "gitdir"), `${path}\n`);
+    return { repo, tree, entry, dotGit, claim, register };
+  }
+
+  windows("are recognized with either or both pointers from WSL", async () => {
+    const { repo, tree, entry, dotGit, claim, register } = await linked("wsl");
+    for (const [gitDir, back] of [
+      [wsl(entry), wsl(dotGit)],
+      [wsl(entry), dotGit],
+      [entry, wsl(dotGit)],
+    ] as const) {
+      await claim(gitDir);
+      await register(back);
+      const spelled = `${gitDir} and ${back}`;
+      expect(await resolveGitWorktree(tree), spelled).toEqual({
+        worktreeRoot: tree,
+        mainRoot: repo,
+        ownerPath: repo,
+        gitDir: entry,
+        commonDir: join(repo, ".git"),
+        isLinkedWorktree: true,
+        relativeSubpath: "",
+        branch: "work/wsl",
+      });
+      expect(await listLinkedWorktrees(repo), spelled).toEqual([
+        { path: tree, gitDir: entry, branch: "work/wsl" },
+      ]);
+      for (const [owner, candidate, expected] of [
+        [repo, tree, true],
+        [join(repo, app), join(tree, app), true],
+        [repo, join(tree, app), false],
+        [main, tree, false],
+      ] as const)
+        expect(await isLinkedWorktreeOf(owner, candidate), spelled).toBe(
+          expected,
+        );
+      expect(await resolveWorktreeTarget(repo, tree), spelled).toBe(
+        canonicalizeProjectPath(tree),
+      );
+    }
+    await writeFile(join(entry, "commondir"), `${wsl(join(repo, ".git"))}\n`);
+    expect(await isLinkedWorktreeOf(repo, tree)).toBe(true);
+  });
+
+  windows("are refused when a pointer leads elsewhere", async () => {
+    const { repo, tree, entry, dotGit, claim, register } =
+      await linked("wsl-refused");
+    const recognized = async () => [
+      await isLinkedWorktreeOf(repo, tree),
+      (await listLinkedWorktrees(repo)).length,
+    ];
+    const unusable = (path: string) => [
+      wsl(path).replace(/^\/mnt\/./, "/mnt/wsl"),
+      wsl(path).replace(/^\/mnt\/./, "$&d"),
+      wsl(path).replace("/mnt/", "/media/"),
+      `${wsl(dirname(path))}/x/../${basename(path)}`,
+    ];
+    for (const gitDir of unusable(entry)) {
+      await claim(gitDir);
+      expect(await recognized(), gitDir).toEqual([false, 0]);
+    }
+    await claim(wsl(entry));
+    for (const back of [
+      ...unusable(dotGit),
+      wsl(tree),
+      wsl(join(feature, ".git")),
+    ]) {
+      await register(back);
+      expect(await recognized(), back).toEqual([false, 0]);
+    }
+    await register(wsl(dotGit));
+    expect(await recognized()).toEqual([true, 1]);
+  });
+
+  windows("are refused for a claim or a junction in their place", async () => {
+    const { repo, tree, entry, dotGit, claim, register } =
+      await linked("wsl-forged");
+    await claim(wsl(entry));
+    await register(wsl(dotGit));
+    for (const gitDir of [entry, join(repo, ".git")]) {
+      const forged = await claimant("wsl-forged-claim", wsl(gitDir));
+      expect(await resolveGitWorktree(forged)).toMatchObject({
+        isLinkedWorktree: false,
+        mainRoot: null,
+      });
+      expect(await isLinkedWorktreeOf(repo, forged)).toBe(false);
+    }
+    const outside = join(root, "wsl-outside");
+    await mkdir(join(outside, "app"), { recursive: true });
+    await rm(join(tree, "packages"), { recursive: true });
+    await symlink(outside, join(tree, "packages"), "junction");
+    expect(await isLinkedWorktreeOf(repo, tree)).toBe(true);
+    expect(await isLinkedWorktreeOf(join(repo, app), join(tree, app))).toBe(
+      false,
+    );
+    const moved = join(root, "wsl-moved");
+    await rename(tree, moved);
+    await symlink(moved, tree, "junction");
+    for (const folder of [moved, tree])
+      expect(await isLinkedWorktreeOf(repo, folder)).toBe(false);
+    expect(await listLinkedWorktrees(repo)).toEqual([]);
   });
 });

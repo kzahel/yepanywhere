@@ -3,10 +3,11 @@ import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import {
   basename,
   dirname,
-  isAbsolute,
   join,
+  posix,
   relative,
   resolve,
+  win32,
 } from "node:path";
 import { isSameFolderPath } from "../projects/paths.js";
 
@@ -52,7 +53,9 @@ export async function findGitDirs(
       return {
         worktreeRoot: dir,
         gitDir,
-        commonDir: common ? resolveFrom(gitDir, pointer(common)) : gitDir,
+        commonDir: common
+          ? await resolvePointer(gitDir, pointer(common))
+          : gitDir,
       };
     }
     if (dirname(dir) === dir) return null;
@@ -67,7 +70,7 @@ async function readGitDirFile(
   const content = await readGitFile(dotGit, MAX_POINTER_BYTES, inspect);
   const target = /^gitdir: (.+)$/s.exec(pointer(content ?? ""))?.[1];
   if (!target) throw new Error(`Unrecognized .git file at ${dotGit}`);
-  return resolveFrom(dir, target);
+  return resolvePointer(dir, target);
 }
 
 type InspectFile = (path: string) => Promise<Stats>;
@@ -98,8 +101,35 @@ function pointer(content: string): string {
   return content.replace(/(?:\r?\n)+$/, "");
 }
 
-function resolveFrom(base: string, path: string): string {
-  return isAbsolute(path) ? path : resolve(base, path);
+/**
+ * The path a pointer read in `base` names. On Windows git may run in WSL, which
+ * spells `C:\repo` as `/mnt/c/repo`. That is also a valid Windows path on the
+ * drive of `base`, so it is translated only when nothing exists there. This only
+ * decides where to look: whatever is found must still pass every check.
+ */
+export async function resolvePointer(
+  base: string,
+  path: string,
+  platform: NodeJS.Platform = process.platform,
+  exists: (path: string) => Promise<boolean> = pathExists,
+): Promise<string> {
+  if (platform !== "win32")
+    return posix.isAbsolute(path) ? path : posix.resolve(base, path);
+  const literal = win32.resolve(base, path);
+  const translated = wslDrivePath(path);
+  return translated === null || (await exists(literal)) ? literal : translated;
+}
+
+/**
+ * The Windows spelling of a path on a drive WSL mounts at its default place, or
+ * null. Refuses what the two systems read differently: `..`, which may leave
+ * the mount, and `\` or `:`, which are ordinary characters in a Linux name.
+ */
+function wslDrivePath(path: string): string | null {
+  const [, drive, rest = ""] = /^\/mnt\/([a-z])(?:\/(.*))?$/.exec(path) ?? [];
+  if (!drive || /[\\:]/.test(rest) || rest.split("/").includes(".."))
+    return null;
+  return win32.resolve(`${drive.toUpperCase()}:\\`, `./${rest}`);
 }
 
 export async function pathExists(path: string): Promise<boolean> {
@@ -235,7 +265,7 @@ async function isListedWorktree(
 async function readRegisteredRoot(gitDir: string): Promise<string | null> {
   const content = await readGitFile(join(gitDir, "gitdir"), MAX_POINTER_BYTES);
   if (content === null) return null;
-  const dotGit = resolve(gitDir, pointer(content));
+  const dotGit = resolve(await resolvePointer(gitDir, pointer(content)));
   if (basename(dotGit) !== ".git") return null;
   const root = dirname(dotGit);
   const [file, folder] = await Promise.all(
