@@ -65,6 +65,7 @@ import {
 import type { ProjectMetadataService } from "../metadata/index.js";
 import type { Project } from "../supervisor/types.js";
 import type { EventBus, FileChangeEvent } from "../watcher/index.js";
+import { settledCodexProjects } from "./codex-discovery-failure.js";
 import { CODEX_SESSIONS_DIR, CodexSessionScanner } from "./codex-scanner.js";
 import { enrichProjectPaths, isLaunchablePath } from "./launch-project.js";
 import {
@@ -331,6 +332,8 @@ export class ProjectScanner {
       () => this.getSnapshot(),
       this.catalogProjects,
     );
+    // Remembered Codex projects are display evidence, not confirmation.
+    if (base.codexError) throw base.codexError;
     const { projects } = complete ? this.nativeSnapshot(base) : base;
     return {
       projects: projects.filter(
@@ -343,8 +346,11 @@ export class ProjectScanner {
   }
 
   /** Catalog production reads only the file-scanner layer, never its own projection. */
-  async listFileCatalogProjects(): Promise<Project[]> {
+  async listFileCatalogProjects(
+    onCodexFailure?: (error: Error) => void,
+  ): Promise<Project[]> {
     const snapshot = await this.getSnapshot();
+    if (snapshot.codexError) onCodexFailure?.(snapshot.codexError);
     return Promise.all(
       snapshot.projects.map((project) =>
         this.readProject(project, this.sandboxSessionDirs(), false),
@@ -533,8 +539,10 @@ export class ProjectScanner {
       this.snapshot?.projects.map((project) => project.id) ?? [];
     this.retainedRefresh = this.initializeRetainedProjects()
       .then(() => this.getSnapshot(true))
-      .then(() => this.catalogProjects?.read(true))
-      .then(() => undefined)
+      .then(async ({ codexError }) => {
+        await this.catalogProjects?.read(true);
+        if (codexError) throw codexError;
+      })
       .catch((error: unknown) => {
         if (this.disposed) return;
         this.retainedNeedsRefresh = true;
@@ -683,17 +691,23 @@ export class ProjectScanner {
     if (!reuseUnchangedProviders && coverage?.get("claude") !== "covered")
       this.resetClaudeDiscovery();
     const registrations = new Map<string, string>();
+    let codexError: Error | undefined;
     const projects = await this.scanProjects(
       reuseUnchangedProviders,
       registrations,
+      (error) => {
+        codexError = error;
+      },
     );
     if (proof) proof.registrations = registrations;
     await this.folding?.sweep(this.sweptProjects(projects));
     const snapshot = this.buildSnapshot(projects);
+    if (codexError) snapshot.codexError = codexError;
     return {
       snapshot,
-      shouldPersist: true,
-      proof,
+      shouldPersist: !codexError,
+      // Without proof the next complete read past the TTL tries Codex again.
+      proof: codexError ? undefined : proof,
       timing: {
         handover,
         observeMs: startedAt - observeStartedAt,
@@ -1058,6 +1072,7 @@ export class ProjectScanner {
   private async scanProjects(
     reuseUnchangedProviders = false,
     registrations?: Map<string, string>,
+    onCodexFailure?: (error: Error) => void,
   ): Promise<Project[]> {
     const projects: Project[] = [];
     const seenIdentityKeys = new Set<string>();
@@ -1154,7 +1169,12 @@ export class ProjectScanner {
       }) ?? Promise.resolve([]),
     ]);
     if (claudeResult.status === "rejected") throw claudeResult.reason;
-    if (codexResult.status === "rejected") throw codexResult.reason;
+    const codexProjects = settledCodexProjects(
+      codexResult,
+      this.codexSessionsDir,
+      () => this.snapshot?.projects ?? this.projectFacts?.retained() ?? [],
+      onCodexFailure,
+    );
 
     for (const [dir, info] of claudeResult.value) {
       addOrMerge(info.projectPath, dir, info.sessionCount, info.lastActivity);
@@ -1171,7 +1191,7 @@ export class ProjectScanner {
 
     // Merge Codex projects if enabled
     if (this.codexScanner) {
-      for (const codexProject of codexResult.value) {
+      for (const codexProject of codexProjects) {
         const projectPath = canonicalizeProjectPath(codexProject.path);
         if (this.isHiddenProjectPath(projectPath)) continue;
         const identity = getProjectIdentityKey(projectPath);

@@ -157,9 +157,20 @@ if it is still missing. Notifications coalesce for 300 ms; events arriving
 during work survive into one trailing pass. The dirty-path set caps at 1,024
 paths, then becomes a single discovery request. Unarchiving reconsiders
 deferred questions without rediscovery. No timer repeatedly scans an unchanged
-corpus. Failures keep the prior generation and impose a five-second admission
-backoff; a later request or event can retry. Shutdown cancels queued work and
-prevents further publication.
+corpus. A pass in which nothing could be read keeps the prior generation and
+imposes a five-second admission backoff; a later request or event can retry.
+Shutdown cancels queued work and prevents further publication.
+
+A store that fails holds back only itself. When a pass reads at least one other
+store, that store's rows publish normally. The failed store keeps the rows it
+last published, half-read ones are dropped, and `refreshError` names its family
+and cause until it is read whole or is no longer discovered. A store never read
+whole is not recorded as covered, so the project view stays incomplete and no
+reader treats its absence as proof. The failed store alone backs off, for five
+seconds at first, doubling to a minute. Meanwhile its own changes wait, and
+those of healthy stores still publish. The first request or event after that
+reads it again; a full discovery or an explicit refresh reads it at once.
+Cancellation and a breached SQLite statement ceiling still end the whole pass.
 
 `session-catalog-updated` carries catalog status and revalidates active client
 queries. A refresh announces itself twice, once when its rows are published
@@ -586,6 +597,13 @@ Claude and Codex project inputs are acquired concurrently. Publication waits
 for both acquisitions to settle, including on failure, then merges Claude
 before Codex to preserve identity precedence.
 
+An unreadable Codex root does not hide Claude projects. The scan is accepted
+with the Codex projects last known, reports the failure as `refreshError`, and
+is not certified as fresh, so later reads try Codex again. The session catalog
+treats the Codex store as failed and keeps its rows. Settled project reads,
+which decide what may be opened, still fail rather than trust remembered
+projects.
+
 Without any snapshot to display, initial retained discovery is queued for the
 next event-loop turn. The 300 ms debounce applies only when a snapshot already
 exists, coalescing subsequent file-event refreshes without delaying first use.
@@ -678,6 +696,9 @@ existing sessions without first launching a session through YA or patching
 `install.json`. When `YEP_EXTERNAL_SESSIONS=false` (such as the isolated
 Android host), provider storage observation stays restricted to
 install-eligible families recorded in `install.json` (excluding `copilot`).
+The setting gates the catalog's adapters and the native watchers;
+`ProjectScanner` still inspects the configured Claude and Codex roots, so
+projects known only from those can be listed without their sessions.
 Runtime aliases that share one native store collapse to one durable catalog
 family. Migration uses existing YA session metadata only and performs no native
 store probe. A durable completion marker makes that metadata pass a one-time
@@ -688,18 +709,19 @@ untracked success. Repeated writes of an unchanged provider or catalog family
 are no-ops.
 
 Native file watchers use the same gate. The listener binds before eligible
-watcher activation is queued, absent native directories start no watcher,
-ineligible families (when external discovery is disabled) receive no directory
-existence check, and families with no file-watcher adapter receive no probe.
-The one registry staggers eligible watcher attachment after listener readiness
-and owns shutdown teardown. Each attached watcher takes its initial
-file-mtime-and-size baseline asynchronously; changes observed during that
-baseline win over the baseline snapshot, and a fallback rescan requested
-during the build runs once after publication. Direct callbacks and rescans
-compare the same `(mtime, size)` fingerprint. A size change with a fixed
-`mtime` is a modify; only an identical pair is a duplicate. This is required
-on Windows, where an append-only writer may hold a handle open while the
-last-write timestamp stays unchanged.
+watcher activation is queued, absent native directories start no watcher (one
+created after startup is picked up after a restart, a YA launch of that
+provider, or a later full discovery), ineligible families (when external
+discovery is disabled) receive no directory existence check, and families with
+no file-watcher adapter receive no probe. The one registry staggers eligible
+watcher attachment after listener readiness and owns shutdown teardown. Each
+attached watcher takes its initial file-mtime-and-size baseline asynchronously;
+changes observed during that baseline win over the baseline snapshot, and a
+fallback rescan requested during the build runs once after publication. Direct
+callbacks and rescans compare the same `(mtime, size)` fingerprint. A size
+change with a fixed `mtime` is a modify; only an identical pair is a duplicate.
+This is required on Windows, where an append-only writer may hold a handle open
+while the last-write timestamp stays unchanged.
 
 A changed path publishes once its events pause for the watcher's debounce
 (200 ms for provider stores). A path that never pauses publishes at least once
@@ -1140,6 +1162,10 @@ relocated session visibly grouped under its former project.
   when `YEP_EXTERNAL_SESSIONS=false`, never-used families remain excluded and
   receive zero directory probes or watcher starts. Eligible watcher attachment
   and baseline work begin only after the server listener is ready.
+- A fresh install with a healthy Claude store and an unreadable optional store
+  lists the Claude sessions with a `refreshError`. After an upgrade, that
+  store's saved rows survive a full pass that cannot read it, beside sessions
+  added since.
 - Missing-filename and periodic rescans never recurse synchronously, overlapping
   rescans produce at most one trailing pass, and a stop during a scan publishes
   neither events nor completed-scan metrics.

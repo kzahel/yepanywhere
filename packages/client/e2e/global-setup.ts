@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { ensureColorEmojiFont } from "../scripts/emoji-font.js";
 
 import { providerHostRuntimeDir } from "./support/provider-host-runtime.js";
+import { isolatedProviderStores } from "./support/provider-store-environment.js";
 import {
   createE2ERunDirectory,
   usesWorkerServers,
@@ -273,6 +274,7 @@ export default async function globalSetup() {
           ...process.env,
           HOME: E2E_TEMP_DIR,
           USERPROFILE: E2E_TEMP_DIR,
+          ...isolatedProviderStores(E2E_TEMP_DIR),
           NO_BACKEND_RELOAD: "false",
           NO_FRONTEND_RELOAD: "false",
           PORT: "0",

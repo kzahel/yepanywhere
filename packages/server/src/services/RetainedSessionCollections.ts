@@ -33,8 +33,11 @@ import {
 import {
   type SessionCatalogChanges,
   type SessionCatalogReconcilePlan,
+  type SessionCatalogReconcileResult,
   SESSION_CATALOG_SLOW_MS,
+  SessionCatalogScanError,
   SessionCatalogService,
+  type SessionCatalogStoreFailure,
   type SessionCatalogToken,
 } from "./SessionCatalogService.js";
 
@@ -65,6 +68,13 @@ export interface RetainedSessionCollectionsOptions {
 }
 
 const REFRESH_RETRY_MS = 5_000;
+/** The longest a store that keeps failing goes between reads of its own. */
+const STORE_RETRY_MAX_MS = 60_000;
+
+interface FailedStore extends SessionCatalogStoreFailure {
+  attempts: number;
+  retryAt: number;
+}
 
 /**
  * Families whose provider watcher reports only internally
@@ -103,6 +113,12 @@ export class RetainedSessionCollections {
   private readonly changedPaths = new Set<string>();
   private retryAfter = 0;
   private refreshError?: string;
+  /**
+   * Stores whose last read failed while others were published, by store key;
+   * at most one entry per eligible store. An entry leaves when its store is
+   * next read whole or is no longer discovered.
+   */
+  private readonly failedStores = new Map<string, FailedStore>();
   /**
    * A statement-ceiling breach, kept for the life of this owner. It is a code
    * defect no retry clears, so every later read throws it: serving the rows
@@ -219,8 +235,18 @@ export class RetainedSessionCollections {
       ...token,
       complete: this.discovered || token.catalogGeneration > 0,
       refreshing: Boolean(this.work || this.timer),
-      ...(this.refreshError ? { refreshError: this.refreshError } : {}),
+      ...this.describeError(),
     };
+  }
+
+  /** The pass's own failure, or else the stores it had to leave as they were. */
+  private describeError(): { refreshError?: string } {
+    const refreshError =
+      this.refreshError ??
+      [...this.failedStores.values()]
+        .map((store) => `${store.catalogFamily}: ${store.error.message}`)
+        .join("; ");
+    return refreshError ? { refreshError } : {};
   }
 
   /** Counters and the row working set, for maintenance diagnostics. */
@@ -303,13 +329,13 @@ export class RetainedSessionCollections {
         complete: false,
         version: "uninitialized",
         refreshing: Boolean(this.work || this.timer),
-        ...(this.refreshError ? { refreshError: this.refreshError } : {}),
+        ...this.describeError(),
       };
     return {
       ...this.projectView,
       verified: this.isVerified(),
       refreshing: Boolean(this.work || this.timer),
-      ...(this.refreshError ? { refreshError: this.refreshError } : {}),
+      ...this.describeError(),
     };
   }
 
@@ -319,6 +345,7 @@ export class RetainedSessionCollections {
       this.projectView.complete &&
       !this.dirty &&
       !this.refreshError &&
+      this.failedStores.size === 0 &&
       this.verification !== undefined &&
       this.verification.revision === this.revision &&
       this.verification.storesKey === this.projectedStoresKey &&
@@ -372,8 +399,9 @@ export class RetainedSessionCollections {
       this.projectStoresKey = storesKey;
       this.invalidate();
     }
+    if (refresh) this.retryFailedStores();
     if (refresh && (this.work || (this.dirty && Date.now() >= this.retryAfter)))
-      await this.refresh();
+      await this.runRefresh();
     this.assertReadable();
     this.updateProjects();
     this.schedule();
@@ -469,11 +497,22 @@ export class RetainedSessionCollections {
   }
 
   invalidate(path?: string): void {
-    this.dirty = true;
     this.revision++;
+    this.markChanged(path);
+    this.schedule();
+  }
+
+  private markChanged(path?: string): void {
+    this.dirty = true;
     if (path && this.changedPaths.size < 1024) this.changedPaths.add(path);
     else this.discover = true;
-    this.schedule();
+  }
+
+  /** Ask again for each failed store whose own backoff has passed. */
+  private retryFailedStores(): void {
+    const now = Date.now();
+    for (const store of this.failedStores.values())
+      if (store.retryAt <= now) this.markChanged(store.storeKey);
   }
 
   /**
@@ -576,7 +615,7 @@ export class RetainedSessionCollections {
     for (let pass = 0; pass < 3; pass++) {
       if (this.work !== undefined) await this.work;
       else if (this.dirty && !this.discover && Date.now() >= this.retryAfter)
-        await this.refresh();
+        await this.runRefresh();
       else break;
     }
 
@@ -592,7 +631,6 @@ export class RetainedSessionCollections {
   private schedule(): void {
     if (
       !this.initialization ||
-      !this.dirty ||
       this.work ||
       this.timer ||
       this.breach ||
@@ -600,10 +638,12 @@ export class RetainedSessionCollections {
       Date.now() < this.retryAfter
     )
       return;
+    this.retryFailedStores();
+    if (!this.dirty) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
       // Rejects only for a latched breach, which the next read throws.
-      this.refresh().catch(() => {});
+      this.runRefresh().catch(() => {});
     }, 300);
     this.timer.unref?.();
   }
@@ -611,9 +651,19 @@ export class RetainedSessionCollections {
   /**
    * Explicit refresh is also the finite operation joined by lifecycle tests.
    * A provider or storage failure resolves, reported as `refreshError` beside
-   * the kept rows; a statement-ceiling breach rejects.
+   * the kept rows; a statement-ceiling breach rejects. A store that fails
+   * beside others that were read holds back only itself, and is read again
+   * here whatever its backoff.
    */
   refresh(): Promise<void> {
+    for (const store of this.failedStores.values()) {
+      store.retryAt = 0;
+      this.markChanged(store.storeKey);
+    }
+    return this.runRefresh();
+  }
+
+  private runRefresh(): Promise<void> {
     if (this.controller.signal.aborted) return Promise.resolve();
     if (this.breach) return Promise.reject(this.breach);
     if (this.work !== undefined) return this.work;
@@ -691,7 +741,9 @@ export class RetainedSessionCollections {
         : undefined,
     );
     this.controller.signal.throwIfAborted();
-    await this.catalog.reconcile(adapters);
+    // An unscoped factory's list may leave out a store it did not read.
+    const discovery = !changedPaths || this.options.adapters.scoped === true;
+    await this.publishScans(adapters, discovery);
     if (!changedPaths) this.discovered = true;
 
     // The first publication is usable before any optional tail is opened.
@@ -718,6 +770,8 @@ export class RetainedSessionCollections {
     this.questionIds.clear();
     for (const row of questions.values()) {
       this.controller.signal.throwIfAborted();
+      // Its files cannot be read now; the store's own retry covers them.
+      if (this.failedStores.has(catalogStoreKey(row))) continue;
       const readQuestions = fileQuestionReader(row.catalogFamily);
       if (
         !readQuestions ||
@@ -748,6 +802,69 @@ export class RetainedSessionCollections {
     if (enriched.length) {
       this.controller.signal.throwIfAborted();
       await this.catalog.upsertRows(enriched);
+    }
+  }
+
+  /** Publish what could be read, and record the stores that could not be. */
+  private async publishScans(
+    scanned: NativeSessionCatalogAdapter[] | SessionCatalogReconcilePlan,
+    discovery: boolean,
+  ): Promise<void> {
+    const plan = Array.isArray(scanned)
+      ? { adapters: scanned, replaceAll: true }
+      : scanned;
+    if (plan.replaceAll) {
+      const result = await this.catalog.reconcile(plan);
+      const discovered = new Set(plan.adapters.map(catalogStoreKey));
+      for (const key of this.failedStores.keys())
+        if (discovery && !discovered.has(key)) this.failedStores.delete(key);
+      this.recordStores(result);
+      return;
+    }
+    // Changes to a failed store wait for its retry, which reads it whole.
+    const now = Date.now();
+    const adapters = plan.adapters.filter(
+      (adapter) =>
+        (this.failedStores.get(catalogStoreKey(adapter))?.retryAt ?? 0) <= now,
+    );
+    try {
+      this.recordStores(await this.catalog.reconcile({ ...plan, adapters }));
+    } catch (error) {
+      // Only the changed stores were read here. That all of those failed says
+      // nothing about the others, so it must not hold them back either.
+      if (!(error instanceof SessionCatalogScanError)) throw error;
+      this.recordStores({ completeStores: [], failures: error.failures });
+    }
+  }
+
+  private recordStores({
+    completeStores,
+    failures,
+  }: Pick<SessionCatalogReconcileResult, "completeStores" | "failures">): void {
+    for (const store of completeStores)
+      this.failedStores.delete(catalogStoreKey(store));
+    for (const failure of failures) {
+      const key = catalogStoreKey(failure);
+      const attempts = (this.failedStores.get(key)?.attempts ?? 0) + 1;
+      const retryAfterMs = Math.min(
+        STORE_RETRY_MAX_MS,
+        REFRESH_RETRY_MS * 2 ** (attempts - 1),
+      );
+      this.failedStores.set(key, {
+        ...failure,
+        attempts,
+        retryAt: Date.now() + retryAfterMs,
+      });
+      getLogger().warn(
+        {
+          event: "session_catalog_store_failed",
+          ...boundedErrorMetadata(failure.error),
+          catalogFamily: failure.catalogFamily,
+          attempts,
+          retryAfterMs,
+        },
+        "SESSION_CATALOG: a store could not be read; keeping its published rows",
+      );
     }
   }
 

@@ -19,7 +19,10 @@ import type {
   NativeSessionCatalogAdapter,
   SessionCatalogRow,
 } from "../../src/sessions/catalog-types.js";
-import type { SqliteDatabase } from "../../src/storage/sqlite.js";
+import {
+  type SqliteDatabase,
+  SqliteStatementCeilingError,
+} from "../../src/storage/sqlite.js";
 import {
   closeTestDiscoveryDatabases,
   openTestDiscoveryDatabase,
@@ -542,6 +545,68 @@ describe("SessionCatalogService", () => {
     const rows = await service.readProjectRows("/projects/a");
     expect(rows.rows.map((entry) => entry.sessionId)).toEqual(["a"]);
     expect(service.getMetrics().catalogGeneration).toBe(1);
+  });
+
+  it("publishes the readable stores and leaves a failed one as it was", async () => {
+    const service = createService();
+    await service.initialize();
+    const inStore = (storeKey: string, sessionId: string, title?: string) => ({
+      ...row({ sessionId, project: "a", ...(title ? { title } : {}) }),
+      storeKey,
+    });
+    const kept = [inStore("optional", "b"), inStore("optional", "c")];
+    await service.reconcile([
+      adapter([inStore("healthy", "a")], { storeKey: "healthy" }),
+      adapter(kept, { storeKey: "optional" }),
+    ]);
+
+    const result = await service.reconcile([
+      adapter([inStore("healthy", "a"), inStore("healthy", "new")], {
+        storeKey: "healthy",
+      }),
+      {
+        ...adapter([], { storeKey: "optional" }),
+        scan: async () => ({
+          sourceVersion: "torn",
+          rows: (async function* () {
+            yield inStore("optional", "b", "half read");
+            throw new Error("store went away");
+          })(),
+        }),
+      },
+      adapter([], { storeKey: "unread", failWith: new Error("no access") }),
+    ]);
+
+    expect(result.metrics).toMatchObject({ rowsWritten: 1, rowsTombstoned: 0 });
+    expect(result.failures).toMatchObject([
+      { storeKey: "optional", error: { message: "store went away" } },
+      { storeKey: "unread", error: { message: "no access" } },
+    ]);
+    const optional = { catalogFamily: "codex", storeKey: "optional" };
+    const healthy = { catalogFamily: "codex", storeKey: "healthy" };
+    expect(result.completeStores).toEqual([healthy]);
+    expect(result.snapshot.providerSources).toEqual([healthy, optional]);
+    const { rows } = await service.readRows();
+    expect(ids(rows)).toEqual(["a", "b", "c", "new"]);
+    expect(rows.filter((entry) => entry.storeKey === "optional")).toEqual(kept);
+  });
+
+  it("publishes nothing past a statement ceiling breach in one store", async () => {
+    const service = createService();
+    await service.initialize();
+    await expect(
+      service.reconcile([
+        adapter([row({ sessionId: "a", project: "a" })]),
+        adapter([], {
+          storeKey: "leaking",
+          failWith: new SqliteStatementCeilingError("ceiling"),
+        }),
+      ]),
+    ).rejects.toThrow(SqliteStatementCeilingError);
+    expect(service.getSnapshot()).toMatchObject({
+      catalogGeneration: 0,
+      rowCount: 0,
+    });
   });
 
   it("keeps memory and the store in step when a write fails", async () => {

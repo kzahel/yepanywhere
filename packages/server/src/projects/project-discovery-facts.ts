@@ -542,6 +542,8 @@ export interface ProjectSnapshot {
   byResolvedIdentityKey: Map<string, Project>;
   bySessionDirSuffix: Map<string, Project>;
   timestamp: number;
+  /** Set when Codex could not be read: its projects are the last known ones. */
+  codexError?: Error;
 }
 
 export function projectDiscoverySnapshot(

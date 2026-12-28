@@ -5,6 +5,7 @@ import {
   mkdir,
   mkdtemp,
   readdir,
+  readFile,
   realpath,
   rm,
   stat,
@@ -61,6 +62,11 @@ import {
   catalogFileVersion,
   catalogProjectIdentity,
 } from "../../src/sessions/catalog-adapters/row.js";
+import { nativeCatalogAdapters } from "../../src/sessions/catalog-adapters/native-catalog-registry.js";
+import { AntigravitySessionCatalogAdapter } from "../../src/sessions/catalog-adapters/antigravity-catalog-adapter.js";
+import { closeAntigravitySummaryReaders } from "../../src/sessions/antigravity-metadata.js";
+import type { ProviderCatalogFamily } from "../../src/sessions/provider-catalog-family.js";
+import { writeAntigravitySummaries } from "../utils/antigravity-store.js";
 import type { Supervisor } from "../../src/supervisor/Supervisor.js";
 import type { Project } from "../../src/supervisor/types.js";
 import {
@@ -1672,33 +1678,62 @@ it("discovers pre-existing provider sessions on a fresh install when external di
   );
 
   const installDataDir = join(dataDir, "ya-data");
+  const firstStart = new InstallService({
+    dataDir: installDataDir,
+    discoverExternalSessions: true,
+  });
+  await firstStart.initialize();
+  await firstStart.completeCatalogMetadataMigration([]);
+  // What 0.16.0 left on disk: migrated, with no family recorded.
+  expect(
+    JSON.parse(await readFile(join(installDataDir, "install.json"), "utf8")),
+  ).toMatchObject({
+    catalogFamilies: [],
+    catalogMetadataMigrationComplete: true,
+  });
   const install = new InstallService({
     dataDir: installDataDir,
     discoverExternalSessions: true,
   });
   await install.initialize();
-  await install.completeCatalogMetadataMigration([]);
 
+  // A native store in a project no file-backed provider has used.
+  const piSessionsDir = join(dataDir, "pi-sessions");
+  const piProjectPath = join(dataDir, "pi-workspace");
+  const piId = "22222222-2222-4222-8222-222222222222";
+  await mkdir(join(piSessionsDir, "flattened"), { recursive: true });
+  await mkdir(piProjectPath);
+  await writeFile(
+    join(piSessionsDir, "flattened", `2026-12-28T10-00-00-000Z_${piId}.jsonl`),
+    `${JSON.stringify({ type: "session", id: piId, cwd: piProjectPath })}\n`,
+  );
+
+  const nativeOptions = {
+    grokSessionsDir: join(dataDir, "absent-grok"),
+    piSessionsDir,
+    antigravitySessionsDir: join(dataDir, "absent-antigravity"),
+    copilotSessionsDir: join(dataDir, "absent-copilot"),
+    openCodeStorageDir: join(dataDir, "absent-opencode-storage"),
+    openCodeDatabasePath: join(dataDir, "absent-opencode", "opencode.db"),
+  };
   const scanner = new ProjectScanner({
     projectsDir: claudeProjectsDir,
     codexSessionsDir,
+    catalogProjects: {
+      read: (refresh) => collections!.readProjects(refresh),
+      peek: () => collections!.peekProjects(),
+    },
   });
   const makeCollections = (
     subDir: string,
-    getCatalogFamilies: () => readonly (
-      | "claude"
-      | "codex"
-      | "grok"
-      | "opencode"
-      | "pi"
-      | "antigravity"
-      | "copilot"
-    )[],
+    getCatalogFamilies: () => readonly ProviderCatalogFamily[],
   ) =>
     new RetainedSessionCollections({
       dataDir: subDir,
       database: openTestDiscoveryDatabase(subDir),
       eventBus: new EventBus(),
+      projectStores: () =>
+        nativeCatalogAdapters(getCatalogFamilies(), nativeOptions),
       adapters: createCollectionCatalogAdapters({
         scanner,
         readerFactory: (project) =>
@@ -1709,12 +1744,7 @@ it("discovers pre-existing provider sessions on a fresh install when external di
             sessionsDir: codexSessionsDir,
             projectPath: path,
           }),
-        grokSessionsDir: join(dataDir, "absent-grok"),
-        piSessionsDir: join(dataDir, "absent-pi"),
-        antigravitySessionsDir: join(dataDir, "absent-antigravity"),
-        copilotSessionsDir: join(dataDir, "absent-copilot"),
-        openCodeStorageDir: join(dataDir, "absent-opencode-storage"),
-        openCodeDatabasePath: join(dataDir, "absent-opencode", "opencode.db"),
+        ...nativeOptions,
         getCatalogFamilies,
       }),
     });
@@ -1735,10 +1765,26 @@ it("discovers pre-existing provider sessions on a fresh install when external di
   ).json();
   expect(list.catalog?.complete).toBe(true);
   expect(new Set(list.sessions.map((session) => session.provider))).toEqual(
-    new Set(["claude", "codex"]),
+    new Set(["claude", "codex", "pi"]),
   );
   expect(new Set(list.sessions.map((session) => session.id))).toEqual(
-    new Set([claudeId, codexId]),
+    new Set([claudeId, codexId, piId]),
+  );
+  await scanner.refreshRetainedProjects();
+  const listed = await scanner.readRetainedProjects();
+  expect(listed.complete).toBe(true);
+  expect(
+    new Map(
+      listed.projects.map((project) => [
+        project.path,
+        project.sessionCountsByProvider,
+      ]),
+    ),
+  ).toEqual(
+    new Map([
+      [projectPath, { claude: 1, codex: 1 }],
+      [piProjectPath, expect.objectContaining({ pi: 1 })],
+    ]),
   );
 
   // Disabling external session discovery keeps the fresh install restricted to
@@ -1758,5 +1804,152 @@ it("discovers pre-existing provider sessions on a fresh install when external di
     expect((await restrictedCollections.read()).rows).toEqual([]);
   } finally {
     await restrictedCollections.dispose();
+    await scanner.dispose();
+  }
+});
+
+it("lists healthy sessions beside a store it cannot read, and keeps that store's own", async () => {
+  dataDir = await realpath(await mkdtemp(join(tmpdir(), "retained-partial-")));
+  const projectPath = join(dataDir, "workspace");
+  const claudeProjectsDir = join(dataDir, "claude");
+  const claudeStoreDir = join(
+    claudeProjectsDir,
+    projectPath.replaceAll(/[^a-zA-Z0-9]/g, "-"),
+  );
+  await mkdir(projectPath);
+  await mkdir(claudeStoreDir, { recursive: true });
+  const claudeFile = (sessionId: string) =>
+    join(claudeStoreDir, `${sessionId}.jsonl`);
+  const writeClaude = (sessionId: string) =>
+    writeFile(
+      claudeFile(sessionId),
+      `${JSON.stringify({
+        type: "user",
+        uuid: sessionId,
+        sessionId,
+        cwd: projectPath,
+        timestamp: new Date().toISOString(),
+        message: { role: "user", content: `Session ${sessionId}` },
+      })}\n`,
+    );
+  const [first, second, third] = ["1", "2", "3"].map(
+    (digit) => `${digit.repeat(8)}-1111-4111-8111-111111111111`,
+  ) as [string, string, string];
+  const agyId = "44444444-1111-4111-8111-111111111111";
+  const agyStore = join(dataDir, "antigravity-cli");
+  const antigravitySessionsDir = join(agyStore, "conversations");
+  const repair = async () => {
+    await writeAntigravitySummaries(agyStore, [
+      { id: agyId, cwd: projectPath },
+    ]);
+    await writeFile(join(antigravitySessionsDir, `${agyId}.db`), "opaque");
+  };
+  const corrupt = async () => {
+    await closeAntigravitySummaryReaders();
+    await writeFile(
+      join(agyStore, "conversation_summaries.db"),
+      "not a database".repeat(100),
+    );
+  };
+  await writeClaude(first);
+  await repair();
+  await corrupt();
+
+  const scanner = new ProjectScanner({
+    projectsDir: claudeProjectsDir,
+    enableCodex: false,
+    cacheTtlMs: 0,
+  });
+  const families = (): ProviderCatalogFamily[] => ["claude", "antigravity"];
+  collections = new RetainedSessionCollections({
+    dataDir,
+    database: openTestDiscoveryDatabase(dataDir),
+    projectStores: () =>
+      nativeCatalogAdapters(families(), { antigravitySessionsDir }),
+    adapters: createCollectionCatalogAdapters({
+      scanner,
+      readerFactory: (project) =>
+        new ClaudeSessionReader({ sessionDir: project.sessionDir }),
+      antigravitySessionsDir,
+      getCatalogFamilies: families,
+    }),
+  });
+  const listed = async () => {
+    const response = await createGlobalSessionsRoutes({
+      scanner,
+      readerFactory: () => {
+        throw new Error("a retained read entered provider history");
+      },
+      retainedCollections: collections,
+    }).request("/?summaryMode=retained");
+    const body: GlobalSessionsResponse = await response.json();
+    return {
+      ids: body.sessions
+        .map((session) => session.id)
+        .sort((left, right) => left.localeCompare(right)),
+      error: body.catalog?.refreshError,
+    };
+  };
+  const failed = expect.stringMatching(/^antigravity: ./);
+  const scans = vi.spyOn(AntigravitySessionCatalogAdapter.prototype, "scan");
+  try {
+    // A fresh install whose optional store has never been readable.
+    await collections.refresh();
+    expect(await listed()).toEqual({ ids: [first], error: failed });
+    expect(await collections.readProjects()).toMatchObject({
+      complete: false,
+      verified: false,
+    });
+
+    await repair();
+    await collections.refresh();
+    expect(await listed()).toEqual({ ids: [first, agyId], error: undefined });
+    expect(await collections.readProjects()).toMatchObject({
+      complete: true,
+      verified: true,
+    });
+
+    // An upgrade: that store was listed before, and a full pass now fails it.
+    await corrupt();
+    await writeClaude(second);
+    collections.invalidate();
+    await collections.refresh();
+    expect(await listed()).toEqual({
+      ids: [first, second, agyId],
+      error: failed,
+    });
+    expect((await collections.readProjects()).verified).toBe(false);
+
+    // Its backoff holds back neither healthy changes nor reads of its own.
+    scans.mockClear();
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    await writeClaude(third);
+    collections.invalidate(claudeFile(third));
+    collections.invalidate(join(antigravitySessionsDir, `${agyId}.db`));
+    await vi.waitFor(
+      async () =>
+        expect(await listed()).toEqual({
+          ids: [first, second, third, agyId],
+          error: failed,
+        }),
+      { timeout: 5_000 },
+    );
+    expect(scans).not.toHaveBeenCalled();
+
+    // Once that passes, an ordinary read asks for the store again.
+    await repair();
+    now.mockReturnValue(Date.now() + 60_000);
+    await vi.waitFor(
+      async () =>
+        expect(await listed()).toEqual({
+          ids: [first, second, third, agyId],
+          error: undefined,
+        }),
+      { timeout: 5_000 },
+    );
+    expect(scans).toHaveBeenCalledTimes(1);
+  } finally {
+    await closeAntigravitySummaryReaders();
+    await scanner.dispose();
   }
 });

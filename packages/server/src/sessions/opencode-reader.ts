@@ -66,14 +66,10 @@ import { sortProviderChildSessions } from "./types.js";
 import { OpenCodeChildSourceOwner } from "./opencode-child-source.js";
 import type { ProviderChildSource } from "./ProviderChildRelationshipService.js";
 
-/** Default OpenCode storage directory */
-export const OPENCODE_STORAGE_DIR = join(
-  homedir(),
-  ".local",
-  "share",
-  "opencode",
-  "storage",
-);
+/** OpenCode's legacy file store, which `XDG_DATA_HOME` does not move. */
+export const OPENCODE_STORAGE_DIR =
+  process.env.OPENCODE_STORAGE_DIR ||
+  join(homedir(), ".local", "share", "opencode", "storage");
 
 const OPENCODE_DATA_DIR =
   process.env.XDG_DATA_HOME || join(homedir(), ".local", "share");

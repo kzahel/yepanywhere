@@ -872,10 +872,19 @@ export async function startServer({
   );
   const env = {
     ...process.env,
+    // HOME stays the developer's, which the dev wrapper needs, so each native
+    // store is named: discovery would otherwise read their real sessions.
+    ANTIGRAVITY_SESSIONS_DIR: path.join(
+      root,
+      "empty-antigravity",
+      "antigravity-cli",
+      "conversations",
+    ),
     AUTH_DISABLED: "true",
     CLAUDE_CONFIG_DIR: fixture.configDir,
     CLAUDE_SESSIONS_DIR: path.join(fixture.configDir, "projects"),
     CODEX_SESSIONS_DIR: path.join(root, "empty-codex"),
+    COPILOT_SESSIONS_DIR: path.join(root, "empty-copilot"),
     ENABLED_PROVIDERS:
       isDevBrowser || isBuiltClient ? "perf-fixture-none" : "claude",
     GROK_SESSIONS_DIR: path.join(root, "empty-grok"),
@@ -883,6 +892,7 @@ export async function startServer({
     LOG_TO_FILE: "false",
     MAINTENANCE_PORT: String(port + 1),
     NO_BACKEND_RELOAD: "true",
+    OPENCODE_STORAGE_DIR: path.join(root, "empty-opencode"),
     PI_SESSIONS_DIR: path.join(root, "empty-pi"),
     PORT: String(port),
     PERF_RUN_ID: runMarker,
@@ -890,6 +900,7 @@ export async function startServer({
     VITE_PORT: String(port + 2),
     VOICE_INPUT: "false",
     USE_MOCK_SDK: "true",
+    XDG_DATA_HOME: path.join(root, "empty-xdg-data"),
     YEP_DATA_DIR: dataDir,
     YEP_PROFILE: `perf-${process.pid}`,
     ...(usesDevWrapper

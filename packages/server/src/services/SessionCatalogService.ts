@@ -10,7 +10,10 @@ import type {
   SessionCatalogScanMode,
 } from "../sessions/catalog-types.js";
 import { isProviderCatalogFamily } from "../sessions/provider-catalog-family.js";
-import type { SqliteDatabase } from "../storage/sqlite.js";
+import {
+  type SqliteDatabase,
+  SqliteStatementCeilingError,
+} from "../storage/sqlite.js";
 import {
   LegacyCatalogCorruptionError,
   readLegacyCatalogManifest,
@@ -84,10 +87,29 @@ interface SessionCatalogReconcileMetrics {
   writeMs: number;
 }
 
+/** A store whose scan failed; its rows stay as they were published. */
+export interface SessionCatalogStoreFailure extends SessionCatalogSqliteSource {
+  error: Error;
+}
+
+/** No scanned store could be read, so nothing was published. */
+export class SessionCatalogScanError extends Error {
+  override readonly name = "SessionCatalogScanError";
+
+  constructor(readonly failures: readonly SessionCatalogStoreFailure[]) {
+    const cause = failures[0]?.error;
+    super(cause?.message ?? "Session catalog scan failed", { cause });
+  }
+}
+
 export interface SessionCatalogReconcileResult {
   status: "computed" | "joined";
   snapshot: SessionCatalogSnapshot;
   metrics: SessionCatalogReconcileMetrics;
+  /** Stores this pass read whole. */
+  completeStores: readonly SessionCatalogSqliteSource[];
+  /** Stores it could not read, beside at least one it could. */
+  failures: readonly SessionCatalogStoreFailure[];
 }
 
 export interface SessionCatalogLegacyImport {
@@ -742,67 +764,47 @@ export class SessionCatalogService {
     const basis = this.requirePublished(),
       startedAt = this.now();
     const rows: Readonly<SessionCatalogRow>[] = [],
-      index = new Map<string, number>(),
+      index = new Set<string>(),
       removed: SessionCatalogSqliteKey[] = [],
       completeStores: SessionCatalogSqliteSource[] = [],
+      failures: SessionCatalogStoreFailure[] = [],
       scans: SessionCatalogAdapterScan[] = [];
     const sources = replaceAll ? [] : [...basis.sources];
     let rowsScanned = 0;
     for (const adapter of adapters) {
       throwIfAborted(signal);
-      const scan = await adapter.scan({
-        catalogEpoch: basis.epoch,
-        targetGeneration: basis.generation + 1,
-        mode,
-        signal,
-        publishedRows: () =>
-          this.scopedRows(
-            "store",
-            JSON.stringify([adapter.catalogFamily, adapter.storeKey]),
-          ),
-      });
-      scans.push(scan);
-      requireNonEmpty(scan.sourceVersion, "adapter sourceVersion");
-      for await (const candidate of scan.rows) {
-        throwIfAborted(signal);
-        const { row, key } = this.prepareRow(candidate, adapter);
-        rowsScanned++;
-        if (rowsScanned % 100 === 0) {
-          await new Promise<void>((resolve) => setImmediate(resolve));
-          throwIfAborted(signal);
-        }
-        const previous = index.get(key);
-        if (previous !== undefined) {
-          this.duplicateRows++;
-          rows[previous] = row;
-        } else {
-          index.set(key, rows.length);
-          rows.push(row);
-        }
-      }
-      for (const key of scan.removed ?? []) {
-        if (
-          key.catalogFamily !== adapter.catalogFamily ||
-          key.storeKey !== adapter.storeKey
-        )
-          throw new Error("Catalog removal does not belong to adapter");
-        requireNonEmpty(key.sessionId, "removed session id");
-        removed.push(key);
-      }
       const source = {
         catalogFamily: adapter.catalogFamily,
         storeKey: adapter.storeKey,
       };
+      const read = await this.scanStore(adapter, mode, signal, basis).catch(
+        (error: unknown) => {
+          if (isReconciliationFatal(error, signal)) throw error;
+          failures.push({ ...source, error: asError(error) });
+        },
+      );
+      if (read) {
+        scans.push(read.scan);
+        rowsScanned += read.rowsScanned;
+        for (const key of read.removed) removed.push(key);
+        if (!read.scan.partial) completeStores.push(source);
+      }
+      // A store that failed keeps the coverage it had: one never read whole
+      // must not start to count as read.
       if (
-        !sources.some(
-          (s) =>
-            s.catalogFamily === source.catalogFamily &&
-            s.storeKey === source.storeKey,
-        )
+        (read || hasSource(basis.sources, source)) &&
+        !hasSource(sources, source)
       )
         sources.push(source);
-      if (!scan.partial) completeStores.push(source);
+      // A replacement deletes every row it does not name.
+      const kept = read ? read.rows : replaceAll ? this.storeRows(source) : [];
+      for (const row of kept) {
+        index.add(rowKey(row.catalogFamily, row.storeKey, row.sessionId));
+        rows.push(row);
+      }
     }
+    if (failures.length > 0 && failures.length === adapters.length)
+      throw new SessionCatalogScanError(failures);
     throwIfAborted(signal);
     let write: SessionCatalogWrite | null;
     if (replaceAll) write = this.commitRows(rows, sources);
@@ -852,8 +854,68 @@ export class SessionCatalogService {
         { metrics, generation: this.published?.generation },
         "SESSION_CATALOG: reconciled",
       );
-    return { snapshot: this.getSnapshot(), metrics };
+    return {
+      snapshot: this.getSnapshot(),
+      metrics,
+      completeStores,
+      failures,
+    };
   }
+
+  /** One store's rows, all or none: a scan that fails midway yields nothing. */
+  private async scanStore(
+    adapter: NativeSessionCatalogAdapter,
+    mode: SessionCatalogScanMode,
+    signal: AbortSignal,
+    basis: Published,
+  ) {
+    const scan = await adapter.scan({
+      catalogEpoch: basis.epoch,
+      targetGeneration: basis.generation + 1,
+      mode,
+      signal,
+      publishedRows: () => this.storeRows(adapter),
+    });
+    requireNonEmpty(scan.sourceVersion, "adapter sourceVersion");
+    const rows: Readonly<SessionCatalogRow>[] = [],
+      index = new Map<string, number>();
+    let rowsScanned = 0;
+    for await (const candidate of scan.rows) {
+      throwIfAborted(signal);
+      const { row, key } = this.prepareRow(candidate, adapter);
+      rowsScanned++;
+      if (rowsScanned % 100 === 0) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        throwIfAborted(signal);
+      }
+      const previous = index.get(key);
+      if (previous !== undefined) {
+        this.duplicateRows++;
+        rows[previous] = row;
+      } else {
+        index.set(key, rows.length);
+        rows.push(row);
+      }
+    }
+    const removed = scan.removed ?? [];
+    for (const key of removed) {
+      if (
+        key.catalogFamily !== adapter.catalogFamily ||
+        key.storeKey !== adapter.storeKey
+      )
+        throw new Error("Catalog removal does not belong to adapter");
+      requireNonEmpty(key.sessionId, "removed session id");
+    }
+    return { scan, rows, removed, rowsScanned };
+  }
+
+  private storeRows(source: SessionCatalogSqliteSource) {
+    return this.scopedRows(
+      "store",
+      JSON.stringify([source.catalogFamily, source.storeKey]),
+    );
+  }
+
   private prepareRow(
     candidate: SessionCatalogRow,
     adapter: Pick<NativeSessionCatalogAdapter, "catalogFamily" | "storeKey">,
@@ -1055,6 +1117,33 @@ function positiveInteger(value: unknown, name: string): number {
     throw new RangeError(`${name} must be a positive integer`);
   }
   return value;
+}
+
+function hasSource(
+  sources: readonly SessionCatalogSqliteSource[],
+  { catalogFamily, storeKey }: SessionCatalogSqliteSource,
+): boolean {
+  return sources.some(
+    (source) =>
+      source.catalogFamily === catalogFamily && source.storeKey === storeKey,
+  );
+}
+
+/**
+ * Whether a scan's error ends the whole pass rather than its own store: the
+ * pass was cancelled, or a statement ceiling was breached, which is a code
+ * defect the catalog's owner refuses to read past.
+ */
+function isReconciliationFatal(error: unknown, signal: AbortSignal): boolean {
+  return (
+    signal.aborted ||
+    error instanceof SqliteStatementCeilingError ||
+    (error instanceof Error && error.name === "AbortError")
+  );
+}
+
+function asError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
 }
 
 function throwIfAborted(signal: AbortSignal): void {

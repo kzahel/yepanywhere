@@ -60,8 +60,8 @@ export async function captureProjectObservation(
                     root.empty = identity(after);
                 }
               } catch (error) {
+                // An unreadable root proves nothing; discovery reports it.
                 if (missing(error)) root.absent = true;
-                else throw error;
               }
               return root;
             })(),
@@ -104,8 +104,7 @@ export async function projectObservationCurrent(
       const observed = await stat(root.path);
       if (root.absent || identity(observed) !== root.empty) return "changed";
     } catch (error) {
-      if (!missing(error)) throw error;
-      if (!root.absent) return "changed";
+      if (!root.absent || !missing(error)) return "changed";
     }
     root.checkedAt = Date.now();
   }

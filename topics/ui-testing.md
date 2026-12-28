@@ -298,19 +298,28 @@ VITE_DISABLE_CLI_UPDATE_NOTIFICATIONS=true \
 pnpm dev
 ```
 
-When the page under test shows seeded transcripts (provider session
-directories passed with `CLAUDE_SESSIONS_DIR` and its siblings), also enroll
-those providers in the fresh data directory before launch. The retained
-session catalog skips providers this install has never launched, so a
-transcript alone renders in the project view but stays unknown to catalog
-consumers such as draft sync. Its `/api/drafts/read` then answers 404 and
-the capture command stops on that error. Name every seeded provider:
+The server discovers every supported provider's native sessions by default,
+launched through YA or not, so without its own stores this one lists the
+developer's real sessions. Add these to the launch above to keep them out of
+the capture. `HOME` stays as it is, which `pnpm dev` needs:
 
 ```bash
-mkdir -p "$UI_DIR/server"
-printf '{"installId":"ui-testing","createdAt":"2026-01-01T00:00:00Z","catalogFamilies":["claude"]}\n' \
-  >"$UI_DIR/server/install.json"
+CLAUDE_CONFIG_DIR="$UI_DIR/stores/claude" \
+CLAUDE_SESSIONS_DIR="$UI_DIR/stores/claude/projects" \
+CODEX_SESSIONS_DIR="$UI_DIR/stores/codex" \
+GROK_SESSIONS_DIR="$UI_DIR/stores/grok" \
+PI_SESSIONS_DIR="$UI_DIR/stores/pi" \
+COPILOT_SESSIONS_DIR="$UI_DIR/stores/copilot" \
+ANTIGRAVITY_SESSIONS_DIR="$UI_DIR/stores/antigravity-cli/conversations" \
+OPENCODE_STORAGE_DIR="$UI_DIR/stores/opencode-legacy" \
+XDG_DATA_HOME="$UI_DIR/stores/data" \
 ```
+
+Seed transcripts for the page under test into those directories before launch.
+They need no enrollment in `install.json`, unless the server runs with
+`YEP_EXTERNAL_SESSIONS=false`; then the retained catalog reads only families
+listed in its `catalogFamilies`, and a consumer such as `/api/drafts/read`
+answers 404 for any other session.
 
 Once that server is ready, capture from another shell:
 

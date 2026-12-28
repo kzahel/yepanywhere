@@ -98,7 +98,7 @@ const ENV_VAR_REGISTRY: EnvVarDescriptor[] = [
     name: "YEP_EXTERNAL_SESSIONS",
     group: "Sessions & scanning",
     description:
-      "Enable external-session activity tracking and host process inventory. Default true; self-contained hosts set false. Native history in configured provider stores remains readable.",
+      "Enable external-session activity tracking and host process inventory. Default true; self-contained hosts set false, which also restricts session catalog discovery to providers launched through YA. Native history in configured provider stores remains readable.",
   },
   // Server & network
   {
@@ -242,6 +242,18 @@ const ENV_VAR_REGISTRY: EnvVarDescriptor[] = [
     name: "PI_SESSIONS_DIR",
     group: "Sessions & scanning",
     description: "Override the pi sessions directory.",
+  },
+  {
+    name: "OPENCODE_STORAGE_DIR",
+    group: "Sessions & scanning",
+    description:
+      "Override OpenCode's legacy file store (default ~/.local/share/opencode/storage). XDG_DATA_HOME moves only its database.",
+  },
+  {
+    name: "ANTIGRAVITY_SESSIONS_DIR",
+    group: "Sessions & scanning",
+    description:
+      "Override the Antigravity conversations directory (default {GEMINI_HOME}/antigravity-cli/conversations of the active agy profile).",
   },
   {
     name: "CODEX_WATCH_PERIODIC_RESCAN_MS",

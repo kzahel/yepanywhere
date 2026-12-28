@@ -1,5 +1,5 @@
 import { transcriptMessages } from "../../sessions/provider-session-fixtures.js";
-import { createReadStream } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import {
   chmod,
   mkdtemp,
@@ -291,6 +291,44 @@ describe("Antigravity native process boundary", () => {
       expect(calls.filter((call) => call === "session/prompt")).toHaveLength(1);
     },
   );
+
+  it("launches in the store ANTIGRAVITY_SESSIONS_DIR names, or not at all", async () => {
+    vi.stubEnv("AGY_TEST_LOG_TURNS", "1");
+    const named = join(directory, "named", "antigravity-cli");
+    const start = async (sessionsDir: string) => {
+      await mkdir(sessionsDir, { recursive: true });
+      vi.stubEnv("ANTIGRAVITY_SESSIONS_DIR", sessionsDir);
+      const session = await new AntigravityProvider().startSession({
+        cwd: directory,
+        initialMessage: { text: "hello" },
+      });
+      let last: SDKMessage | undefined;
+      try {
+        for await (const message of session.iterator) {
+          last = message;
+          if (message.type === "result" || message.type === "error") break;
+        }
+      } finally {
+        await session.abort();
+      }
+      return last;
+    };
+
+    expect(await start(join(named, "conversations"))).toMatchObject({
+      type: "result",
+    });
+    const brainLog = join("brain", nativeId, ".system_generated", "logs");
+    expect(existsSync(join(named, brainLog))).toBe(true);
+    expect(existsSync(join(store, brainLog))).toBe(false);
+
+    // agy takes a profile, so it cannot be sent to any other directory.
+    const launches = (await nativeCalls()).length;
+    expect(await start(join(directory, "elsewhere"))).toMatchObject({
+      type: "error",
+      error: expect.stringContaining("original native store"),
+    });
+    expect(await nativeCalls()).toHaveLength(launches);
+  });
 
   it("does not report a stalled backend as signed out", async () => {
     vi.stubEnv("AGY_TEST_STALL_OPENS", "9");

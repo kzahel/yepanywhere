@@ -229,10 +229,18 @@ export function pinAntigravityLaunchToScope(
   return { args, env: launchEnvironment };
 }
 
+/** The direct store `ANTIGRAVITY_SESSIONS_DIR` names, for reads and launches. */
+export function explicitAntigravitySessionsDir(): string | undefined {
+  const explicit = process.env.ANTIGRAVITY_SESSIONS_DIR;
+  return explicit ? resolve(explicit) : undefined;
+}
+
 /** The active runtime's native conversation store, derived from the exact
  * command and environment used to launch ACP. Without an installed runtime
  * this names the `agy` CLI store for the effective profile. */
 export function antigravitySessionsDir(): string {
+  const explicit = explicitAntigravitySessionsDir();
+  if (explicit) return explicit;
   const command = resolveAntigravityRuntime();
   if (command) return antigravityRuntimeStoreDir(command);
   const geminiDir =

@@ -55,7 +55,10 @@ reuses the CLI's saved login and its `antigravity-cli` store. YA finds `agy` on
 `PATH`; `ANTIGRAVITY_ACP_PATH` names an executable explicitly, and YA launches
 whatever it names as `agy acp`. An explicit path never falls back to another
 installation. YA launches the resolved target of an executable symlink. YA does
-not download, update or reconfigure the runtime.
+not download, update or reconfigure the runtime. `ANTIGRAVITY_SESSIONS_DIR`
+names the direct conversation store YA reads instead of the runtime's own; a
+direct launch uses that store's profile, and is refused when the directory is
+not a profile's `antigravity-cli/conversations`.
 
 On Windows, discovery looks for the native `agy.exe` on `PATH`. Direct and
 routed launches use the same executable and process-tree teardown. When Stop

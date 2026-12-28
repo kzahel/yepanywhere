@@ -13,6 +13,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { InstallService } from "../../../server/src/services/InstallService.js";
+import { isolatedProviderStores } from "./provider-store-environment.js";
 import { standaloneYaEnvironment } from "./standalone-environment.js";
 import { stopProviderHostRuntime } from "./provider-host-runtime.js";
 import { getE2EProfileDirectory, getE2ERunDirectory } from "./run-directory.js";
@@ -332,6 +333,7 @@ export async function startYaServerProcess(
       // A private fixture must not contend with the developer's live providers.
       HOME: profileDir,
       USERPROFILE: profileDir,
+      ...isolatedProviderStores(profileDir),
       // Ordinary fixtures exercise the production shell. Development-session
       // reload flags otherwise enable source watchers and obstruct phone controls.
       NO_BACKEND_RELOAD: "false",

@@ -169,6 +169,11 @@ export class InstallService {
     return this.state.createdAt;
   }
 
+  /**
+   * The families discovery may read now: every supported one while external
+   * discovery is on. `install.json` records only those launched through YA,
+   * which are all that is left when it is off.
+   */
   getCatalogFamilies(): ProviderCatalogFamily[] {
     if (!this.state) {
       throw new Error(

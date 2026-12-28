@@ -1,6 +1,7 @@
 import { ProjectMetadataService } from "../../src/metadata/ProjectMetadataService.js";
 import {
   appendFile,
+  chmod,
   mkdir,
   mkdtemp,
   realpath,
@@ -851,5 +852,75 @@ it.skipIf(process.platform === "win32")(
     );
     expect(foundByResolved?.path).toBe(linkDir);
     expect(foundByResolved?.resolvedPath).toBe(targetDir);
+  },
+);
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "finds Claude work while Codex is unreadable, and keeps what it knew of Codex",
+  async () => {
+    const world = await setup();
+    const added = join(root, "added");
+    const addedDir = join(world.projectsDir, claudeCwdProjectDirectory(added));
+    const addedId = id.replace(/^1/, "2");
+    await mkdir(added);
+    await mkdir(addedDir);
+    await writeFile(
+      join(addedDir, `${addedId}.jsonl`),
+      `${JSON.stringify({
+        type: "user",
+        uuid: addedId,
+        cwd: added,
+        timestamp: "2026-01-02T00:00:00.000Z",
+        message: { role: "user", content: "new" },
+      })}\n`,
+    );
+    // Unwatched, so the root is inspected before discovery as well.
+    world.observationEpoch(null);
+    const listed = async () => {
+      const view = await scanner.readRetainedProjects();
+      return {
+        error: view.refreshError,
+        projects: new Map(
+          view.projects.map((project) => [
+            project.path,
+            project.sessionCountsByProvider,
+          ]),
+        ),
+      };
+    };
+    const projects = new Map([
+      [world.path, { claude: 1, codex: 1 }],
+      [added, { claude: 1 }],
+    ]);
+    const rows = async () =>
+      (await collections.read()).rows
+        .map((row) => `${row.catalogFamily}:${row.sessionId}`)
+        .sort((left, right) => left.localeCompare(right));
+    const sessions = [`claude:${id}`, `claude:${addedId}`, `codex:${id}`];
+
+    await chmod(world.codexRoot, 0o000);
+    try {
+      scanner.invalidateCache();
+      collections.invalidate();
+      await scanner.refreshRetainedProjects();
+      await collections.refresh();
+      expect(await listed()).toEqual({
+        error: expect.stringContaining("EACCES"),
+        projects,
+      });
+      expect(await rows()).toEqual(sessions);
+      expect(collections.getState().refreshError).toMatch(/^codex: .*EACCES/);
+      // Remembered projects do not show what a reader may open now.
+      await expect(scanner.listSettledProjects()).rejects.toThrow(/EACCES/);
+    } finally {
+      await chmod(world.codexRoot, 0o755);
+    }
+
+    await scanner.refreshRetainedProjects();
+    await collections.refresh();
+    expect(await listed()).toEqual({ error: undefined, projects });
+    expect(await rows()).toEqual(sessions);
+    expect(collections.getState().refreshError).toBeUndefined();
+    expect((await scanner.listSettledProjects()).projects).toHaveLength(2);
   },
 );

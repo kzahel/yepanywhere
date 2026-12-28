@@ -481,8 +481,11 @@ export async function collectionCatalogAdapters(
   const fileFamilies = new Set(
     [...families].filter((family) => ["claude", "codex"].includes(family)),
   );
+  let codexError: Error | undefined;
   const projects = fileFamilies.size
-    ? await deps.scanner.listFileCatalogProjects()
+    ? await deps.scanner.listFileCatalogProjects((error) => {
+        codexError = error;
+      })
     : [];
   signal.throwIfAborted();
   const providerCatalog = await buildProviderProjectCatalog({ projects });
@@ -538,6 +541,18 @@ export async function collectionCatalogAdapters(
         }
       }
     }
+  }
+  // The projects of an unreadable Codex store are only remembered. Its store
+  // fails instead of being listed from them, or, unnamed, being emptied.
+  if (codexError && families.has("codex") && deps.codexSessionsDir) {
+    const error = codexError;
+    const storeKey = deps.codexSessionsDir;
+    stores.delete(JSON.stringify(["codex", storeKey]));
+    adapters.push({
+      catalogFamily: "codex",
+      storeKey,
+      scan: () => Promise.reject(error),
+    });
   }
   for (const { family, storeKey, sources } of stores.values()) {
     adapters.push({

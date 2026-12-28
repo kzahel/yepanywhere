@@ -12,6 +12,7 @@ import {
   antigravityRoutedHomeDir,
   antigravityRuntimeStoreDir,
   buildAntigravityRoutedLaunch,
+  explicitAntigravitySessionsDir,
   type AntigravityRuntime,
   type findAntigravityRuntime,
   pinAntigravityLaunchToScope,
@@ -101,7 +102,7 @@ async function prepareDirectLaunch(
   // acquiring ownership or launching ACP.
   const namespace = await resumableNamespace(
     options,
-    antigravityRuntimeStoreDir(command),
+    explicitAntigravitySessionsDir() ?? antigravityRuntimeStoreDir(command),
     held,
   );
   // Pin the concrete profile path passed to ACP to the verified physical
