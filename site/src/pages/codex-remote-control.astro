@@ -435,7 +435,14 @@ yepanywhere</code></pre>
     align-items: start;
     display: grid;
     gap: 48px;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .setup-grid > *,
+  .choice-grid > *,
+  .capability-grid > *,
+  .faq-grid > * {
+    min-width: 0;
   }
 
   .setup-copy {
@@ -465,6 +472,8 @@ yepanywhere</code></pre>
     background: var(--bg-primary);
     border: 1px solid var(--border);
     border-radius: 14px;
+    max-width: 100%;
+    min-width: 0;
     padding: 24px;
   }
 
@@ -487,6 +496,7 @@ yepanywhere</code></pre>
     border-radius: 9px;
     color: #e5e5e5;
     font-size: 13px;
+    max-width: 100%;
     overflow-x: auto;
     padding: 14px 16px;
   }

@@ -54,7 +54,7 @@ every connected device. It is Claude Code only.
 | Area | Claude Code Remote Control | Yep Anywhere |
 | --- | --- | --- |
 | Providers | Claude Code | Claude Code, Codex and Antigravity stable; Grok Build, pi and OpenCode experimental; read-only Copilot CLI history |
-| Clients | Claude iOS/Android apps, claude.ai/code | Any modern browser; Chrome Web Store extension; Android Open testing in supported regions; iOS internal TestFlight |
+| Clients | Claude iOS/Android apps, claude.ai/code | Any modern browser; Chrome Web Store extension; Android app on Google Play (177 countries and regions, excluding France); iOS internal TestFlight |
 | Start sessions remotely | Yes, in server mode | Yes |
 | Existing sessions | Sessions published from a running process; server mode can resume its own recent sessions | Discovers provider-native history, including sessions started in CLIs, IDEs and first-party apps, without publishing them first |
 | Concurrency | One per interactive process; server mode defaults to 32 | All sessions on each server, in one inbox |

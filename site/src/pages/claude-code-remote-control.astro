@@ -67,13 +67,13 @@ const claudeRows = tableRowLabels.map((label) => {
   <hr class="history-divider" />
 
   <h2>Original launch post (February 24, 2026 — historical)</h2>
-  <p class="history-note"><em>The text below is preserved from the day Anthropic launched Remote Control in February 2026. Specific feature limitations mentioned below reflect the initial launch preview and are superseded by the {comparisonCheckedOn} table above.</em></p>
+  <p class="history-note"><em>The narrative below is preserved from the day Anthropic launched Remote Control in February 2026; its original launch-day comparison table was removed because it is superseded by the {comparisonCheckedOn} table above.</em></p>
 
   <p>Anthropic just <a href="https://x.com/noahzweben/status/2026371260805271615">announced Remote Control</a> &mdash; a new Claude Code feature that lets you continue terminal sessions from your phone. We're thrilled. This is exactly the workflow we've been building for, and having Anthropic validate it with a first-party feature is a good sign for the category.</p>
 
   <p>If you like what Remote Control offers and want to take it further, <a href="https://yepanywhere.com">try Yep Anywhere</a>.</p>
 
-  <h3>What Remote Control did at launch</h3>
+  <h3>What Remote Control does</h3>
   <p>Run <code>claude remote-control</code> or type <code>/rc</code> in an existing session. Claude Code opens an outbound connection to Anthropic's servers. Open the session URL or scan a QR code on your phone &mdash; in a browser or the Claude iOS/Android app &mdash; and you're connected.</p>
 
   <p>You can also enable it globally via <code>/config</code> so every session is remotely accessible without opting in.</p>
@@ -81,27 +81,31 @@ const claudeRows = tableRowLabels.map((label) => {
   <p>It's simple and well-designed. The session runs locally, your files stay on your machine, and the mobile interface lets you send messages and see responses.</p>
 
   <h3>What Yep Anywhere adds</h3>
-  <p><strong>Multi-provider workspace.</strong> Remote Control is Claude Code only. Yep Anywhere runs Claude Code, Codex, and Antigravity (plus experimental Grok Build, pi, and OpenCode) in one browser workspace and inbox.</p>
+  <p>Remote Control is a remote chat window into a single CLI session. Yep Anywhere is a supervisor that manages multiple agent processes:</p>
 
-  <p><strong>Automatic history discovery.</strong> Every Claude Code and Codex session on your host—whether started in a terminal, VS Code, or a first-party desktop app—appears automatically without publishing or importing it first.</p>
+  <p><strong>Multi-session dashboard.</strong> Remote Control supports one remote session per CLI instance. To monitor three projects, you need three terminals. Yep Anywhere shows all your sessions &mdash; across projects and providers &mdash; in a single dashboard. Star the ones you care about, archive the rest.</p>
+
+  <p><strong>Start new sessions from your phone.</strong> Remote Control connects to sessions already running in a terminal. Yep Anywhere lets you create and launch new sessions on your dev machine from your phone.</p>
 
   <p><strong>Server-owned processes.</strong> Yep Anywhere's server manages agent processes &mdash; close your browser, close your laptop, the agents keep running. Reconnect whenever.</p>
 
-  <p><strong>Self-hosted and end-to-end encrypted.</strong> Remote Control routes through Anthropic's API servers, where transcripts are stored while connected. Yep Anywhere runs your own server with an optional relay &mdash; Remote Access messages are end-to-end encrypted with SRP-6a and NaCl, so the relay sees only ciphertext. Opt-in public shares use a separate path that the relay operator can read. Or skip the relay entirely and connect over Tailscale or LAN.</p>
+  <p><strong>Multiple providers.</strong> Remote Control is Claude Code only. Yep Anywhere also supports Codex CLI in the same interface.</p>
 
-  <p><strong>Works with API keys too.</strong> Claude Code Remote Control requires a supported Claude subscription plan and does not work with API keys. Yep Anywhere works with Claude subscriptions, API keys, or optional Agent Auth Router account pools.</p>
+  <p><strong>Self-hosted and encrypted.</strong> Remote Control routes through Anthropic's API servers. Yep Anywhere runs your own server with an optional relay &mdash; Remote Access messages are end-to-end encrypted with NaCl, so the relay sees only ciphertext. Opt-in public shares use a separate path that the relay operator can read. Or skip the relay entirely and connect over Tailscale or LAN.</p>
+
+  <p><strong>Works with API keys too.</strong> Remote Control requires a Pro or Max plan. Yep Anywhere works with Pro, Max, or API keys.</p>
 
   <h3>Where Remote Control wins</h3>
   <p><strong>Zero setup.</strong> If you already use Claude Code and have the Claude mobile app, it's one command. No server to install.</p>
 
-  <p><strong>Native apps and first-party sync.</strong> The Claude iOS and Android apps are already on millions of phones, and Anthropic keeps conversation, subagent, and workflow progress synced across terminal, web, and mobile.</p>
+  <p><strong>Native app.</strong> The Claude iOS/Android app is already on millions of phones.</p>
 
   <p><strong>Anthropic-backed.</strong> It'll keep improving and it'll always be compatible with the latest Claude Code features.</p>
 
   <h3>Our take</h3>
   <p>We genuinely welcome this. The hardest part of building Yep Anywhere has been explaining why you'd want to supervise coding agents from your phone. Anthropic's own PM is now <a href="https://x.com/noahzweben/status/2026371260805271615">making that case</a> &mdash; "take a walk, see the sun, walk your dog without losing your flow." That's our pitch, word for word.</p>
 
-  <p>Remote Control is a great starting point. If you try it and find yourself wanting multi-provider oversight, Fleet Inbox across machines, end-to-end encrypted self-hosted remote access, or cross-provider agent coordination &mdash; that's what we built.</p>
+  <p>Remote Control is a great starting point. If you try it and find yourself wanting multi-session oversight, push notifications, or always-on agent processes &mdash; that's what we built.</p>
 
   <p><a href="/compare" class="cta-link">See the full comparison table →</a></p>
 </ArticleLayout>

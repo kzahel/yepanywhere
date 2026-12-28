@@ -116,6 +116,8 @@ is allowed to make those changes.
 
 ## Give an idle session a new task
 
+*Ships in upcoming 0.15.2 / source.*
+
 Put the command on its own first line and your prompt below it.
 
 ```text

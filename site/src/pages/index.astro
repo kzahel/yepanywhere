@@ -44,12 +44,12 @@ const faqItems = [
   {
     question: "What does Yep Anywhere add?",
     answer:
-      "Claude Code Remote Control and Codex Remote Control in ChatGPT are useful first-party options. Yep Anywhere puts Claude Code, Codex, Antigravity, and other agents together in one complete browser workspace across all your connected hosts, with Fleet Inbox, Project Boss coordination, and the Android app on Google Play. You are not limited to one provider or a phone app.",
+      "Claude Code Remote Control and Codex Remote Control in ChatGPT are useful first-party options. Yep Anywhere puts Claude Code, Codex, Antigravity, and other agents together in one complete browser workspace across all your connected hosts, with the Android app on Google Play—plus Fleet Inbox and Project Boss coordination coming in 0.15.2 (available from source). You are not limited to one provider or a phone app.",
   },
   {
     question: "Can agents work together across providers?",
     answer:
-      "Yes. With Server Connections and the opt-in, alpha HTTP v0 Agent API, an authorized agent can start, message, approve, attach files to, and follow sessions across Claude Code, Codex, Antigravity, and paired servers. A Project Boss session can track workers across projects and tell you when something needs your input. Agent discovery and agent session commands are separate default-off settings, and Codex sessions receive API access only in Bypass permissions mode.",
+      "Yes. With Server Connections and the opt-in, alpha HTTP v0 Agent API, an authorized agent can start, message, approve, attach files to, and follow sessions across Claude Code, Codex, Antigravity, and paired servers. A Project Boss session (coming in 0.15.2; available from source) can track workers across projects and tell you when something needs your input. Agent discovery and agent session commands are separate default-off settings, and Codex sessions receive API access only in Bypass permissions mode.",
   },
   {
     question: "Which coding agents work?",
@@ -107,7 +107,7 @@ const faqJsonLd = JSON.stringify({
 
 <BaseLayout
   title="Yep Anywhere — All your coding agents on every device"
-  description="Run Claude Code, Codex, and Antigravity on your own machines. Supervise every paired server in Fleet Inbox, coordinate multi-provider workers with Project Boss, and connect from any browser or the Android app on Google Play."
+  description="Run Claude Code, Codex, and Antigravity on your own machines from any browser or the Android app on Google Play, with Fleet Inbox and Project Boss coming in 0.15.2 (available from source)."
 >
   <script type="application/ld+json" set:html={softwareJsonLd} is:inline />
   <script type="application/ld+json" set:html={faqJsonLd} is:inline />
@@ -116,7 +116,7 @@ const faqJsonLd = JSON.stringify({
   <div class="announcement">
     <div class="site-container announcement-content">
       <span>New</span>
-      <p>Android app live on Google Play, plus Fleet Inbox and Project Boss across paired servers.</p>
+      <p>Android app live on Google Play — plus Fleet Inbox and Project Boss (coming in 0.15.2; available from source).</p>
       <a href="/download">Get the apps <span aria-hidden="true">→</span></a>
     </div>
   </div>
@@ -126,7 +126,7 @@ const faqJsonLd = JSON.stringify({
       <div class="site-container hero-copy">
         <p class="eyebrow">The full agent workspace, everywhere</p>
         <h1>All your agents.<br><span>Every device.</span></h1>
-        <p class="lede">Run Claude Code, Codex, and Antigravity on your own machines. Supervise every session from any modern browser or the Android app on Google Play, watch every paired server in one Fleet Inbox, and let one agent coordinate the rest.</p>
+        <p class="lede">Run Claude Code, Codex, and Antigravity on your own machines. Supervise every session from any modern browser or the Android app on Google Play—and with 0.15.2 / source, watch every paired server in Fleet Inbox and let one agent coordinate the rest.</p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="/docs/getting-started">Get started</a>
           <a class="btn btn-secondary" href="/demo/">Try interactive demo</a>
@@ -208,6 +208,7 @@ const faqJsonLd = JSON.stringify({
             <article class:list={["feature-card", { spotlight: index === 0 }]}>
               <h3>{feature.title}</h3>
               <p>{feature.summary}</p>
+              {feature.availability && <p class="card-availability">{feature.availability}</p>}
               <a href={feature.docsPath}>Read the guide <span aria-hidden="true">→</span></a>
             </article>
           ))}
@@ -222,34 +223,34 @@ const faqJsonLd = JSON.stringify({
         <header class="section-heading centered">
           <p class="eyebrow">Opt in when you need more</p>
           <h2>Beyond one host and one account.</h2>
-          <p>Pair servers into one Fleet Inbox, let a Project Boss coordinate workers across Claude Code, Codex, and Antigravity, pool provider accounts with Agent Auth Router, and let agents see a screen.</p>
+          <p>Pair servers into one Fleet Inbox, let a Project Boss coordinate workers across Claude Code, Codex, and Antigravity (coming in 0.15.2; available from source), pool provider accounts with Agent Auth Router, and let agents see a screen.</p>
         </header>
 
         <div class="showcase-stack">
           <div class="showcase-row">
             <div class="showcase-copy">
-              <p class="eyebrow">Fleet Inbox</p>
+              <p class="eyebrow">Fleet Inbox · 0.15.2 / source</p>
               <h3>One inbox for every paired server.</h3>
-              <p>See live host load, attention counts, and active sessions across every machine you pair. Allow or deny tool approvals inline without leaving the list—on desktop or from your phone.</p>
+              <p>See live host load, attention counts, and active sessions across every machine you pair. Allow or deny tool approvals inline without leaving the list—on desktop or from your phone. Coming in 0.15.2 (available from source today).</p>
               <a class="text-link" href="/docs/multi-server-and-agent-api">Read the multi-server guide <span aria-hidden="true">→</span></a>
             </div>
-            <div class="showcase-media fleet-media">
-              <figure class="workflow-shot">
-                <img src="/screenshots/desktop-fleet-inbox.png" width="1280" height="800" loading="lazy" alt="Fleet Inbox grouping coding agent sessions from three servers, with approvals to allow or deny inline">
-                <figcaption>One inbox for every machine: approve work on any paired server.</figcaption>
-              </figure>
-              <figure class="phone-inset">
-                <div class="phone-bezel" aria-hidden="true"><span class="phone-speaker"></span></div>
-                <img src="/screenshots/mobile-fleet-inbox.png" width="390" height="844" loading="lazy" alt="Fleet Inbox on a phone with approvals from several servers">
-              </figure>
-            </div>
+            <figure class="workflow-shot fleet-shot">
+              <div class="fleet-stage">
+                <img class="fleet-desktop-img" src="/screenshots/desktop-fleet-inbox.png" width="1280" height="800" loading="lazy" alt="Fleet Inbox grouping coding agent sessions from three servers, with approvals to allow or deny inline">
+                <div class="phone-inset">
+                  <div class="phone-bezel" aria-hidden="true"><span class="phone-speaker"></span></div>
+                  <img src="/screenshots/mobile-fleet-inbox.png" width="390" height="844" loading="lazy" alt="Fleet Inbox on a phone with approvals from several servers">
+                </div>
+              </div>
+              <figcaption>One inbox for every machine: approve work on any paired server.</figcaption>
+            </figure>
           </div>
 
           <div class="showcase-row reverse">
             <div class="showcase-copy">
               <p class="eyebrow">Project Boss &amp; HTTP v0 Agent API</p>
               <h3>One agent supervises the rest.</h3>
-              <p>Promote any session to Project Boss, or let authorized agents launch, message, approve, and follow workers across Claude Code, Codex, Antigravity, and paired servers through the opt-in, alpha HTTP v0 API.</p>
+              <p>Promote any session to Project Boss (coming in 0.15.2; available from source), or let authorized agents launch, message, approve, and follow workers across Claude Code, Codex, Antigravity, and paired servers through the opt-in, alpha HTTP v0 API.</p>
               <a class="text-link" href="/docs/project-boss">Read the Project Boss guide <span aria-hidden="true">→</span></a>
             </div>
             <figure class="workflow-shot">
@@ -264,6 +265,9 @@ const faqJsonLd = JSON.stringify({
             <article>
               <h3>{feature.title}</h3>
               <p>{feature.summary}</p>
+              {feature.availability && feature.availability.includes("0.15.2") && (
+                <p class="card-availability">{feature.availability}</p>
+              )}
               <a href={feature.docsPath}>Read the guide <span aria-hidden="true">→</span></a>
             </article>
           ))}
@@ -731,21 +735,30 @@ const faqJsonLd = JSON.stringify({
 
   .feature-card {
     background: var(--bg-primary);
+    display: flex;
+    flex-direction: column;
     min-height: 286px;
     padding: 30px;
-    position: relative;
   }
 
   .feature-card.spotlight {
     grid-column: span 2;
   }
 
+  .card-availability {
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.5;
+    margin-top: 12px;
+    opacity: 0.9;
+  }
+
   .feature-card a {
-    bottom: 28px;
     color: var(--text-primary);
     font-size: 13px;
     font-weight: 650;
-    position: absolute;
+    margin-top: auto;
+    padding-top: 20px;
     text-decoration: none;
   }
 
@@ -802,22 +815,21 @@ const faqJsonLd = JSON.stringify({
     margin: 16px 0 22px;
   }
 
-  .fleet-media {
-    padding-bottom: 24px;
-    padding-right: 28px;
+  .fleet-stage {
+    overflow: hidden;
     position: relative;
   }
 
   .phone-inset {
     background: #0a0a0a;
     border: 4px solid #0a0a0a;
-    border-radius: 24px;
-    bottom: 0;
-    box-shadow: 0 22px 60px #000b;
+    border-radius: 22px;
+    bottom: 12px;
+    box-shadow: 0 18px 48px #000b;
     overflow: hidden;
     position: absolute;
-    right: 0;
-    width: min(176px, 26%);
+    right: 12px;
+    width: min(156px, 24%);
   }
 
   .phone-inset img {
@@ -1197,14 +1209,12 @@ const faqJsonLd = JSON.stringify({
       order: 0;
     }
 
-    .fleet-media {
-      padding-bottom: 18px;
-      padding-right: 14px;
-    }
-
     .phone-inset {
-      border-radius: 18px;
-      width: 112px;
+      border-radius: 14px;
+      border-width: 3px;
+      bottom: 8px;
+      right: 8px;
+      width: 76px;
     }
 
     .promise-grid,
@@ -1222,10 +1232,10 @@ const faqJsonLd = JSON.stringify({
     }
 
     .feature-card {
-      min-height: 260px;
+      min-height: 220px;
     }
 
-    .workflow-shot {
+    .workflow-grid .workflow-shot {
       order: -1;
     }
 

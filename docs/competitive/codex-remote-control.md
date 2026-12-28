@@ -67,7 +67,7 @@ hosts, and that Linux use is possible but not listed as supported.
 | --- | --- | --- |
 | Providers | Codex | Claude Code, Codex and Antigravity stable; Grok Build, pi and OpenCode experimental; read-only Copilot CLI history |
 | Hosts | ChatGPT desktop app on macOS or Windows; SSH hosts it manages; a CLI daemon with no stated OS support | Server on macOS, Windows or Linux, headless or not; signed desktop beta on macOS and Windows |
-| Controllers | ChatGPT iOS/Android apps; another Mac or Windows desktop where rolled out | Any modern browser; Chrome Web Store extension; Android Open testing; iOS internal TestFlight |
+| Controllers | ChatGPT iOS/Android apps; another Mac or Windows desktop where rolled out | Any modern browser; Chrome Web Store extension; Android app on Google Play (177 countries and regions, excluding France); iOS internal TestFlight |
 | Existing sessions | Continue chats in projects on the host | Discovers Codex history on the host, including sessions started in the CLI, VS Code and the desktop app |
 | Remote transport | OpenAI relay between authorized ChatGPT devices; encryption not described | Direct LAN/Tailscale, or SRP-6a + NaCl end-to-end encrypted relay; relay is self-hostable |
 | Account | Codex access in a ChatGPT workspace | No YA account; Codex uses its own ChatGPT sign-in or API key |

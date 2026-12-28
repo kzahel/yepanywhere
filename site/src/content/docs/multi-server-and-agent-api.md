@@ -219,57 +219,7 @@ and more). On `main` (upcoming 0.15.2), new eligible agents are pointed at the
 CLI automatically when discovery is enabled. It uses the same environment
 variables and never guesses a port.
 
-## Schedules
-
-*Alpha · ships in upcoming 0.15.2 / source.*
-
-Schedules run user-requested one-shot (`once`) or recurring (`cron`) work on
-the target server, either starting a new session or sending a prompt to an
-already running session.
-
-**There is no Schedules web UI and no event triggers.** Schedules are created,
-inspected, paused, resumed, run manually, and deleted solely through the HTTP
-v0 API and the `ya-v0 schedule` CLI:
-
-```sh
-ya-v0 schedule create <<'EOF'
-{
-  "name": "Morning dependency check",
-  "reason": "User asked to check outdated dependencies every weekday morning",
-  "when": {
-    "kind": "cron",
-    "expression": "0 9 * * 1-5",
-    "timeZone": "America/Los_Angeles"
-  },
-  "target": {
-    "kind": "new_session",
-    "projectId": "<projectId>",
-    "prompt": "Check for outdated dependencies and summarize any security advisories."
-  }
-}
-EOF
-
-ya-v0 schedules
-ya-v0 schedule runs <scheduleId> --limit 10
-```
-
-Key boundaries:
-
-- **Authority.** Requires both **Agent session commands** and the
-  `agentApiSchedulingEnabled` server setting (defaults to `true`, so it takes
-  effect once session commands are on; can be toggled independently via
-  `/api/settings`).
-- **Cadence and limits.** IANA time zone aware, at least 5 minutes between
-  runs, and at most 50 active schedules per server.
-- **Missed and overlapping runs.** Missed ticks while offline or paused are
-  recorded as `missed` and never backfilled. A tick while the previous run is
-  still pending or busy is recorded as `skipped_overlap`.
-- **Existing sessions.** An `existing_session` target must already have a live
-  process; a schedule never resumes a stopped session.
-- **Worktrees.** Schedules do not accept `worktreePath`.
-
-For queue-based follow-ups that wait for a project to go quiet instead of a
-clock, see [Project Queue](/docs/project-queue).
+### Working with `ya-v0`
 
 With session management access, use `ya-v0 new --title "Parser tests"`
 when starting a worker, or `ya-v0 title ID "Parser tests"` to rename one.
@@ -314,6 +264,59 @@ different account, or a new pin to the caller's explicitly chosen account; it
 never shares the caller's allocation. Creating a session for another provider
 requires choosing that provider's pool, account, or direct login explicitly.
 Sessions created on a paired server use that server's own routing selection.
+
+## Schedules
+
+*Alpha · ships in upcoming 0.15.2 / source.*
+
+Schedules run user-requested one-shot (`once`) or recurring (`cron`) work on
+the target server, either starting a new session or sending a prompt to an
+already running session.
+
+**There is no Schedules web UI and no event triggers.** Schedules are created,
+inspected, paused, resumed, run manually, and deleted solely through the HTTP
+v0 API and the `ya-v0 schedule` CLI:
+
+```sh
+ya-v0 schedule create <<'EOF'
+{
+  "name": "Morning dependency check",
+  "reason": "User asked to check outdated dependencies every weekday morning",
+  "when": {
+    "kind": "cron",
+    "expression": "0 9 * * 1-5",
+    "timezone": "America/Los_Angeles"
+  },
+  "target": {
+    "kind": "new_session",
+    "projectId": "<projectId>",
+    "provider": "claude",
+    "prompt": "Check for outdated dependencies and summarize any security advisories."
+  }
+}
+EOF
+
+ya-v0 schedules
+ya-v0 schedule runs <scheduleId> --limit 10
+```
+
+Key boundaries:
+
+- **Authority.** Requires both **Agent session commands** and the
+  `agentApiSchedulingEnabled` server setting (defaults to `true`, so it takes
+  effect once session commands are on; can be toggled independently via
+  `/api/settings`).
+- **Cadence and limits.** IANA time zone aware, at least 5 minutes between
+  runs, and at most 50 active schedules per server.
+- **Missed and overlapping runs.** Missed ticks while offline or paused are
+  recorded as `missed` and never backfilled. A tick while the previous run is
+  still pending or busy is recorded as `skipped_overlap`.
+- **Existing sessions.** An `existing_session` target must already have a live
+  process; a schedule never resumes a stopped session.
+- **Worktrees.** Schedules do not accept `worktreePath`.
+
+For queue-based follow-ups that wait for a project to go quiet instead of a
+clock, see [Project Queue](/docs/project-queue).
 
 ## Limits
 

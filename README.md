@@ -66,22 +66,23 @@ Node.js installation.
   projects, and let authorized agents start, resume, message, approve, schedule,
   and follow sessions across providers and machines via the opt-in, alpha
   [HTTP v0 Agent API](https://yepanywhere.com/docs/multi-server-and-agent-api)
-  (`ya-v0`). *(Fleet Inbox, Project Boss, and API/CLI Schedules ship in upcoming
-  0.15.2 / source; npm `latest` is 0.15.1.)*
-- **Keep many agents organized** — Triage by attention tier, attach up to 16
-  session labels, hide noisy workers with Inbox visibility (`active-only` or
-  `attention-only`), nest child sessions in Grouped Inbox, run bulk actions
-  with Undo, steer active work, queue follow-ups or wait for a quiet repo with
-  Project Queue, ask `/btw` side questions, rewind Claude sessions in place,
-  search older sessions, catch up with recaps, and fork or clone conversations.
+  (`ya-v0`). *(Fleet Inbox, Project Boss, v0 `resume`, and API/CLI Schedules
+  ship in upcoming 0.15.2 / source; npm `latest` is 0.15.1.)*
+- **Keep many agents organized** — Triage by attention tier, steer active
+  work, queue follow-ups or wait for a quiet repo with Project Queue, ask `/btw`
+  side questions, rewind Claude sessions in place, search older sessions, catch
+  up with recaps, and fork or clone conversations—plus session labels (up to 16
+  per session), Inbox visibility (`active-only` or `attention-only`), Grouped
+  Inbox, and bulk actions with Undo *(upcoming 0.15.2 / source)*.
 - **See the whole session** — Follow the complete conversation, tool calls, and
   available thinking, or use Conversation view when you only need the result.
 - **Work comfortably from a phone** — Approve tools, answer questions, upload
   files and photos, dictate with browser, hosted, or local speech models, and
   receive Web Push or native Android push notifications.
 - **Review and ship** — Browse files, diffs, and blame; switch between linked
-  Git worktrees you create; send line-comment reviews to an agent; explicitly
-  check remotes, fast-forward pull, or push.
+  Git worktrees you create *(upcoming 0.15.2 / source; Yep Anywhere does not
+  create or remove worktrees)*; send line-comment reviews to an agent;
+  explicitly check remotes, fast-forward pull, or push.
 - **Pool provider accounts** — Connect one or more optional, open-source
   [Agent Auth Routers](https://github.com/kzahel/agent-auth-router) to pool
   Claude, Codex, and Antigravity accounts, compare quota on `/routers`, and
@@ -90,7 +91,8 @@ Node.js installation.
   Antigravity switching ship in upcoming 0.15.2 / source)*.
 - **Preview and share safely** — Run agent-built HTML in an isolated,
   credential-free viewer, and publish deliberate read-only live or frozen
-  session links (with chosen workers/subagents) or file links you can revoke.
+  session links (including chosen workers and subagents in upcoming 0.15.2 /
+  source) or file links you can revoke.
 - **Let agents and you see a screen** — Offer the separately installed,
   signature-verified Machine Control app to eligible agents, and stream Android
   devices, emulators, and iOS Simulators to your browser with touch control.
