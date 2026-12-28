@@ -351,6 +351,8 @@ export function createApp(options: AppOptions): AppResult {
       desktopAuthToken: options.desktopAuthToken,
       desktopBootstrapService: options.desktopBootstrapService,
       agentServerTokens,
+      isRemoteAccessEnabled: () =>
+        options.remoteAccessService?.isEnabled() ?? false,
     });
     app.use("/v0/*", apiAuth);
     app.use("/api/*", apiAuth);

@@ -1014,12 +1014,24 @@ export async function handleMessage(
 
   // Handle SRP messages first (always plaintext)
   if (isSrpSessionResumeInit(parsed)) {
-    await handleSrpResumeInit(ws, connState, parsed, remoteSessionService);
+    await handleSrpResumeInit(
+      ws,
+      connState,
+      parsed,
+      remoteSessionService,
+      remoteAccessService,
+    );
     return;
   }
 
   if (isSrpSessionResume(parsed)) {
-    await handleSrpResume(ws, connState, parsed, remoteSessionService);
+    await handleSrpResume(
+      ws,
+      connState,
+      parsed,
+      remoteSessionService,
+      remoteAccessService,
+    );
     return;
   }
 

@@ -5,6 +5,7 @@ import type { WebSocket as RawWebSocket } from "ws";
 import { DIRECT_LOGIN_VARIABLE } from "../auth/principal.js";
 import type { DeviceBridgeService } from "../device/DeviceBridgeService.js";
 import { isAllowedOrigin } from "../middleware/allowed-hosts.js";
+import { WS_REQUIRES_SRP_VARIABLE } from "../middleware/internal-auth.js";
 import type { ProjectGlossarySubscriptionManager } from "../projects/projectGlossarySubscriptionManager.js";
 import type { ProjectWorktreeSubscriptionManager } from "../projects/projectWorktreeSubscriptionManager.js";
 import type {
@@ -23,6 +24,7 @@ import type { Supervisor } from "../supervisor/Supervisor.js";
 import type { AttachmentStagingService } from "../uploads/AttachmentStagingService.js";
 import type { UploadManager } from "../uploads/manager.js";
 import type { EventBus, FocusedSessionWatchManager } from "../watcher/index.js";
+import type { RelayConnectionRegistry } from "./relay-connection-registry.js";
 import {
   deriveWsConnectionPolicy,
   isPolicyTrustedWithoutSrp,
@@ -110,6 +112,8 @@ export interface AcceptRelayConnectionDeps {
   remoteAccessService: RemoteAccessService;
   /** Remote session service for session persistence */
   remoteSessionService: RemoteSessionService;
+  /** Where accepted sockets are listed, for closing them together. */
+  relayConnections?: RelayConnectionRegistry;
   /** Registered-client continuity and security audit service. */
   securityClientService?: SecurityClientService;
   /** Durable patient queue state included in session snapshots. */
@@ -334,6 +338,7 @@ export function createWsRelayRoutes(
             peerAddress,
             requestHostname,
           ),
+          forceSrp: c.get(WS_REQUIRES_SRP_VARIABLE) === true,
         });
         connState.connectionPolicy = connectionPolicy;
         // Auto-authenticate for:
@@ -426,6 +431,7 @@ export function createAcceptRelayConnection(
     attachmentStagingService,
     remoteAccessService,
     remoteSessionService,
+    relayConnections,
     securityClientService,
     sessionQueuePersistenceService,
     connectedBrowsers,
@@ -474,6 +480,12 @@ export function createAcceptRelayConnection(
     firstMessage: Buffer,
     firstMessageIsBinary: boolean,
   ): void => {
+    // A socket claimed just before the relay was turned off still arrives.
+    if (!remoteAccessService.getActiveRelayConfig()) {
+      rawWs.on("error", () => {});
+      rawWs.close(4001, "Relay disabled");
+      return;
+    }
     console.log("[WS Relay] Accepting relay connection");
 
     // Socket-owned subscriptions, uploads and device sessions are released on close.
@@ -494,6 +506,9 @@ export function createAcceptRelayConnection(
 
     const wsAdapter = createWSAdapter(rawWs, connState);
     const send = createSendFn(wsAdapter, connState);
+    const untrack = relayConnections?.track(connState.connectionId, () =>
+      wsAdapter.close(4001, "Relay disabled"),
+    );
 
     // Note: ws library provides (data, isBinary) - isBinary tells us the frame type
     rawWs.on("message", (data: Buffer, isBinary: boolean) => {
@@ -524,6 +539,7 @@ export function createAcceptRelayConnection(
     }, 30_000);
 
     rawWs.on("close", () => {
+      untrack?.();
       clearInterval(pingInterval);
       securityClientService?.disconnect(connState.connectionId);
       cleanupConnectionState(connState);

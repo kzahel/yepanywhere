@@ -38,6 +38,7 @@ import {
   SETUP_AUTH_PASSWORD,
   takePassword,
 } from "./cli-passwords.js";
+import { takeRelayOption } from "./cli-relay-option.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -100,16 +101,20 @@ SETUP OPTIONS (for headless installation):
                         and shell history. A trailing newline is dropped.
                         Bare --setup-auth reads YEP_AUTH_PASSWORD instead.
 
-  --setup-remote-access --username <name> --password <pass> [--relay <url>]
+  --setup-remote-access --username <name> --password <pass> [--relay <url> | --no-relay]
                         Set up remote access with SRP authentication.
                         Registers with the relay to verify username availability.
-                        Exits with error if username is taken.
-                        --username: Relay username (3-32 chars, lowercase alphanumeric + hyphens)
+                        Exits with error if username is taken, leaving any
+                        existing setup unchanged. Restart a running server
+                        afterwards.
+                        --username: Login and relay username (3-32 chars, lowercase alphanumeric + hyphens)
                         --password: SRP password (min 8 characters); also
                         --password=<pass>, --password-file <path|->, or a
                         bare --password reading YEP_REMOTE_ACCESS_PASSWORD,
                         as for --setup-auth
                         --relay: Relay URL (default: wss://relay.yepanywhere.com/ws)
+                        --no-relay: Contact no relay; clients connect
+                        directly to this server's /api/ws
 
 ENVIRONMENT VARIABLES:
   PORT                          Server port (default: 3400)
@@ -184,6 +189,9 @@ EXAMPLES:
 
   # Headless setup: remote access with custom relay
   yepanywhere --setup-remote-access --username myserver --password "secretpass123" --relay wss://my-relay.example.com/ws
+
+  # Headless setup: remote access over direct connections only
+  yepanywhere --setup-remote-access --username myserver --password "secretpass123" --no-relay
 
 DOCUMENTATION:
   For full documentation, see: https://github.com/kzahel/yepanywhere
@@ -318,10 +326,15 @@ const remotePassword = takeCliPassword(REMOTE_ACCESS_PASSWORD);
 const setupRemoteIndex = args.indexOf("--setup-remote-access");
 let setupRemoteAccess = false;
 let remoteUsername: string | undefined;
-let remoteRelay: string | undefined;
 
 if (setupRemoteIndex === -1 && remotePassword !== undefined) {
   console.error("Error: --password is only used with --setup-remote-access");
+  process.exit(1);
+}
+
+const relayOption = takeRelayOption(args, setupRemoteIndex !== -1);
+if ("error" in relayOption) {
+  console.error(`Error: ${relayOption.error}`);
   process.exit(1);
 }
 
@@ -339,18 +352,6 @@ if (setupRemoteIndex !== -1) {
     }
     remoteUsername = usernameValue;
     args.splice(usernameIndex, 2);
-  }
-
-  // Parse --relay (optional)
-  const relayIndex = args.indexOf("--relay");
-  if (relayIndex !== -1) {
-    const relayValue = args[relayIndex + 1];
-    if (!relayValue || relayValue.startsWith("-")) {
-      console.error("Error: --relay requires a URL value");
-      process.exit(1);
-    }
-    remoteRelay = relayValue;
-    args.splice(relayIndex, 2);
   }
 
   // Validate required options
@@ -386,7 +387,7 @@ if (setupAuthPassword || setupRemoteAccess) {
     setupRemoteAccess,
     remoteUsername,
     remotePassword,
-    remoteRelay,
+    relayOption,
   );
 } else {
   // Only check for Claude CLI when starting the server (not for setup commands)
@@ -400,7 +401,7 @@ async function runSetup(
   remoteAccess: boolean,
   username: string | undefined,
   password: string | undefined,
-  relay: string | undefined,
+  relay: { noRelay: boolean; relayUrl: string | undefined },
 ): Promise<never> {
   try {
     const { setupAuth, setupRemoteAccess } = await import("./cli-setup.js");
@@ -410,7 +411,7 @@ async function runSetup(
     }
 
     if (remoteAccess && username && password) {
-      await setupRemoteAccess({ username, password, relayUrl: relay });
+      await setupRemoteAccess({ username, password, ...relay });
     }
 
     process.exit(0);

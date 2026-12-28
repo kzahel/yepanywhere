@@ -6,3 +6,10 @@
  * Using a Symbol ensures this cannot be forged by external HTTP clients.
  */
 export const WS_INTERNAL_AUTHENTICATED = Symbol("ws-internal-authenticated");
+
+/**
+ * Context variable set on a WebSocket upgrade that carried no accepted login
+ * and was admitted only so its socket can log in over SRP. That socket gets
+ * no other trust, whatever its peer address or a later settings change.
+ */
+export const WS_REQUIRES_SRP_VARIABLE = "wsRequiresSrp";

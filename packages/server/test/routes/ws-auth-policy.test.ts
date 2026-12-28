@@ -19,6 +19,19 @@ describe("WebSocket Auth Policy", () => {
     expect(policy).toBe("srp_required");
   });
 
+  it("requires SRP on an SRP-only upgrade whatever changed since", () => {
+    // Remote Access disabled before the socket opened, on loopback.
+    const policy = deriveWsConnectionPolicy({
+      remoteAccessEnabled: false,
+      hasSessionCookieAuth: true,
+      isRelayConnection: false,
+      isLoopbackConnection: true,
+      forceSrp: true,
+    });
+
+    expect(policy).toBe("srp_required");
+  });
+
   it("returns local_unrestricted when remote access is disabled", () => {
     const policy = deriveWsConnectionPolicy({
       remoteAccessEnabled: false,

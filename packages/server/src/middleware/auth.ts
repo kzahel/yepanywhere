@@ -13,10 +13,14 @@
  * If the user has also set up password auth, cookie sessions still work too.
  * Relay-internal (SRP) requests are always allowed. The token prevents
  * unauthenticated access when no other auth is configured.
+ *
+ * While Remote Access is enabled, an upgrade of the application WebSocket
+ * without any of these is admitted to an SRP login and nothing else, as it
+ * already is over the relay.
  */
 
 import * as crypto from "node:crypto";
-import type { MiddlewareHandler } from "hono";
+import type { MiddlewareHandler, Next } from "hono";
 import { getCookie } from "hono/cookie";
 import {
   type AgentServerTokens,
@@ -28,7 +32,10 @@ import {
   DESKTOP_SESSION_COOKIE_NAME,
   type DesktopBootstrapService,
 } from "../desktop/DesktopBootstrapService.js";
-import { WS_INTERNAL_AUTHENTICATED } from "./internal-auth.js";
+import {
+  WS_INTERNAL_AUTHENTICATED,
+  WS_REQUIRES_SRP_VARIABLE,
+} from "./internal-auth.js";
 
 export interface AuthMiddlewareOptions {
   authService: AuthService;
@@ -40,6 +47,8 @@ export interface AuthMiddlewareOptions {
   desktopBootstrapService?: DesktopBootstrapService;
   /** Launch-scoped bearer tokens held by unsandboxed superuser sessions. */
   agentServerTokens?: AgentServerTokens;
+  /** Whether Remote Access accepts SRP logins now. */
+  isRemoteAccessEnabled?: () => boolean;
 }
 
 /**
@@ -72,6 +81,16 @@ export function hasValidDesktopToken(
   return false;
 }
 
+function isApplicationWebSocketUpgrade(
+  c: Parameters<MiddlewareHandler>[0],
+): boolean {
+  return (
+    c.req.path === "/api/ws" &&
+    c.req.method === "GET" &&
+    c.req.header("upgrade")?.toLowerCase() === "websocket"
+  );
+}
+
 /**
  * Create auth middleware that validates session cookies.
  */
@@ -84,7 +103,23 @@ export function createAuthMiddleware(
     desktopAuthToken,
     desktopBootstrapService,
     agentServerTokens,
+    isRemoteAccessEnabled,
   } = options;
+
+  /** Answer 401, unless the request may go on to prove an SRP login. */
+  const refuse = async (
+    c: Parameters<MiddlewareHandler>[0],
+    next: Next,
+    body: { error: string; setupRequired?: true },
+  ) => {
+    if (isApplicationWebSocketUpgrade(c) && isRemoteAccessEnabled?.()) {
+      c.set(WS_REQUIRES_SRP_VARIABLE, true);
+      await next();
+      return;
+    }
+    if (body.setupRequired) c.header("X-Setup-Required", "true");
+    return c.json(body, 401);
+  };
 
   return async (c, next) => {
     const path = c.req.path;
@@ -148,7 +183,7 @@ export function createAuthMiddleware(
           await next();
           return;
         }
-        return c.json({ error: "Authentication required" }, 401);
+        return refuse(c, next, { error: "Authentication required" });
       }
       c.set("authenticated", true);
       await next();
@@ -163,25 +198,21 @@ export function createAuthMiddleware(
 
     // Check if account exists (shouldn't happen if enabled via enableAuth)
     if (!authService.hasAccount()) {
-      c.header("X-Setup-Required", "true");
-      return c.json(
-        {
-          error: "Authentication required",
-          setupRequired: true,
-        },
-        401,
-      );
+      return refuse(c, next, {
+        error: "Authentication required",
+        setupRequired: true,
+      });
     }
 
     // Validate session cookie
     const sessionId = getCookie(c, SESSION_COOKIE_NAME);
     if (!sessionId) {
-      return c.json({ error: "Authentication required" }, 401);
+      return refuse(c, next, { error: "Authentication required" });
     }
 
     const valid = await authService.validateSession(sessionId);
     if (!valid) {
-      return c.json({ error: "Session expired" }, 401);
+      return refuse(c, next, { error: "Session expired" });
     }
 
     // Mark request as authenticated (for downstream handlers if needed)

@@ -11,18 +11,33 @@ import type {
   YepMessage,
 } from "@yep-anywhere/shared";
 import { decodeJsonFrame, encodeJsonFrame } from "@yep-anywhere/shared";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import WebSocket from "ws";
 import { createApp } from "../setup/create-app.js";
 import { AuthService } from "../../src/auth/AuthService.js";
 import { SESSION_COOKIE_NAME } from "../../src/auth/routes.js";
 import { attachUnifiedUpgradeHandler } from "../../src/frontend/index.js";
 import { wireBytes } from "../../src/peer-api/srp-protocol.js";
-import { RemoteAccessService } from "../../src/remote-access/index.js";
+import {
+  RemoteAccessService,
+  RemoteSessionService,
+} from "../../src/remote-access/index.js";
 import { createWsRelayRoutes } from "../../src/routes/ws-relay.js";
+import { srpLogin, srpResume } from "../support/srp-client.js";
 import { ScriptedClaudeProvider } from "../support/scripted-provider.js";
 import { UploadManager } from "../../src/uploads/manager.js";
 import { EventBus } from "../../src/watcher/index.js";
+
+const REMOTE_USERNAME = "local-auth-user";
+const REMOTE_PASSWORD = "local-auth-remote-password";
 
 describe("WebSocket Local Cookie Auth E2E", () => {
   let testDir: string;
@@ -31,6 +46,9 @@ describe("WebSocket Local Cookie Auth E2E", () => {
   let cookieHeader: string;
   let mockSdk: ScriptedClaudeProvider;
   let eventBus: EventBus;
+  let remoteAccessService: RemoteAccessService;
+  let remoteSessionService: RemoteSessionService;
+  const openSockets = new Set<WebSocket>();
 
   beforeAll(async () => {
     testDir = join(tmpdir(), `ws-local-auth-test-${randomUUID()}`);
@@ -58,13 +76,10 @@ describe("WebSocket Local Cookie Auth E2E", () => {
     const sessionId = await authService.createSession("ws-local-auth-test");
     cookieHeader = `${SESSION_COOKIE_NAME}=${sessionId}`;
 
-    const remoteAccessService = new RemoteAccessService({ dataDir });
+    remoteAccessService = new RemoteAccessService({ dataDir });
     await remoteAccessService.initialize();
-    await remoteAccessService.setRelayConfig({
-      url: "wss://test-relay.example.com/ws",
-      username: "local-auth-user",
-    });
-    await remoteAccessService.configure("local-auth-remote-password");
+    remoteSessionService = new RemoteSessionService({ dataDir });
+    await remoteSessionService.initialize();
 
     const { app, supervisor } = createApp({
       provider: mockSdk,
@@ -72,6 +87,8 @@ describe("WebSocket Local Cookie Auth E2E", () => {
       eventBus,
       authService,
       authDisabled: false,
+      remoteAccessService,
+      remoteSessionService,
     });
 
     const wss = new WebSocketServer({ noServer: true });
@@ -87,6 +104,7 @@ describe("WebSocket Local Cookie Auth E2E", () => {
       eventBus,
       uploadManager,
       remoteAccessService,
+      remoteSessionService,
     });
     app.get("/api/ws", wsRelayHandler);
 
@@ -104,7 +122,21 @@ describe("WebSocket Local Cookie Auth E2E", () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 100));
   });
 
+  // Direct-only: the same admission applies whether or not a relay is used.
+  beforeEach(() =>
+    remoteAccessService.configure(REMOTE_PASSWORD, {
+      username: REMOTE_USERNAME,
+      relayEnabled: false,
+    }),
+  );
+
+  afterEach(() => {
+    for (const ws of openSockets) ws.terminate();
+    openSockets.clear();
+  });
+
   afterAll(async () => {
+    remoteSessionService?.shutdown();
     server?.close();
     await rm(testDir, { recursive: true, force: true });
   });
@@ -114,16 +146,108 @@ describe("WebSocket Local Cookie Auth E2E", () => {
       const ws = new WebSocket(`ws://localhost:${serverPort}/api/ws`, {
         headers: cookie ? { Cookie: cookie } : undefined,
       });
+      openSockets.add(ws);
       ws.on("open", () => resolve(ws));
       ws.on("error", reject);
       setTimeout(() => reject(new Error("WebSocket connection timeout")), 5000);
     });
   }
 
-  it("rejects unauthenticated localhost websocket upgrade", async () => {
+  function closeCode(ws: WebSocket): Promise<number> {
+    return new Promise((resolve) => ws.on("close", (code) => resolve(code)));
+  }
+
+  it("rejects a cookieless upgrade while Remote Access is off", async () => {
+    await remoteAccessService.disable();
     await expect(connectWebSocket()).rejects.toThrow(
-      /Unexpected server response/,
+      "Unexpected server response: 401",
     );
+    await expect(
+      connectWebSocket(`${SESSION_COOKIE_NAME}=expired`),
+    ).rejects.toThrow("Unexpected server response: 401");
+  });
+
+  it("admits a cookieless upgrade to nothing but an SRP login", async () => {
+    // Loopback is trusted without SRP only when no password protects it.
+    for (const cookie of [undefined, `${SESSION_COOKIE_NAME}=expired`]) {
+      const ws = await connectWebSocket(cookie);
+      const closed = closeCode(ws);
+      const answers: unknown[] = [];
+      ws.on("message", (data) => answers.push(data.toString()));
+      const request: RelayRequest = {
+        type: "request",
+        id: randomUUID(),
+        method: "GET",
+        path: "/health",
+      };
+      ws.send(encodeJsonFrame(request));
+      expect(await closed).toBe(4001);
+      expect(answers).toEqual([]);
+    }
+  });
+
+  it("keeps every other cookieless request refused", async () => {
+    const statuses = await Promise.all(
+      ["/api/ws", "/api/settings", "/api/remote-access/config"].map(
+        async (route) =>
+          (await fetch(`http://localhost:${serverPort}${route}`)).status,
+      ),
+    );
+    expect(statuses).toEqual([401, 401, 401]);
+  });
+
+  it("gives an SRP login over a cookieless upgrade the owner's access", async () => {
+    const tunnel = await srpLogin(
+      await connectWebSocket(),
+      REMOTE_USERNAME,
+      REMOTE_PASSWORD,
+    );
+    const config = await tunnel.request("GET", "/api/remote-access/config");
+    expect(config).toMatchObject({
+      status: 200,
+      body: { enabled: true, configured: true, relayEnabled: false },
+    });
+  });
+
+  describe("resuming a saved SRP login", () => {
+    const login = async () =>
+      (
+        await srpLogin(
+          await connectWebSocket(),
+          REMOTE_USERNAME,
+          REMOTE_PASSWORD,
+        )
+      ).login;
+
+    it("is refused while Remote Access is disabled, even mid-handshake", async () => {
+      const saved = await login();
+      // The cookie admits the socket whether or not SRP logins are accepted.
+      await remoteAccessService.disable();
+      await expect(
+        srpResume(await connectWebSocket(cookieHeader), saved),
+      ).rejects.toThrow(/srp_invalid/);
+
+      await remoteAccessService.enable();
+      await expect(
+        srpResume(await connectWebSocket(), saved, () =>
+          remoteAccessService.disable(),
+        ),
+      ).rejects.toThrow(/srp_invalid/);
+
+      // The refusals above were Remote Access's state, not the saved login.
+      await remoteAccessService.enable();
+      const resumed = await srpResume(await connectWebSocket(), saved);
+      expect((await resumed.request("GET", "/health")).status).toBe(200);
+    });
+
+    it("is refused once the password is replaced behind the session store", async () => {
+      const saved = await login();
+      await remoteAccessService.configure("a-newer-remote-password");
+      expect(remoteSessionService.getSession(saved.sessionId)).not.toBeNull();
+      await expect(srpResume(await connectWebSocket(), saved)).rejects.toThrow(
+        /srp_invalid/,
+      );
+    });
   });
 
   it("allows cookie-authenticated localhost websocket without SRP handshake", async () => {

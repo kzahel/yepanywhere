@@ -63,6 +63,7 @@ import { getOrCreateVapidKeys } from "./push/index.js";
 import { createSpeechRoutes } from "./routes/speech.js";
 import { createUploadRoutes } from "./routes/upload.js";
 import { createWsRelayRoutes } from "./routes/ws-relay.js";
+import { RelayConnectionRegistry } from "./routes/relay-connection-registry.js";
 import { createAcceptRelayConnection } from "./routes/ws-relay.js";
 import { warnIfCodexVersionMismatch } from "./codex-version-advisory.js";
 import { initMessageLogger } from "./sdk/messageLogger.js";
@@ -80,7 +81,10 @@ import {
 } from "./server-frontend-routes.js";
 import { announceLocalhostListening } from "./server-instance-record.js";
 import { applySavedProviderSettings } from "./server-provider-settings.js";
-import { syncRelayConnection } from "./server-relay-connection.js";
+import {
+  createRelayConnectionSync,
+  type SyncRelayConnection,
+} from "./server-relay-connection.js";
 import { createServerServices } from "./server-services.js";
 import { logStartupConfig, reportClaudeCli } from "./server-startup-log.js";
 import { createStartupTiming } from "./server-startup-timing.js";
@@ -627,7 +631,7 @@ async function startServer() {
   }
 
   // Callback holder for relay config changes - will be set after app creation
-  const relayConfigCallbackHolder: { callback?: () => Promise<void> } = {};
+  const relayConfigCallbackHolder: { callback?: SyncRelayConnection } = {};
 
   // Callback holder for network binding changes - will be set after servers are created
   const networkBindingCallbackHolder: {
@@ -824,7 +828,8 @@ async function startServer() {
     projectWorktreeSubscriptionManager.setEnabled(
       settings.liveWorktreeMonitoringEnabled,
     );
-    void updateRelayConnection().catch((error) => {
+    // Unset during startup, which connects with the new setting itself.
+    void relayConfigCallbackHolder.callback?.().catch((error) => {
       console.error(
         "[Relay] Failed to refresh live worktree capability advertisement:",
         error,
@@ -920,7 +925,9 @@ async function startServer() {
 
   // Create relay connection handler for connections from relay server (Phase 7)
   // This accepts WebSocket connections that have already been upgraded at the relay
+  const relayConnections = new RelayConnectionRegistry();
   const acceptRelayConnection = createAcceptRelayConnection({
+    relayConnections,
     app,
     baseUrl,
     supervisor,
@@ -947,20 +954,19 @@ async function startServer() {
   });
   markStartup("relay accept handler configured");
 
-  // Function to start/restart relay client with current config
-  async function updateRelayConnection() {
-    await syncRelayConnection({
-      remoteAccessService,
-      relayClientService,
-      relaySpeechClientService,
-      installService,
-      nativePushService,
-      serverSettingsService,
-      speechBackendRegistry,
-      deviceBridgeService,
-      getAcceptRelayConnection: () => acceptRelayConnection,
-    });
-  }
+  // Start, restart or stop the relay clients to match the current config
+  const updateRelayConnection = createRelayConnectionSync({
+    remoteAccessService,
+    relayClientService,
+    relaySpeechClientService,
+    relayConnections,
+    installService,
+    nativePushService,
+    serverSettingsService,
+    speechBackendRegistry,
+    deviceBridgeService,
+    getAcceptRelayConnection: () => acceptRelayConnection,
+  });
 
   // Wire up the callback for relay config changes from API routes
   relayConfigCallbackHolder.callback = updateRelayConnection;

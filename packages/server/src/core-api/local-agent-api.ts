@@ -121,10 +121,9 @@ export function createLocalAgentApi(
         publicServerId,
         options.serverSettingsService?.getSetting("hostIdentity")?.icon,
       ),
+    // Peers link here through the relay, so a Direct-only server has none.
     relayUsername: () =>
-      options.remoteAccessService?.isConfigured()
-        ? (options.remoteAccessService.getUsername() ?? undefined)
-        : undefined,
+      options.remoteAccessService?.getRelayConfig()?.username ?? undefined,
     activeSessions: (projects) =>
       supervisor
         .getAllProcesses()

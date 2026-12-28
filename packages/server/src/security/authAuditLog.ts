@@ -68,7 +68,7 @@ function requestFacts(
   )?.incoming;
   const userAgent = c.req.header("User-Agent");
   return {
-    transport: getAuthenticatedSrpTransport(c.env) ? "relay" : "direct",
+    transport: getAuthenticatedSrpTransport(c.env)?.transport ?? "direct",
     ...(incoming?.socket?.remoteAddress
       ? { clientAddress: incoming.socket.remoteAddress }
       : {}),

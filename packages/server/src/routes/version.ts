@@ -574,6 +574,7 @@ const BASE_CAPABILITIES: string[] = [
   SESSION_LABELS_CAPABILITY,
   INBOX_HIERARCHY_CAPABILITY,
   SERVER_CAPABILITIES.relayRequestCancel.name,
+  SERVER_CAPABILITIES.remoteAccessDirectOnly.name,
   SERVER_CAPABILITIES.artifactFiles.name,
   SERVER_CAPABILITIES.artifactGrantCheck.name,
   SERVER_CAPABILITIES.projectBoss.name,

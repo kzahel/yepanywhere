@@ -22,6 +22,7 @@ import type {
   RemoteAccessService,
   RemoteSessionService,
 } from "../remote-access/index.js";
+import type { RemoteSession } from "../remote-access/RemoteSessionService.js";
 import type { SecurityClientService } from "../services/SecurityClientService.js";
 import type {
   ConnectionState,
@@ -380,6 +381,24 @@ function sendSrpMessage(
 }
 
 /**
+ * Why a saved login may not resume now, or null when it may. A password set
+ * by another process, such as the command line, leaves this server's saved
+ * logins in place, so an owner login is also judged by its age.
+ */
+function resumeRefusal(
+  session: Pick<RemoteSession, "username" | "createdAt">,
+  remoteAccessService: RemoteAccessService | undefined,
+): "remote_access_disabled" | "credentials_changed" | null {
+  if (!remoteAccessService?.isEnabled()) return "remote_access_disabled";
+  if (session.username !== remoteAccessService.getUsername()) return null;
+  const passwordSetAt = remoteAccessService.getCredentialsCreatedAtMs();
+  return passwordSetAt !== null &&
+    Date.parse(session.createdAt) >= passwordSetAt
+    ? null
+    : "credentials_changed";
+}
+
+/**
  * Handle session resume init and issue a one-time nonce challenge.
  */
 export async function handleSrpResumeInit(
@@ -387,6 +406,7 @@ export async function handleSrpResumeInit(
   connState: ConnectionState,
   msg: SrpSessionResumeInit,
   remoteSessionService: RemoteSessionService | undefined,
+  remoteAccessService: RemoteAccessService | undefined,
 ): Promise<void> {
   const refuse = (reason: string) =>
     getLogger().info(
@@ -442,6 +462,13 @@ export async function handleSrpResumeInit(
       return;
     }
 
+    const refusal = resumeRefusal(session, remoteAccessService);
+    if (refusal) {
+      refuse(refusal);
+      sendSrpMessage(ws, { type: "srp_invalid", reason: "invalid_proof" });
+      return;
+    }
+
     const nonce = randomBytes(24).toString("base64");
     connState.pendingResumeChallenge = {
       nonce,
@@ -478,6 +505,7 @@ export async function handleSrpResume(
   connState: ConnectionState,
   msg: SrpSessionResume,
   remoteSessionService: RemoteSessionService | undefined,
+  remoteAccessService: RemoteAccessService | undefined,
 ): Promise<void> {
   const refuse = (reason: string) =>
     getLogger().info(
@@ -554,6 +582,21 @@ export async function handleSrpResume(
       return;
     }
 
+    // Update lastConnectedAt to track active connection time
+    await remoteSessionService.updateLastConnected(session.sessionId);
+
+    // Judged after the last wait: Remote Access may have been disabled, the
+    // login revoked, or this socket closed since the proof was checked.
+    if (connState.cleanupStarted) return;
+    const refusal = remoteSessionService.getSession(session.sessionId)
+      ? resumeRefusal(session, remoteAccessService)
+      : "missing_session";
+    if (refusal) {
+      refuse(refusal);
+      sendSrpMessage(ws, { type: "srp_invalid", reason: "invalid_proof" });
+      return;
+    }
+
     const baseSessionKey = Buffer.from(session.sessionKey, "base64");
     const transportNonce = pendingChallenge.nonce;
     const serverProof = createResumeServerProof({
@@ -573,9 +616,6 @@ export async function handleSrpResume(
     connState.authenticationMethod = "srp-resume";
     connState.nextOutboundSeq = 0;
     connState.lastInboundSeq = null;
-
-    // Update lastConnectedAt to track active connection time
-    await remoteSessionService.updateLastConnected(session.sessionId);
 
     sendSrpMessage(ws, {
       type: "srp_resumed",

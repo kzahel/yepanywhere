@@ -57,4 +57,40 @@ describe("credential state that cannot be read", () => {
       await expect(store.create(testDir).initialize()).resolves.toBeUndefined();
     });
   }
+
+  const credentials = {
+    salt: "00",
+    verifier: "00",
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
+  it.each([
+    ["not an object", []],
+    ["a string enabled", { version: 1, enabled: "false" }],
+    [
+      "a string relayEnabled",
+      { version: 1, enabled: true, relayEnabled: "no" },
+    ],
+    [
+      "a verifier with no date",
+      {
+        version: 1,
+        enabled: true,
+        credentials: { ...credentials, createdAt: "" },
+      },
+    ],
+    [
+      "a relay with no username",
+      { version: 1, enabled: true, credentials, relay: { url: "wss://r/ws" } },
+    ],
+  ])(
+    "remote-access.json: refuses to start from %s",
+    async (_label, content) => {
+      const filePath = path.join(testDir, "remote-access.json");
+      await fs.writeFile(filePath, JSON.stringify(content), { mode: 0o600 });
+      await expect(
+        new RemoteAccessService({ dataDir: testDir }).initialize(),
+      ).rejects.toThrow(/Refusing to start/);
+      expect(JSON.parse(await fs.readFile(filePath, "utf8"))).toEqual(content);
+    },
+  );
 });

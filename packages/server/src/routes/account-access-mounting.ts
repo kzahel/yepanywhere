@@ -10,6 +10,7 @@ import {
   type RemoteAccessService,
   type RemoteSessionService,
 } from "../remote-access/index.js";
+import type { SyncRelayConnection } from "../server-relay-connection.js";
 import type { RelayClientService } from "../services/RelayClientService.js";
 import type { SecurityClientService } from "../services/SecurityClientService.js";
 import { createNativePushRoutes } from "./native-push.js";
@@ -25,7 +26,7 @@ interface AccountAccessMountOptions {
   remoteAccessService?: RemoteAccessService;
   remoteSessionService?: RemoteSessionService;
   relayClientService?: RelayClientService;
-  relayConfigCallbackHolder?: { callback?: () => Promise<void> };
+  relayConfigCallbackHolder?: { callback?: SyncRelayConnection };
   securityClientService?: SecurityClientService;
   nativePushService?: NativePushService;
 }
@@ -57,7 +58,7 @@ export function mountAccountAccessRoutes(
     );
   }
 
-  // Remote access routes (SRP authentication for relay)
+  // Remote access routes (SRP authentication, over a relay or directly)
   if (options.remoteAccessService) {
     const callbackHolder = options.relayConfigCallbackHolder;
     app.route(
@@ -67,8 +68,10 @@ export function mountAccountAccessRoutes(
         remoteSessionService: options.remoteSessionService,
         relayClientService: options.relayClientService,
         onRelayConfigChanged: callbackHolder
-          ? () => callbackHolder.callback?.() ?? Promise.resolve()
+          ? (caller) => callbackHolder.callback?.(caller) ?? Promise.resolve()
           : undefined,
+        hasLimitedUser: (username) =>
+          options.limitedUsersService?.hasUsername(username) ?? false,
       }),
     );
   }

@@ -15,6 +15,12 @@ export interface WsConnectionPolicyInput {
   hasSessionCookieAuth: boolean;
   isRelayConnection: boolean;
   isLoopbackConnection: boolean;
+  /**
+   * The upgrade was admitted only for an SRP login. Outranks every other
+   * input: Remote Access may be disabled before the socket opens, and a
+   * loopback peer was already refused as itself.
+   */
+  forceSrp?: boolean;
 }
 
 /**
@@ -27,7 +33,7 @@ export interface WsConnectionPolicyInput {
 export function deriveWsConnectionPolicy(
   input: WsConnectionPolicyInput,
 ): WsConnectionPolicy {
-  if (input.isRelayConnection) {
+  if (input.isRelayConnection || input.forceSrp) {
     return "srp_required";
   }
 

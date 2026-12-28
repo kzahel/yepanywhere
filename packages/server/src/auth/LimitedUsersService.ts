@@ -293,6 +293,14 @@ export class LimitedUsersService {
     return this.state.users[username] ?? null;
   }
 
+  /** Whether any limited user, enabled or not, has this name in any case. */
+  hasUsername(username: string): boolean {
+    const wanted = username.toLowerCase();
+    return Object.keys(this.state.users).some(
+      (name) => name.toLowerCase() === wanted,
+    );
+  }
+
   /** An enabled user's grants, or null when the name is unknown/disabled. */
   getActiveGrants(username: string): LimitedUserGrants | null {
     const record = this.get(username);

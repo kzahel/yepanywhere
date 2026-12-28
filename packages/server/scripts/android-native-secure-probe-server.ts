@@ -128,14 +128,13 @@ await authService.initialize();
 
 const remoteAccessService = new RemoteAccessService({ dataDir });
 await remoteAccessService.initialize();
-// The production state model currently stores SRP identity with relay config.
-// Direct-only runs supply the value without starting RelayClientService. An
-// explicitly supplied test relay URL enables the separate legacy-relay proof.
-await remoteAccessService.setRelayConfig({
-  url: relayUrl ?? "wss://unused.invalid/ws",
-  username,
-});
-await remoteAccessService.configure(password);
+// An explicitly supplied test relay URL enables the separate relay proof.
+await remoteAccessService.configure(
+  password,
+  relayUrl
+    ? { username, relayEnabled: true, relayUrl }
+    : { username, relayEnabled: false },
+);
 
 const remoteSessionService = new RemoteSessionService({ dataDir });
 await remoteSessionService.initialize();

@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  remoteAccessDirectOnly: {
+    id: 183,
+    direction: "server",
+    name: "remote-access-direct-only",
+    introducedIn: "0.15.2",
+  },
   agentApiCommandGuide: {
     id: 182,
     direction: "server",

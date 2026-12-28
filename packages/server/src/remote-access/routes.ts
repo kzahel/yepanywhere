@@ -2,15 +2,21 @@
  * Remote access API routes.
  */
 
+import { normalizeRelayUrl } from "@yep-anywhere/shared";
 import { type Context, Hono } from "hono";
+import { getAuthenticatedSrpTransport } from "../middleware/authenticated-transport.js";
 import {
   type RemoteAccessChange,
   refuseUnconfirmedImpact,
   remoteAccessChangeImpact,
 } from "../network/connection-impact.js";
 import { recordAuthEvent } from "../security/authAuditLog.js";
+import type { SyncRelayConnection } from "../server-relay-connection.js";
 import type { RelayClientService } from "../services/RelayClientService.js";
-import type { RemoteAccessService } from "./RemoteAccessService.js";
+import {
+  type RemoteAccessService,
+  remoteAccessUsernameError,
+} from "./RemoteAccessService.js";
 import type { RemoteSessionService } from "./RemoteSessionService.js";
 
 export interface RemoteAccessRoutesOptions {
@@ -19,8 +25,40 @@ export interface RemoteAccessRoutesOptions {
   remoteSessionService?: RemoteSessionService;
   /** Optional relay client service for status reporting */
   relayClientService?: RelayClientService;
-  /** Callback to update relay connection when config changes */
-  onRelayConfigChanged?: () => Promise<void>;
+  /** Reconcile the relay connection with the saved configuration. */
+  onRelayConfigChanged?: SyncRelayConnection;
+  /** Whether a limited user has this name, in any case. */
+  hasLimitedUser?: (username: string) => boolean;
+}
+
+type JsonBody = Record<string, unknown>;
+
+async function readJsonObject(c: Context): Promise<JsonBody> {
+  const body: unknown = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body))
+    throw new Error("A JSON object is required");
+  return body as JsonBody;
+}
+
+function optionalField(
+  body: JsonBody,
+  name: string,
+  type: "string",
+): string | undefined;
+function optionalField(
+  body: JsonBody,
+  name: string,
+  type: "boolean",
+): boolean | undefined;
+function optionalField(
+  body: JsonBody,
+  name: string,
+  type: "string" | "boolean",
+): unknown {
+  const value = body[name];
+  if (value === undefined) return undefined;
+  if (typeof value !== type) throw new Error(`${name} must be a ${type}`);
+  return value;
 }
 
 export function createRemoteAccessRoutes(
@@ -31,12 +69,78 @@ export function createRemoteAccessRoutes(
     remoteSessionService,
     relayClientService,
     onRelayConfigChanged,
+    hasLimitedUser,
   } = options;
   const app = new Hono();
 
   /** Refuse a change that would cut off its own Remote Access caller. */
   const refuseSelfDisconnect = (c: Context, change: RemoteAccessChange) =>
     refuseUnconfirmedImpact(c, remoteAccessChangeImpact(c, change));
+
+  /**
+   * Bring the relay connection in line with a saved change. A caller on a
+   * relay that is going away keeps its socket until its response is sent.
+   */
+  const applyRelayChange = async (c: Context) => {
+    const srp = getAuthenticatedSrpTransport(c.env);
+    const relayCaller = srp?.transport === "relay" ? srp : null;
+    if (relayCaller && !remoteAccessService.getRelayConfig())
+      relayCaller.closeAfterResponse();
+    await onRelayConfigChanged?.({
+      relayConnectionId: relayCaller?.connectionId,
+    });
+  };
+
+  /** End every saved login of these usernames. */
+  const endLogins = async (...usernames: (string | null)[]) => {
+    for (const username of new Set(usernames)) {
+      if (!username) continue;
+      const count =
+        (await remoteSessionService?.invalidateUserSessions(username)) ?? 0;
+      if (count > 0) {
+        console.log(
+          `[RemoteAccess] Invalidated ${count} sessions for ${username}`,
+        );
+      }
+    }
+  };
+
+  /**
+   * Check a username the owner asks for. Logins and live sockets are told
+   * apart by name alone, so taking a limited user's name would turn that
+   * user's into the owner's. The name the owner already has is no change: a
+   * limited user may hold it and still log in only as themselves.
+   */
+  const requireOwnerUsername = (username: string) => {
+    const error = remoteAccessUsernameError(username);
+    if (error) throw new Error(error);
+    if (
+      username !== remoteAccessService.getUsername() &&
+      hasLimitedUser?.(username)
+    )
+      throw new Error("Username is already used by a limited user");
+  };
+
+  /** Whether these settings drop or replace the relay in use; null is none. */
+  const dropsRelay = (url: string | null, username: string | undefined) => {
+    const relay = remoteAccessService.getRelayConfig();
+    return (
+      relay !== null &&
+      (url !== normalizeRelayUrl(relay.url) || username !== relay.username)
+    );
+  };
+
+  // Changes run one at a time: each judges the current configuration, its
+  // caller included, before saving. The body is read first so a slow upload
+  // holds up nobody else.
+  let changes: Promise<unknown> = Promise.resolve();
+  app.use("*", async (c, next) => {
+    if (c.req.method === "GET") return next();
+    await c.req.text().catch(() => "");
+    const run = changes.then(next);
+    changes = run.catch(() => {});
+    await run;
+  });
 
   /**
    * GET /api/remote-access/config
@@ -49,47 +153,60 @@ export function createRemoteAccessRoutes(
 
   /**
    * POST /api/remote-access/configure
-   * Configure remote access with password.
-   * Relay must be configured first (relay username is used as SRP identity).
-   * Body: { password: string }
+   * Set the password, with optionally the username and relay mode, and enable
+   * Remote Access.
+   * Body: { password: string, username?: string, relayEnabled?: boolean,
+   *         relayUrl?: string }
+   * Omitted fields keep their current value; `{ password }` alone therefore
+   * needs a username saved earlier, by PUT /relay for older clients.
    */
   app.post("/configure", async (c) => {
     try {
-      const body = await c.req.json<{ password: string }>();
+      const body = await readJsonObject(c);
+      const password = optionalField(body, "password", "string");
+      const relayEnabled = optionalField(body, "relayEnabled", "boolean");
+      const relayUrl = optionalField(body, "relayUrl", "string");
+      if (!password) throw new Error("Password is required");
+      if (relayUrl !== undefined && relayEnabled !== true)
+        throw new Error("relayUrl requires relayEnabled: true");
 
-      if (!body.password) {
-        return c.json({ error: "Password is required" }, 400);
-      }
-
-      // Get existing username before changing (to invalidate their sessions)
       const existingUsername = remoteAccessService.getUsername();
+      const username =
+        optionalField(body, "username", "string") ??
+        existingUsername ??
+        undefined;
+      if (username !== undefined) requireOwnerUsername(username);
+      const nextRelayUrl =
+        (relayEnabled ?? remoteAccessService.isRelayEnabled())
+          ? normalizeRelayUrl(
+              relayUrl ?? remoteAccessService.getSavedRelayUrl() ?? "",
+            )
+          : null;
+
       const refusal = refuseSelfDisconnect(c, {
         endsLoginsOf: existingUsername,
+        dropsRelay: dropsRelay(nextRelayUrl, username),
       });
       if (refusal) return refusal;
 
-      await remoteAccessService.configure(body.password);
-      // configure() enables Remote Access, which connects the relay.
-      await onRelayConfigChanged?.();
-
-      // Get the username (relay username) that was used
+      await remoteAccessService.configure(password, {
+        username,
+        relayEnabled,
+        relayUrl,
+      });
       const newUsername = remoteAccessService.getUsername();
-
-      // Invalidate all sessions for the username (password changed)
-      if (remoteSessionService && existingUsername) {
-        const count =
-          await remoteSessionService.invalidateUserSessions(existingUsername);
-        if (count > 0) {
-          console.log(
-            `[RemoteAccess] Invalidated ${count} sessions for ${existingUsername}`,
-          );
-        }
-      }
+      // Before anything can connect with the new password: end the logins the
+      // old one opened, and any left by an earlier holder of the new name.
+      await endLogins(existingUsername, newUsername);
+      await applyRelayChange(c);
 
       await recordAuthEvent(c, {
         event: "remote-access-configure",
         outcome: "success",
         account: newUsername ?? undefined,
+        details: {
+          mode: remoteAccessService.isRelayEnabled() ? "relay" : "direct-only",
+        },
       });
       return c.json({ success: true, username: newUsername });
     } catch (error) {
@@ -111,7 +228,7 @@ export function createRemoteAccessRoutes(
   app.post("/enable", async (c) => {
     try {
       await remoteAccessService.enable();
-      await onRelayConfigChanged?.();
+      await applyRelayChange(c);
       await recordAuthEvent(c, {
         event: "remote-access-enable",
         outcome: "success",
@@ -139,7 +256,7 @@ export function createRemoteAccessRoutes(
       const refusal = refuseSelfDisconnect(c, { refusesLogins: true });
       if (refusal) return refusal;
       await remoteAccessService.disable();
-      await onRelayConfigChanged?.();
+      await applyRelayChange(c);
       await recordAuthEvent(c, {
         event: "remote-access-disable",
         outcome: "success",
@@ -154,11 +271,10 @@ export function createRemoteAccessRoutes(
 
   /**
    * POST /api/remote-access/clear
-   * Clear all credentials and disable remote access.
+   * Clear the password and disable remote access.
    */
   app.post("/clear", async (c) => {
     try {
-      // Get username before clearing to invalidate their sessions
       const existingUsername = remoteAccessService.getUsername();
       const refusal = refuseSelfDisconnect(c, {
         endsLoginsOf: existingUsername,
@@ -167,23 +283,13 @@ export function createRemoteAccessRoutes(
       if (refusal) return refusal;
 
       await remoteAccessService.clearCredentials();
-      await onRelayConfigChanged?.();
+      await endLogins(existingUsername);
+      await applyRelayChange(c);
       await recordAuthEvent(c, {
         event: "remote-access-clear",
         outcome: "success",
         account: existingUsername ?? undefined,
       });
-
-      // Invalidate all sessions for the user
-      if (remoteSessionService && existingUsername) {
-        const count =
-          await remoteSessionService.invalidateUserSessions(existingUsername);
-        if (count > 0) {
-          console.log(
-            `[RemoteAccess] Invalidated ${count} sessions for ${existingUsername}`,
-          );
-        }
-      }
 
       return c.json({ success: true });
     } catch (error) {
@@ -198,65 +304,94 @@ export function createRemoteAccessRoutes(
    * Get relay configuration.
    */
   app.get("/relay", async (c) => {
-    const relay = remoteAccessService.getRelayConfig();
-    return c.json({ relay });
+    return c.json({
+      relay: remoteAccessService.getRelayConfig(),
+      enabled: remoteAccessService.isRelayEnabled(),
+      savedRelayUrl: remoteAccessService.getSavedRelayUrl(),
+    });
   });
+
+  /** `{ enabled: false }`: keep the account and logins, use no relay. */
+  const turnRelayOff = async (c: Context, body: JsonBody) => {
+    if (body.url !== undefined || body.username !== undefined)
+      throw new Error("Turning the relay off takes no url or username");
+    if (!remoteAccessService.getUsername())
+      throw new Error("Configure Remote Access before turning the relay off");
+    const refusal = refuseSelfDisconnect(c, {
+      dropsRelay: remoteAccessService.isRelayEnabled(),
+    });
+    if (refusal) return refusal;
+
+    await remoteAccessService.setRelayEnabled(false);
+    await applyRelayChange(c);
+    await recordAuthEvent(c, {
+      event: "remote-access-relay",
+      outcome: "success",
+      account: remoteAccessService.getUsername() ?? undefined,
+      details: { change: "disable" },
+    });
+    return c.json({ success: true });
+  };
 
   /**
    * PUT /api/remote-access/relay
-   * Set relay URL and username.
-   * Body: { url: string, username: string }
+   * Set the relay URL and username, or switch to Direct-only mode.
+   * Body: { url: string, username: string, enabled?: true } or
+   *       { enabled: false }
    */
   app.put("/relay", async (c) => {
     try {
-      const body = await c.req.json<{ url: string; username: string }>();
+      const body = await readJsonObject(c);
+      const enabled = optionalField(body, "enabled", "boolean");
+      if (enabled === false) return await turnRelayOff(c, body);
 
-      if (!body.url || !body.username) {
-        return c.json({ error: "URL and username are required" }, 400);
+      const url = optionalField(body, "url", "string");
+      const username = optionalField(body, "username", "string");
+      if (!url || !username) throw new Error("URL and username are required");
+      const relayUrl = normalizeRelayUrl(url);
+      requireOwnerUsername(username);
+
+      const configured = remoteAccessService.isConfigured();
+      const existingUsername = remoteAccessService.getUsername();
+      // An older client reads "no relay" as "not set up yet" and offers to
+      // add one, which its user may not know they had turned off.
+      if (
+        configured &&
+        !remoteAccessService.isRelayEnabled() &&
+        enabled !== true
+      ) {
+        return c.json(
+          {
+            error:
+              "This server is in Direct-only mode. Update this client, or enable the relay explicitly.",
+            reason: "direct-only",
+          },
+          409,
+        );
+      }
+      // The password's verifier belongs to one username.
+      if (configured && username !== existingUsername) {
+        throw new Error(
+          "Changing the username needs a new password. Set both together.",
+        );
       }
 
-      // Get existing username before changing (to invalidate sessions on username change)
-      const existingUsername = remoteAccessService.getUsername();
-      const existingRelay = remoteAccessService.getRelayConfig();
       const refusal = refuseSelfDisconnect(c, {
-        endsLoginsOf:
-          existingUsername && existingUsername !== body.username
-            ? existingUsername
-            : null,
-        dropsRelay:
-          existingRelay?.url !== body.url ||
-          existingRelay?.username !== body.username,
+        dropsRelay: dropsRelay(relayUrl, username),
       });
       if (refusal) return refusal;
 
-      await remoteAccessService.setRelayConfig({
-        url: body.url,
-        username: body.username,
-      });
+      await remoteAccessService.setRelayConfig({ url: relayUrl, username });
+      // Sessions are tied to the username's identity.
+      if (existingUsername !== username)
+        await endLogins(existingUsername, username);
+      await applyRelayChange(c);
       await recordAuthEvent(c, {
         event: "remote-access-relay",
         outcome: "success",
-        account: body.username,
-        details: { change: "set", url: body.url.slice(0, 200) },
+        account: username,
+        details: { change: "set", url: relayUrl.slice(0, 200) },
       });
-
-      // Invalidate sessions if username changed (sessions are tied to username identity)
-      if (
-        remoteSessionService &&
-        existingUsername &&
-        existingUsername !== body.username
-      ) {
-        const count =
-          await remoteSessionService.invalidateUserSessions(existingUsername);
-        if (count > 0) {
-          console.log(
-            `[RemoteAccess] Relay username changed, invalidated ${count} sessions for ${existingUsername}`,
-          );
-        }
-      }
-
-      // Notify server to reconnect with new config
-      await onRelayConfigChanged?.();
 
       return c.json({ success: true });
     } catch (error) {
@@ -268,39 +403,26 @@ export function createRemoteAccessRoutes(
 
   /**
    * DELETE /api/remote-access/relay
-   * Clear relay configuration.
+   * Remove the Remote Access account: relay, username and password.
    */
   app.delete("/relay", async (c) => {
     try {
-      // Get username before clearing to invalidate their sessions
       const existingUsername = remoteAccessService.getUsername();
       const refusal = refuseSelfDisconnect(c, {
         endsLoginsOf: existingUsername,
-        dropsRelay: true,
+        dropsRelay: remoteAccessService.isRelayEnabled(),
       });
       if (refusal) return refusal;
 
       await remoteAccessService.clearRelayConfig();
+      await endLogins(existingUsername);
+      await applyRelayChange(c);
       await recordAuthEvent(c, {
         event: "remote-access-relay",
         outcome: "success",
         account: existingUsername ?? undefined,
         details: { change: "clear" },
       });
-
-      // Invalidate all sessions for the user (relay identity is being removed)
-      if (remoteSessionService && existingUsername) {
-        const count =
-          await remoteSessionService.invalidateUserSessions(existingUsername);
-        if (count > 0) {
-          console.log(
-            `[RemoteAccess] Relay config cleared, invalidated ${count} sessions for ${existingUsername}`,
-          );
-        }
-      }
-
-      // Notify server to disconnect
-      await onRelayConfigChanged?.();
 
       return c.json({ success: true });
     } catch (error) {

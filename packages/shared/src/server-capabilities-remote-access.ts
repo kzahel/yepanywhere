@@ -6,6 +6,38 @@ import {
 import type { ServerCapabilityDefinition } from "./server-capability-definition.js";
 
 export const REMOTE_ACCESS_SERVER_CAPABILITIES = {
+  remoteAccessDirectOnly: {
+    id: CAPABILITY_ID_ALLOCATIONS.remoteAccessDirectOnly.id,
+    name: "remote-access-direct-only",
+    kind: "permanent",
+    area: "remoteAccess",
+    introducedIn: "0.15.2",
+    advertisement: { kind: "version-implied" },
+    description:
+      "Remote Access can accept direct SRP logins without holding a relay connection, and saves its account and relay choice in one request.",
+    clientFallback:
+      "Offer only Default and Custom relay options in Remote Access settings; send no relayEnabled, savedRelayUrl, or Direct-only configure payload.",
+    serverContract: {
+      routes: [
+        "GET /api/remote-access/config",
+        "POST /api/remote-access/configure",
+        "GET /api/remote-access/relay",
+        "PUT /api/remote-access/relay",
+      ],
+      requestFields: ["username", "relayEnabled", "relayUrl", "enabled"],
+      responseFields: [
+        "configured",
+        "relayEnabled",
+        "savedRelayUrl",
+        "enabled",
+      ],
+    },
+    lifecycle: {
+      kind: "permanent",
+      reason:
+        "Hosted clients can outpace installed servers, and older servers need a relay for every Remote Access account.",
+    },
+  },
   fleetInbox: {
     id: CAPABILITY_ID_ALLOCATIONS.fleetInbox.id,
     name: "fleet-inbox",

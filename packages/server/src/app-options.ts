@@ -33,6 +33,7 @@ import type { UploadDeps } from "./routes/upload.js";
 import type { VersionRouteOptions } from "./routes/version.js";
 import type { AgentProvider } from "./sdk/providers/types.js";
 import type { PermissionMode } from "./sdk/types.js";
+import type { SyncRelayConnection } from "./server-relay-connection.js";
 import type { BrowserProfileService } from "./services/BrowserProfileService.js";
 import type { BrowserSettingsBackupService } from "./services/BrowserSettingsBackupService.js";
 import type { ConnectedBrowsersService } from "./services/ConnectedBrowsersService.js";
@@ -154,7 +155,7 @@ export interface AppOptions extends ProviderObservationCallbacks {
    * Holder for relay config change callback.
    * The `callback` property can be set after createApp returns.
    */
-  relayConfigCallbackHolder?: { callback?: () => Promise<void> };
+  relayConfigCallbackHolder?: { callback?: SyncRelayConnection };
   /** Server host (for server-info endpoint) */
   serverHost?: string;
   /** Server port (for server-info endpoint) */

@@ -65,3 +65,191 @@ describe("RemoteAccessService file permissions", () => {
     expect(stat.mode & 0o777).toBe(0o600);
   });
 });
+
+describe("RemoteAccessService account and relay mode", () => {
+  const PASSWORD = "long-enough";
+  const CUSTOM_RELAY = "wss://relay.example.com/ws";
+  let testDir: string;
+
+  beforeEach(async () => {
+    testDir = await fs.mkdtemp(path.join(os.tmpdir(), "remote-access-mode-"));
+  });
+
+  afterEach(async () => {
+    await fs.rm(testDir, { recursive: true, force: true });
+  });
+
+  const load = async () => {
+    const service = new RemoteAccessService({ dataDir: testDir });
+    await service.initialize();
+    return service;
+  };
+  const filePath = () => path.join(testDir, "remote-access.json");
+  const readFile = async () =>
+    JSON.parse(await fs.readFile(filePath(), "utf8"));
+  const writeFile = (state: unknown) =>
+    fs.writeFile(filePath(), JSON.stringify(state), { mode: 0o600 });
+  /** What a server from before Direct-only mode does with the file. */
+  const olderServerConnectsTo = async () => (await readFile()).relay ?? null;
+
+  it("keeps the account, across restarts, without a relay an older server would use", async () => {
+    const service = await load();
+    await service.configure(PASSWORD, {
+      username: "alice",
+      relayEnabled: true,
+      relayUrl: "relay.example.com",
+    });
+    expect(await olderServerConnectsTo()).toEqual({
+      url: CUSTOM_RELAY,
+      username: "alice",
+    });
+    const credentials = service.getCredentials();
+
+    await service.setRelayEnabled(false);
+    expect(await olderServerConnectsTo()).toBeNull();
+
+    const restarted = await load();
+    expect(restarted.getConfig()).toEqual({
+      enabled: true,
+      configured: true,
+      username: "alice",
+      relayEnabled: false,
+      savedRelayUrl: CUSTOM_RELAY,
+    });
+    expect(restarted.getCredentials()).toEqual(credentials);
+    expect(restarted.getRelayConfig()).toBeNull();
+    expect(restarted.getActiveRelayConfig()).toBeNull();
+
+    // A new password keeps Direct-only mode and the saved relay.
+    await restarted.configure("another-password");
+    expect(await olderServerConnectsTo()).toBeNull();
+
+    await restarted.setRelayEnabled(true);
+    expect(restarted.getActiveRelayConfig()).toEqual({
+      url: CUSTOM_RELAY,
+      username: "alice",
+    });
+  });
+
+  it("reads a file saved before Direct-only mode as relay mode", async () => {
+    await writeFile({
+      version: 1,
+      enabled: true,
+      credentials: {
+        salt: "00",
+        verifier: "00",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      relay: { url: CUSTOM_RELAY, username: "alice" },
+    });
+    const service = await load();
+    expect(service.getConfig()).toEqual({
+      enabled: true,
+      configured: true,
+      username: "alice",
+      relayEnabled: true,
+      savedRelayUrl: CUSTOM_RELAY,
+    });
+    expect(service.getActiveRelayConfig()?.username).toBe("alice");
+  });
+
+  it("follows what an older server changed in a newer file", async () => {
+    const service = await load();
+    await service.configure(PASSWORD, {
+      username: "alice",
+      relayEnabled: true,
+      relayUrl: CUSTOM_RELAY,
+    });
+    const { relay, ...withoutRelay } = await readFile();
+
+    // Removing the relay was how it removed the account.
+    await writeFile(withoutRelay);
+    expect((await load()).getConfig()).toMatchObject({
+      enabled: false,
+      configured: false,
+      username: null,
+      relayEnabled: false,
+    });
+
+    // It renames only the relay; the verifier is still for the old name.
+    await writeFile({ ...withoutRelay, relay: { ...relay, username: "bob" } });
+    expect((await load()).getConfig()).toMatchObject({
+      enabled: false,
+      configured: false,
+      username: "bob",
+    });
+
+    // Direct-only is an explicit choice, so a relay beside it is not used.
+    await writeFile({ ...withoutRelay, relayEnabled: false, relay });
+    const directOnly = await load();
+    expect(directOnly.getRelayConfig()).toBeNull();
+    expect(directOnly.isEnabled()).toBe(true);
+  });
+
+  it("does not accept a password set for another username", async () => {
+    const service = await load();
+    await service.configure(PASSWORD, {
+      username: "alice",
+      relayEnabled: false,
+    });
+    await service.setRelayConfig({ url: CUSTOM_RELAY, username: "bob" });
+    expect(service.isEnabled()).toBe(false);
+    expect(service.getCredentials()).toBeNull();
+    await expect(service.enable()).rejects.toThrow(/configure/);
+  });
+
+  it("applies overlapping changes whole and in order", async () => {
+    const service = await load();
+    await service.setRelayConfig({ url: CUSTOM_RELAY, username: "alice" });
+    // Each password takes time to derive a verifier for.
+    await Promise.all([
+      service.configure(PASSWORD),
+      service.configure(PASSWORD, { username: "bob" }),
+      service.setRelayEnabled(false),
+    ]);
+    expect(service.getConfig()).toMatchObject({
+      enabled: true,
+      username: "bob",
+      relayEnabled: false,
+    });
+    expect((await load()).getConfig()).toEqual(service.getConfig());
+  });
+
+  it("removes the whole account with the relay", async () => {
+    const service = await load();
+    await service.configure(PASSWORD, {
+      username: "alice",
+      relayEnabled: true,
+      relayUrl: CUSTOM_RELAY,
+    });
+    await service.clearRelayConfig();
+    expect(await readFile()).toEqual({
+      version: 1,
+      enabled: false,
+      relayEnabled: false,
+    });
+    await expect(service.configure(PASSWORD)).rejects.toThrow(/relay/);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "undoes a change it could not save",
+    async () => {
+      const service = await load();
+      await service.configure(PASSWORD, {
+        username: "alice",
+        relayEnabled: false,
+      });
+      await fs.chmod(testDir, 0o500);
+      try {
+        await expect(
+          service.setRelayEnabled(true, CUSTOM_RELAY),
+        ).rejects.toThrow();
+      } finally {
+        await fs.chmod(testDir, 0o700);
+      }
+      expect(service.getRelayConfig()).toBeNull();
+      await service.disable();
+      expect((await load()).getConfig()).toEqual(service.getConfig());
+    },
+  );
+});

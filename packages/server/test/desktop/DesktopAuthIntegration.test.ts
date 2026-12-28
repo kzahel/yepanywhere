@@ -10,6 +10,7 @@ import {
   DesktopBootstrapService,
 } from "../../src/desktop/DesktopBootstrapService.js";
 import { createAuthMiddleware } from "../../src/middleware/auth.js";
+import { WS_REQUIRES_SRP_VARIABLE } from "../../src/middleware/internal-auth.js";
 
 describe("desktop session authentication floor", () => {
   let testDir: string;
@@ -76,6 +77,42 @@ describe("desktop session authentication floor", () => {
       headers: { Cookie: cookie },
     });
     expect(authenticated.status).toBe(200);
+  });
+
+  it("admits only a WebSocket upgrade, for an SRP login, while Remote Access is on", async () => {
+    let remoteAccess = false;
+    const floor = new Hono<{ Variables: Record<string, unknown> }>();
+    floor.use(
+      "*",
+      createAuthMiddleware({
+        authService,
+        desktopBootstrapService: bootstrapService,
+        isRemoteAccessEnabled: () => remoteAccess,
+      }),
+    );
+    floor.all("*", (c) =>
+      c.json({
+        requiresSrp: c.get(WS_REQUIRES_SRP_VARIABLE) ?? false,
+        authenticated: c.get("authenticated") ?? false,
+      }),
+    );
+    const upgrade = {
+      headers: { Connection: "Upgrade", Upgrade: "WebSocket" },
+    };
+
+    expect((await floor.request("/api/ws", upgrade)).status).toBe(401);
+    remoteAccess = true;
+    expect(await (await floor.request("/api/ws", upgrade)).json()).toEqual({
+      requiresSrp: true,
+      authenticated: false,
+    });
+    for (const [route, init] of [
+      ["/api/ws", {}],
+      ["/api/ws", { ...upgrade, method: "POST" }],
+      ["/api/protected", upgrade],
+      ["/api/ws/other", upgrade],
+    ] as const)
+      expect((await floor.request(route, init)).status).toBe(401);
   });
 
   it("accepts a loopback-established desktop session alongside password auth", async () => {

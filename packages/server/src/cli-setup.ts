@@ -10,11 +10,17 @@ import {
   type RelayServerRejected,
   isRelayServerRegistered,
   isRelayServerRejected,
+  normalizeRelayUrl,
 } from "@yep-anywhere/shared";
 import { WebSocket } from "ws";
 import { AuthService } from "./auth/AuthService.js";
+import { LimitedUsersService } from "./auth/LimitedUsersService.js";
 import { getDataDir } from "./config.js";
-import { RemoteAccessService } from "./remote-access/RemoteAccessService.js";
+import {
+  RemoteAccessService,
+  remoteAccessUsernameError,
+} from "./remote-access/RemoteAccessService.js";
+import { RemoteSessionService } from "./remote-access/RemoteSessionService.js";
 import {
   configureAuthAudit,
   recordAuthEvent,
@@ -32,6 +38,8 @@ export interface SetupRemoteAccessOptions {
   username: string;
   password: string;
   relayUrl?: string;
+  /** Direct connections only: contact and save no relay. */
+  noRelay?: boolean;
 }
 
 /**
@@ -62,69 +70,109 @@ export async function setupAuth(options: SetupAuthOptions): Promise<void> {
 }
 
 /**
- * Set up remote access with SRP authentication.
- * Registers with the relay to verify username availability.
+ * End the owner's logins a server saved to disk. A running server keeps its
+ * own copy until it restarts.
+ */
+async function endSavedOwnerLogins(
+  dataDir: string,
+  usernames: (string | null)[],
+): Promise<void> {
+  const sessions = new RemoteSessionService({
+    dataDir,
+    // Only reads and updates a file that is already there.
+    persistSessionsToDisk: true,
+  });
+  await sessions.initialize();
+  try {
+    for (const username of new Set(usernames))
+      if (username) await sessions.invalidateUserSessions(username);
+  } finally {
+    sessions.shutdown();
+  }
+}
+
+/**
+ * Set up remote access with SRP authentication, enabled at once. With a relay,
+ * its registration is checked first, so a refused one leaves an existing setup
+ * as it was; without one, nothing is contacted.
  */
 export async function setupRemoteAccess(
   options: SetupRemoteAccessOptions,
 ): Promise<void> {
-  const { username, password, relayUrl = DEFAULT_RELAY_URL } = options;
+  const { username, password, noRelay = false } = options;
 
   // Validate inputs
-  if (!username || username.length < 3) {
-    throw new Error("Username must be at least 3 characters");
-  }
-  if (username.length > 32) {
-    throw new Error("Username must be at most 32 characters");
-  }
-  if (!/^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]{1,2}$/.test(username)) {
-    throw new Error(
-      "Username can only contain lowercase letters, numbers, and hyphens (no leading/trailing hyphen)",
-    );
-  }
+  const usernameError = remoteAccessUsernameError(username);
+  if (usernameError) throw new Error(usernameError);
   if (!password || password.length < 8) {
     throw new Error("Password must be at least 8 characters");
   }
+  if (noRelay && options.relayUrl !== undefined) {
+    throw new Error("Choose either a relay URL or no relay, not both");
+  }
+  const relayUrl = normalizeRelayUrl(options.relayUrl ?? DEFAULT_RELAY_URL);
 
   const dataDir = getDataDir();
-
-  // Initialize services
-  const installService = new InstallService({ dataDir });
-  await installService.initialize();
-  const installId = installService.getInstallId();
-
   const remoteAccessService = new RemoteAccessService({ dataDir });
   await remoteAccessService.initialize();
+  const existingUsername = remoteAccessService.getUsername();
 
-  // Set relay config first (required before configure)
-  await remoteAccessService.setRelayConfig({ url: relayUrl, username });
+  // A limited user's saved logins would become the owner's. Keeping the name
+  // the owner already has is no change (remote-access/routes.ts).
+  const limitedUsersService = new LimitedUsersService({ dataDir });
+  await limitedUsersService.initialize();
+  if (
+    username !== existingUsername &&
+    limitedUsersService.hasUsername(username)
+  ) {
+    throw new Error(`Username "${username}" is already used by a limited user`);
+  }
 
-  // Configure SRP credentials
-  await remoteAccessService.configure(password);
+  if (!noRelay) {
+    const installService = new InstallService({ dataDir });
+    await installService.initialize();
+    console.log("Verifying username availability with relay...");
+    const result = await verifyRelayRegistration({
+      relayUrl,
+      username,
+      installId: installService.getInstallId(),
+    });
+    if (!result.success) {
+      throw new Error(`Relay registration failed: ${result.error}`);
+    }
+  }
 
-  console.log(`Relay configured: ${relayUrl}`);
-  console.log(`Username: ${username}`);
-
-  // Try to register with the relay to verify username availability
-  console.log("Verifying username availability with relay...");
-
-  const result = await verifyRelayRegistration({
-    relayUrl,
-    username,
-    installId,
+  await remoteAccessService.configure(
+    password,
+    noRelay
+      ? { username, relayEnabled: false }
+      : { username, relayEnabled: true, relayUrl },
+  );
+  await endSavedOwnerLogins(dataDir, [existingUsername, username]);
+  configureAuthAudit(dataDir);
+  await recordAuthEvent(undefined, {
+    event: "remote-access-configure",
+    outcome: "success",
+    account: username,
+    details: { mode: noRelay ? "direct-only" : "relay", via: "cli" },
   });
 
-  if (result.success) {
-    console.log("Remote access configured successfully.");
+  console.log("Remote access configured successfully.");
+  console.log(`Username: ${username}`);
+  if (noRelay) {
+    console.log("Relay: none (direct connections only)");
+    console.log(
+      "Clients connect directly to this server's /api/ws, such as ws://<host>:<port>/api/ws.",
+    );
+  } else {
+    console.log(`Relay configured: ${relayUrl}`);
     console.log(
       `You can now connect via: ${relayUrl.replace("/ws", "")}/${username}`,
     );
-  } else {
-    // Registration failed - clean up the configuration
-    await remoteAccessService.clearCredentials();
-    await remoteAccessService.clearRelayConfig();
-    throw new Error(`Relay registration failed: ${result.error}`);
   }
+  console.log(
+    "Restart Yep Anywhere if it is running; it reads this setup only at startup.",
+  );
 }
 
 interface VerifyResult {
