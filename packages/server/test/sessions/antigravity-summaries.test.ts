@@ -20,7 +20,10 @@ import { AntigravityBackground } from "../../src/sdk/providers/antigravity-backg
 import { AntigravitySubagentTracker } from "../../src/sdk/providers/antigravity-subagent-tracker.js";
 import { AntigravitySessionCatalogAdapter } from "../../src/sessions/catalog-adapters/antigravity-catalog-adapter.js";
 import { createCollectionCatalogAdapters } from "../../src/sessions/catalog-adapters/collection-catalog-adapters.js";
-import { readAntigravityMetadata } from "../../src/sessions/antigravity-metadata.js";
+import {
+  closeAntigravitySummaryReaders,
+  readAntigravityMetadata,
+} from "../../src/sessions/antigravity-metadata.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
 import {
   AntigravitySummariesReader,
@@ -32,7 +35,10 @@ import {
 import { ChildActivityOverlay } from "../../src/sessions/child-source-activity.js";
 import { RetainedSessionCollections } from "../../src/services/RetainedSessionCollections.js";
 import { DiscoverySqliteService } from "../../src/storage/discovery-sqlite.js";
-import { ProviderSqliteWorkerHost } from "../../src/storage/provider-sqlite-worker-host.js";
+import {
+  getProviderSqliteWorker,
+  ProviderSqliteWorkerHost,
+} from "../../src/storage/provider-sqlite-worker-host.js";
 import { loadSqliteDriver } from "../../src/storage/sqlite.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
 import { FileWatcher } from "../../src/watcher/FileWatcher.js";
@@ -97,6 +103,7 @@ async function createSummariesFixture(options: { oldSchema?: boolean } = {}) {
   const reader = new AntigravitySummariesReader(dbPath);
   cleanup.push(async () => {
     await reader.close();
+    await closeAntigravitySummaryReaders(dbPath);
     db.close();
     await rm(root, { recursive: true, force: true });
   });
@@ -1360,5 +1367,138 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
       "2026-11-21T17:01:00.000Z",
     );
     expect(overlay.overlay(updated)).toBe(updated);
+  });
+
+  it("keeps conversation_summaries.db open across WAL writes and releases handles on LRU eviction and cleanup", async () => {
+    await closeAntigravitySummaryReaders();
+    const f = await createSummariesFixture();
+    await writeFile(join(f.conversationsDir, `${PARENT_ID}.db`), "parent");
+    const insert = f.db.prepare(
+      "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    );
+    try {
+      insert.run(
+        PARENT_ID,
+        "Initial Title",
+        f.projectUri,
+        "",
+        "",
+        0,
+        "CASCADE_RUN_STATUS_IDLE",
+        0,
+        0,
+        "2026-11-21 17:00:00+00:00",
+      );
+    } finally {
+      insert.finalize();
+    }
+
+    const worker = getProviderSqliteWorker();
+    const runSpy = vi.spyOn(worker, "run");
+    const closePathSpy = vi.spyOn(worker, "closePath");
+    try {
+      const first = await readAntigravityMetadata(
+        f.conversationsDir,
+        PARENT_ID,
+      );
+      expect(first?.title).toBe("Initial Title");
+      expect(runSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          op: "antigravity.readRow",
+          databasePath: f.dbPath,
+          keepOpen: true,
+        }),
+      );
+      expect(closePathSpy).not.toHaveBeenCalled();
+
+      // A WAL write invalidates the row cache and re-reads while keeping the handle open.
+      f.db.exec(
+        `UPDATE conversation_summaries SET title = 'After WAL' WHERE conversation_id = '${PARENT_ID}'`,
+      );
+      const afterWal = await readAntigravityMetadata(
+        f.conversationsDir,
+        PARENT_ID,
+        { summaryBulkLimit: 10 },
+      );
+      expect(afterWal?.title).toBe("After WAL");
+      expect(runSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          op: "antigravity.readAllRows",
+          databasePath: f.dbPath,
+          keepOpen: true,
+        }),
+      );
+      expect(closePathSpy).not.toHaveBeenCalled();
+
+      // Explicit cleanup releases the worker handle so temp directory removal succeeds on Windows.
+      await closeAntigravitySummaryReaders(f.dbPath);
+      expect(closePathSpy).toHaveBeenCalledWith(f.dbPath);
+
+      // Exceeding MAX_SUMMARY_CACHE_PATHS (16) evicts and closes the oldest path cleanly.
+      closePathSpy.mockClear();
+      const extraStores: Array<{
+        root: string;
+        conversationsDir: string;
+        dbPath: string;
+      }> = [];
+      try {
+        for (let i = 0; i < 17; i++) {
+          const storeRoot = await realpath(
+            await mkdtemp(join(tmpdir(), `ya-agy-evict-${i}-`)),
+          );
+          const proj = join(storeRoot, "project");
+          const cli = join(storeRoot, "antigravity-cli");
+          const convs = join(cli, "conversations");
+          const summariesPath = join(cli, "conversation_summaries.db");
+          await mkdir(proj, { recursive: true });
+          await mkdir(convs, { recursive: true });
+          await writeFile(join(convs, `${PARENT_ID}.db`), "parent");
+          const storeDb = loadSqliteDriver()!.open(summariesPath);
+          try {
+            storeDb.exec(`
+              PRAGMA journal_mode=WAL;
+              CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL DEFAULT '',
+                workspace_uris TEXT NOT NULL
+              );
+            `);
+            const ins = storeDb.prepare(
+              "INSERT INTO conversation_summaries VALUES (?, ?, ?)",
+            );
+            ins.run(
+              PARENT_ID,
+              `Store ${i}`,
+              JSON.stringify([pathToFileURL(proj).href]),
+            );
+            ins.finalize();
+          } finally {
+            storeDb.close();
+          }
+          extraStores.push({
+            root: storeRoot,
+            conversationsDir: convs,
+            dbPath: summariesPath,
+          });
+          const meta = await readAntigravityMetadata(convs, PARENT_ID);
+          expect(meta?.title).toBe(`Store ${i}`);
+        }
+
+        // Wait for the fire-and-forget eviction closePath to settle, then verify
+        // the evicted store's temp directory can be removed immediately (even on Windows).
+        await vi.waitFor(() => {
+          expect(closePathSpy).toHaveBeenCalledWith(extraStores[0]!.dbPath);
+        });
+        await rm(extraStores[0]!.root, { recursive: true, force: true });
+      } finally {
+        await closeAntigravitySummaryReaders();
+        for (const store of extraStores) {
+          await rm(store.root, { recursive: true, force: true });
+        }
+      }
+    } finally {
+      runSpy.mockRestore();
+      closePathSpy.mockRestore();
+    }
   });
 });

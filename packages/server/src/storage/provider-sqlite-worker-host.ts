@@ -115,7 +115,7 @@ type AntigravityTrackerRequest = { databasePath: string } & (
 );
 
 type AntigravityErrorRequest = { scope: string; conversationId: string } & (
-  | { op: "antigravity.latestError" }
+  | { op: "antigravity.latestError"; includeStamp?: boolean }
   | {
       op: "antigravity.errorRanges";
       ranges: readonly (readonly [number, number])[];

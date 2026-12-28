@@ -6,7 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
 import { AntigravityLiveProjection } from "../../src/sdk/providers/antigravity-live-projection.js";
 import { ownAntigravitySession } from "../../src/sdk/providers/antigravity-owners.js";
-import { ANTIGRAVITY_MODEL_PROBE_PREFIX } from "../../src/sessions/antigravity-metadata.js";
+import {
+  ANTIGRAVITY_MODEL_PROBE_PREFIX,
+  closeAntigravitySummaryReaders,
+} from "../../src/sessions/antigravity-metadata.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
 import { AntigravitySessionCatalogAdapter } from "../../src/sessions/catalog-adapters/antigravity-catalog-adapter.js";
 import { ExternalSessionTracker } from "../../src/supervisor/ExternalSessionTracker.js";
@@ -33,7 +36,10 @@ afterEach(async () => {
  */
 async function harness() {
   const root = await realpath(await mkdtemp(join(tmpdir(), "ya-agy-writer-")));
-  cleanups.push(() => rm(root, { recursive: true, force: true }));
+  cleanups.push(async () => {
+    await closeAntigravitySummaryReaders();
+    await rm(root, { recursive: true, force: true });
+  });
   const store = join(root, "antigravity-cli");
   const scope = join(store, "conversations");
   await mkdir(scope, { recursive: true });

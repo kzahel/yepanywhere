@@ -22,6 +22,7 @@ import { toUrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createProviderConversationSource } from "../../src/conversation/provider-conversation-source.js";
 import { getClaudeResumeBlockerFromReader } from "../../src/routes/session-claude-resume-guard.js";
+import { closeAntigravitySummaryReaders } from "../../src/sessions/antigravity-metadata.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
 import type { SessionCatalogRow } from "../../src/sessions/catalog-types.js";
 import {
@@ -63,6 +64,7 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const dispose of cleanup.reverse()) await dispose();
   cleanup = [];
+  await closeAntigravitySummaryReaders();
   vi.restoreAllMocks();
   await rm(dir, { recursive: true, force: true });
 });

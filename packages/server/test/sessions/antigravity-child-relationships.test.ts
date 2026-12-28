@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { nativeSessionRef, parseNativeSessionId } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { closeAntigravitySummaryReaders } from "../../src/sessions/antigravity-metadata.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
 import {
   AntigravitySummariesReader,
@@ -191,6 +192,7 @@ async function createFixture(
   cleanup.push(async () => {
     await service.close();
     await reader.close();
+    await closeAntigravitySummaryReaders(dbPath);
     insertStmt?.finalize();
     db?.close();
     profile.close();

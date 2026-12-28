@@ -14,6 +14,7 @@ import { CodexProvider } from "../../src/sdk/providers/codex.js";
 import { RecentsService } from "../../src/recents/index.js";
 import { PublicShareService } from "../../src/services/PublicShareService.js";
 import { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
+import { closeAntigravitySummaryReaders } from "../../src/sessions/antigravity-metadata.js";
 import { resolveNativeSessionRef } from "../../src/sessions/SessionIdentityStore.js";
 import { DiscoverySqliteService } from "../../src/storage/discovery-sqlite.js";
 import { createApp } from "../setup/create-app.js";
@@ -52,6 +53,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await stop?.();
+  await closeAntigravitySummaryReaders();
   await rm(root, { recursive: true, force: true });
   vi.restoreAllMocks();
 });

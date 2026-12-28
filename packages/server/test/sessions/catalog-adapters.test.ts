@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openTestCatalog } from "../utils/session-catalog.js";
 import { closeTestDiscoveryDatabases } from "../utils/session-metadata-database.js";
+import { closeAntigravitySummaryReaders } from "../../src/sessions/antigravity-metadata.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
 import { writeAntigravitySummaries } from "../utils/antigravity-store.js";
 import { encodeProjectId } from "../../src/projects/paths.js";
@@ -34,6 +35,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  await closeAntigravitySummaryReaders();
   closeTestDiscoveryDatabases();
   await rm(root, { recursive: true, force: true });
 });

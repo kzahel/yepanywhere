@@ -23,6 +23,7 @@ import {
 } from "../../src/sdk/providers/antigravity-owners.js";
 import { HostedNativeOwnerSync } from "../../src/sdk/providers/hosted-native-owner.js";
 import type { SDKMessage } from "../../src/sdk/types.js";
+import { closeAntigravitySummaryReaders } from "../../src/sessions/antigravity-metadata.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
 import { ownHostedAntigravitySession } from "../utils/antigravity-hosted-owner.js";
 import { writeAntigravitySummaries } from "../utils/antigravity-store.js";
@@ -59,6 +60,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   for (const reader of readers.splice(0)) await reader.close();
+  await closeAntigravitySummaryReaders();
   vi.unstubAllEnvs();
   await rm(root, { recursive: true, force: true });
 });

@@ -12,6 +12,7 @@ import {
   closeTestDiscoveryDatabases,
   openTestDiscoveryDatabase,
 } from "../utils/session-metadata-database.js";
+import { closeAntigravitySummaryReaders } from "../../src/sessions/antigravity-metadata.js";
 import { AntigravitySessionCatalogAdapter } from "../../src/sessions/catalog-adapters/antigravity-catalog-adapter.js";
 import { collectionCatalogAdapters } from "../../src/sessions/catalog-adapters/collection-catalog-adapters.js";
 import { nativeCatalogAdapters } from "../../src/sessions/catalog-adapters/native-catalog-registry.js";
@@ -36,6 +37,7 @@ afterEach(async () => {
   await collections?.dispose();
   await scanner?.dispose();
   vi.restoreAllMocks();
+  await closeAntigravitySummaryReaders();
   closeTestDiscoveryDatabases();
   await rm(root, { recursive: true, force: true });
 });

@@ -18,6 +18,7 @@ import {
   EMPTY_ANTIGRAVITY_LOG,
   setAntigravityLiveLimitsForTests,
 } from "../../src/sdk/providers/antigravity-live-projection.js";
+import { closeAntigravitySummaryReaders } from "../../src/sessions/antigravity-metadata.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
 import { writeAntigravitySummaries } from "../utils/antigravity-store.js";
 import {
@@ -50,6 +51,7 @@ beforeEach(async () => {
   await mkdir(dir, { recursive: true });
 });
 afterEach(async () => {
+  await closeAntigravitySummaryReaders();
   closeTestDiscoveryDatabases();
   await rm(dir, { recursive: true, force: true });
 });

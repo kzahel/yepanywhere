@@ -34,6 +34,7 @@ import { EventBus } from "../src/watcher/EventBus.js";
 import { ProviderSessionWatcherRegistry } from "../src/watcher/ProviderSessionWatcherRegistry.js";
 import { parseNativeSessionId, toUrlProjectId } from "@yep-anywhere/shared";
 import { routerFixtureFor } from "./utils/agent-auth-router-fixture.js";
+import { closeAntigravitySummaryReaders } from "../src/sessions/antigravity-metadata.js";
 import { writeAntigravitySummaries } from "./utils/antigravity-store.js";
 import {
   closeTestDiscoveryDatabases,
@@ -48,6 +49,7 @@ afterEach(async () => {
   delete process.env.ANTIGRAVITY_ACP_PATH;
   delete process.env.CLOUD_CODE_URL;
   delete process.env.GEMINI_HOME;
+  await closeAntigravitySummaryReaders();
   closeTestDiscoveryDatabases();
   while (cleanups.length) {
     await cleanups.pop()!();

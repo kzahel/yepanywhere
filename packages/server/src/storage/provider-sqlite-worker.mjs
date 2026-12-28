@@ -157,16 +157,47 @@ function getStatement(entry, sql) {
   return stmt;
 }
 
+function entryFileIdentity(info) {
+  if (!info) return undefined;
+  return {
+    dev: info.dev,
+    ino: info.ino,
+    birthtimeMs: info.birthtimeMs > 0 ? info.birthtimeMs : 0,
+    size: info.size,
+  };
+}
+
+function canReuseEntry(existing, info, stamp, immutable) {
+  if (existing.immutable !== immutable) return false;
+  if (existing.stamp === stamp) return true;
+  if (!info || !existing.file) return false;
+  // Filesystems without stable inode numbers fall back to exact stat stamps.
+  if (info.ino === 0 || existing.file.ino === 0) return false;
+  if (existing.file.dev !== info.dev || existing.file.ino !== info.ino) {
+    return false;
+  }
+  const birthtimeMs = info.birthtimeMs > 0 ? info.birthtimeMs : 0;
+  if (existing.file.birthtimeMs !== birthtimeMs) {
+    return false;
+  }
+  // In-place WAL checkpoints keep or grow the .db file; a shrink signals
+  // truncation or replacement and forces a cold reopen.
+  return info.size >= existing.file.size;
+}
+
 function openEntry(
   physicalPath,
   requestedPath,
   stamp,
   keepOpen,
   immutable = false,
+  info = undefined,
 ) {
   if (keepOpen) {
     const existing = handles.get(physicalPath);
-    if (existing && existing.stamp === stamp) {
+    if (existing && canReuseEntry(existing, info, stamp, immutable)) {
+      existing.stamp = stamp;
+      if (info) existing.file = entryFileIdentity(info);
       handles.delete(physicalPath);
       handles.set(physicalPath, existing);
       return { entry: existing, ephemeral: false };
@@ -190,6 +221,8 @@ function openEntry(
     openId: `${workerToken}:${++nextOpenId}`,
     db,
     stamp,
+    file: entryFileIdentity(info),
+    immutable,
     requestedPath,
     statements: new Map(),
     cachedSchemaVersion: undefined,
@@ -228,6 +261,8 @@ function runSingleQuery(req) {
     req.path,
     stamp,
     keepOpen,
+    false,
+    before,
   );
   try {
     const stmt = getStatement(entry, req.sql);
@@ -285,7 +320,14 @@ function runBatchQuery(req) {
     return { unavailable: true };
   }
   const stamp = statStamp(info);
-  const { entry, ephemeral } = openEntry(req.path, req.path, stamp, keepOpen);
+  const { entry, ephemeral } = openEntry(
+    req.path,
+    req.path,
+    stamp,
+    keepOpen,
+    false,
+    info,
+  );
   try {
     const results = [];
     const runSteps = () => {
@@ -360,6 +402,8 @@ function openAntigravityEntry(databasePath, keepOpen) {
       databasePath,
       stamp,
       keepOpen,
+      false,
+      info,
     );
     return { entry, ephemeral, fileStateStamp };
   } catch (error) {
@@ -704,6 +748,9 @@ function handleAntigravityReadRow(req) {
     }
     const sql = `SELECT ${selectAntigravityColumns(columns)} FROM conversation_summaries WHERE conversation_id = ?`;
     return getStatement(entry, sql).get(req.conversationId) ?? undefined;
+  } catch (error) {
+    if (!ephemeral) closePath(req.databasePath);
+    throw error;
   } finally {
     if (ephemeral) closeEntry(entry);
   }
@@ -721,6 +768,9 @@ function handleAntigravityReadAllRows(req) {
     const rawRows = getStatement(entry, sql).all(req.limit + 1);
     const complete = rawRows.length <= req.limit;
     return { rawRows: rawRows.slice(0, req.limit), complete };
+  } catch (error) {
+    if (!ephemeral) closePath(req.databasePath);
+    throw error;
   } finally {
     if (ephemeral) closeEntry(entry);
   }
@@ -1242,18 +1292,27 @@ function decodeErrorRow(row) {
 // Keep raw protobuf blobs (up to 1 MiB per row) and decoding inside the worker.
 function readAntigravityErrors(req) {
   const latest = req.op === "antigravity.latestError";
-  const missing = latest ? undefined : [];
-  let path, immutable;
+  const includeStamp = latest && req.includeStamp === true;
+  const missing = latest
+    ? includeStamp
+      ? { step: undefined, stamp: undefined }
+      : undefined
+    : [];
+  let path, immutable, stamp;
   try {
     const scope = realpathSync(req.scope);
     if (scope !== req.scope) return missing;
     path = join(scope, `${req.conversationId}.db`);
-    if (!assertInStoreSync(scope, path, false)) return missing;
+    const info = assertInStoreSync(scope, path, false);
+    if (!info) return missing;
     const wal = assertInStoreSync(scope, `${path}-wal`, false);
     const shm = assertInStoreSync(scope, `${path}-shm`, false);
     // A normal read-only open can still create missing sidecars. Immutable
     // ignores WAL frames, so use it only when the live pair is absent.
     immutable = !(wal && shm);
+    if (includeStamp) {
+      stamp = `${statStamp(info)}|${wal ? statStamp(wal) : "none"}|${shm ? "shm" : "none"}`;
+    }
   } catch {
     return missing;
   }
@@ -1272,9 +1331,11 @@ function readAntigravityErrors(req) {
         STEP_TYPE_ERROR_MESSAGE,
         MAX_METADATA_BYTES,
       );
-      return row?.step_type === STEP_TYPE_ERROR_MESSAGE
-        ? decodeErrorRow(row)
-        : undefined;
+      const step =
+        row?.step_type === STEP_TYPE_ERROR_MESSAGE
+          ? decodeErrorRow(row)
+          : undefined;
+      return includeStamp ? { step, stamp } : step;
     }
 
     const stmt = getStatement(

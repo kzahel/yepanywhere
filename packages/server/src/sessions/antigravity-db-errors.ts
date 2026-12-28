@@ -1,3 +1,6 @@
+import type { Stats } from "node:fs";
+import { realpath, stat } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { getLogger } from "../logging/logger.js";
 import type { AntigravityLiveProjection } from "../sdk/providers/antigravity-live-projection.js";
 import type { AntigravityLogBoundary } from "../sdk/providers/antigravity-log-boundary.js";
@@ -116,12 +119,181 @@ export async function readAntigravityDbErrorSteps(
   }
 }
 
+const MAX_LATEST_STEP_ERROR_CACHE_ENTRIES = 64;
+
+interface LatestStepErrorCacheEntry {
+  stamp: string;
+  value: AntigravityDbErrorStep | undefined;
+}
+
+interface LatestStepErrorInFlight {
+  /** Stamp verified before dispatch, or undefined for an unprimed cold read. */
+  stamp: string | undefined;
+  promise: Promise<AntigravityDbErrorStep | undefined>;
+}
+
+interface LatestStepErrorHostCache {
+  entries: Map<string, LatestStepErrorCacheEntry>;
+  inFlight: Map<string, LatestStepErrorInFlight>;
+}
+
+const latestStepErrorCaches = new WeakMap<
+  ProviderSqliteWorkerHost,
+  LatestStepErrorHostCache
+>();
+
+function getLatestStepErrorCache(
+  workerHost: ProviderSqliteWorkerHost,
+): LatestStepErrorHostCache {
+  let cache = latestStepErrorCaches.get(workerHost);
+  if (!cache) {
+    cache = { entries: new Map(), inFlight: new Map() };
+    latestStepErrorCaches.set(workerHost, cache);
+  }
+  return cache;
+}
+
+function statStamp(info: Stats): string {
+  return `${info.dev}:${info.ino}:${info.mtimeMs}:${info.ctimeMs}:${info.size}`;
+}
+
+async function statInStoreOptional(
+  storeDir: string,
+  filePath: string,
+): Promise<Stats | null | "invalid"> {
+  let physical: string;
+  try {
+    physical = await realpath(filePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    return "invalid";
+  }
+  const expectedName = basename(filePath);
+  if (dirname(physical) !== storeDir || basename(physical) !== expectedName) {
+    return "invalid";
+  }
+  try {
+    const info = await stat(physical);
+    return info.isFile() ? info : "invalid";
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    return "invalid";
+  }
+}
+
+async function readConversationDbStamp(
+  scope: string,
+  conversationId: string,
+): Promise<string | undefined> {
+  let physicalScope: string;
+  try {
+    physicalScope = await realpath(scope);
+  } catch {
+    return undefined;
+  }
+  if (physicalScope !== scope) return undefined;
+  const dbPath = join(physicalScope, `${conversationId}.db`);
+  const [dbInfo, walInfo, shmInfo] = await Promise.all([
+    statInStoreOptional(physicalScope, dbPath),
+    statInStoreOptional(physicalScope, `${dbPath}-wal`),
+    statInStoreOptional(physicalScope, `${dbPath}-shm`),
+  ]);
+  if (!dbInfo || dbInfo === "invalid") return undefined;
+  if (walInfo === "invalid" || shmInfo === "invalid") return undefined;
+  return `${statStamp(dbInfo)}|${walInfo ? statStamp(walInfo) : "none"}|${shmInfo ? "shm" : "none"}`;
+}
+
+function storeLatestStepErrorCache(
+  entries: Map<string, LatestStepErrorCacheEntry>,
+  key: string,
+  entry: LatestStepErrorCacheEntry,
+): void {
+  entries.delete(key);
+  entries.set(key, entry);
+  if (entries.size > MAX_LATEST_STEP_ERROR_CACHE_ENTRIES) {
+    const oldest = entries.keys().next().value;
+    if (oldest !== undefined) entries.delete(oldest);
+  }
+}
+
+function cloneStepError(
+  step: AntigravityDbErrorStep | undefined,
+): AntigravityDbErrorStep | undefined {
+  return step ? { ...step } : undefined;
+}
+
+function fetchLatestStepError(
+  cache: LatestStepErrorHostCache,
+  key: string,
+  scope: string,
+  conversationId: string,
+  workerHost: ProviderSqliteWorkerHost,
+  expectedStamp: string | undefined,
+): Promise<AntigravityDbErrorStep | undefined> {
+  const existing = cache.inFlight.get(key);
+  if (
+    existing &&
+    (expectedStamp === undefined || existing.stamp === expectedStamp)
+  ) {
+    return existing.promise;
+  }
+  const job: LatestStepErrorInFlight = {
+    stamp: expectedStamp,
+    promise: workerHost
+      .run<{
+        step: AntigravityDbErrorStep | undefined;
+        stamp: string | undefined;
+      }>({
+        op: "antigravity.latestError",
+        scope,
+        conversationId,
+        includeStamp: true,
+      })
+      .then(
+        (result) => {
+          if (result.stamp !== undefined) {
+            storeLatestStepErrorCache(cache.entries, key, {
+              stamp: result.stamp,
+              value: result.step,
+            });
+          } else {
+            cache.entries.delete(key);
+          }
+          return result.step;
+        },
+        (error) => {
+          cache.entries.delete(key);
+          if (!loggedUnexpectedDbError) {
+            loggedUnexpectedDbError = true;
+            getLogger().warn(
+              { err: error, conversationId },
+              "Failed to read latest Antigravity DB error step",
+            );
+          }
+          return undefined;
+        },
+      )
+      .finally(() => {
+        if (cache.inFlight.get(key) === job) {
+          cache.inFlight.delete(key);
+        }
+      }),
+  };
+  cache.inFlight.set(key, job);
+  return job.promise;
+}
+
 /**
  * O(1) tail check on `conversations/<conversationId>.db`: returns the decoded
  * error step only when the latest recorded step in the conversation is a
  * `step_type = 17` (`ERROR_MESSAGE`) row. Uses `CASE` so non-error payloads
  * are never copied into JS, and opens cold DBs with `immutable=1` to avoid
  * creating `-wal`/`-shm` sidecars.
+ *
+ * Results are cached per `workerHost` (bounded LRU + in-flight coalescing) and
+ * revalidated with cheap async `realpath` + `stat` checks on `<id>.db` and its
+ * optional `-wal`/`-shm` sidecars without ever holding open SQLite handles on
+ * stopped conversation databases.
  */
 export async function readAntigravityLatestStepError(
   scope: string,
@@ -129,22 +301,41 @@ export async function readAntigravityLatestStepError(
   workerHost: ProviderSqliteWorkerHost = getProviderSqliteWorker(),
 ): Promise<AntigravityDbErrorStep | undefined> {
   if (!ANTIGRAVITY_SESSION_ID.test(conversationId)) return undefined;
-  try {
-    return await workerHost.run<AntigravityDbErrorStep | undefined>({
-      op: "antigravity.latestError",
-      scope,
-      conversationId,
-    });
-  } catch (error) {
-    if (!loggedUnexpectedDbError) {
-      loggedUnexpectedDbError = true;
-      getLogger().warn(
-        { err: error, conversationId },
-        "Failed to read latest Antigravity DB error step",
-      );
-    }
+  const cache = getLatestStepErrorCache(workerHost);
+  const key = `${scope}\0${conversationId}`;
+  const cached = cache.entries.get(key);
+  if (!cached) {
+    return cloneStepError(
+      await fetchLatestStepError(
+        cache,
+        key,
+        scope,
+        conversationId,
+        workerHost,
+        undefined,
+      ),
+    );
+  }
+  const currentStamp = await readConversationDbStamp(scope, conversationId);
+  if (!currentStamp) {
+    cache.entries.delete(key);
     return undefined;
   }
+  const latestCached = cache.entries.get(key);
+  if (latestCached && latestCached.stamp === currentStamp) {
+    storeLatestStepErrorCache(cache.entries, key, latestCached);
+    return cloneStepError(latestCached.value);
+  }
+  return cloneStepError(
+    await fetchLatestStepError(
+      cache,
+      key,
+      scope,
+      conversationId,
+      workerHost,
+      currentStamp,
+    ),
+  );
 }
 
 function antigravityDbErrorMessage(

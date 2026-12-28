@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseNativeSessionId, toUrlProjectId } from "@yep-anywhere/shared";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AntigravityLiveProjection,
   EMPTY_ANTIGRAVITY_LOG,
@@ -21,10 +21,13 @@ import type { SDKMessage } from "../../src/sdk/types.js";
 import {
   publishUnloggedAntigravityTurnErrors,
   readAntigravityDbErrorSteps,
+  readAntigravityLatestStepError,
 } from "../../src/sessions/antigravity-db-errors.js";
+import { closeAntigravitySummaryReaders } from "../../src/sessions/antigravity-metadata.js";
 import { readAntigravityLatestTerminalStatus } from "../../src/sessions/antigravity-runtime-status.js";
 import { readAntigravityResumePoint } from "../../src/sessions/antigravity-log-window.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
+import { ProviderSqliteWorkerHost } from "../../src/storage/provider-sqlite-worker-host.js";
 import { loadSqliteDriver } from "../../src/storage/sqlite.js";
 import { transcriptMessages } from "./provider-session-fixtures.js";
 
@@ -206,6 +209,7 @@ async function createConversationFixture(options?: {
 
   cleanup.push(async () => {
     closeConvDb();
+    await closeAntigravitySummaryReaders(summariesPath);
     await rm(root, { recursive: true, force: true });
   });
 
@@ -935,6 +939,163 @@ describe("Antigravity unlogged DB ERROR_MESSAGE recovery", () => {
           storageScope: cancelFixture.conversationsDir,
         }),
       ).toBeNull();
+    }
+  });
+
+  it("caches unchanged readAntigravityLatestStepError results per workerHost, invalidates on DB/WAL append, coalesces concurrent reads, and preserves cold zero-sidecar and symlink safety", async () => {
+    const f = await createConversationFixture({ stepCount: 2, walMode: true });
+    const quotaError =
+      "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 3h.";
+    f.insertStep(
+      1,
+      17,
+      3,
+      buildErrorStepPayload({
+        stepType: 17,
+        status: 3,
+        seconds: 1796920720,
+        fullMsg: quotaError,
+      }),
+    );
+    f.closeConvDb();
+    expect(await readdir(f.conversationsDir)).toEqual([`${CONV_ID}.db`]);
+
+    const host = new ProviderSqliteWorkerHost();
+    const otherHost = new ProviderSqliteWorkerHost();
+    cleanup.push(async () => {
+      await host.close();
+      await otherHost.close();
+    });
+    const runSpy = vi.spyOn(host, "run");
+    const otherRunSpy = vi.spyOn(otherHost, "run");
+
+    // 1) Concurrent cold reads coalesce to one worker call and preserve zero sidecars.
+    const concurrent = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        readAntigravityLatestStepError(f.conversationsDir, CONV_ID, host),
+      ),
+    );
+    expect(runSpy).toHaveBeenCalledTimes(1);
+    for (const item of concurrent) {
+      expect(item).toMatchObject({ step: 1, error: quotaError });
+    }
+    expect(await readdir(f.conversationsDir)).toEqual([`${CONV_ID}.db`]);
+
+    // Mutating a returned object must not corrupt the cached value.
+    concurrent[0]!.error = "mutated";
+
+    // 2) Subsequent reads on an unchanged cold DB hit the cache with 0 worker calls.
+    const cachedHit = await readAntigravityLatestStepError(
+      f.conversationsDir,
+      CONV_ID,
+      host,
+    );
+    expect(cachedHit).toMatchObject({ step: 1, error: quotaError });
+    expect(runSpy).toHaveBeenCalledTimes(1);
+    expect(await readdir(f.conversationsDir)).toEqual([`${CONV_ID}.db`]);
+
+    // 3) Cache is scoped per workerHost via WeakMap (custom hosts never collide).
+    const otherHit = await readAntigravityLatestStepError(
+      f.conversationsDir,
+      CONV_ID,
+      otherHost,
+    );
+    expect(otherHit).toMatchObject({ step: 1, error: quotaError });
+    expect(otherRunSpy).toHaveBeenCalledTimes(1);
+    expect(runSpy).toHaveBeenCalledTimes(1);
+
+    // 4) Appending a non-error step in live WAL mode invalidates the cache, and
+    // the resulting `undefined` answer is also cached while WAL stays unchanged.
+    const liveDb = loadSqliteDriver()!.open(f.convDbPath);
+    try {
+      liveDb.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;");
+      const insert = liveDb.prepare(
+        "INSERT INTO steps (idx, step_type, status, metadata, step_payload) VALUES (?, ?, ?, NULL, ?)",
+      );
+      try {
+        insert.run(2, 15, 3, null);
+        // Concurrent reads after invalidation coalesce to one worker call.
+        const afterNonError = await Promise.all([
+          readAntigravityLatestStepError(f.conversationsDir, CONV_ID, host),
+          readAntigravityLatestStepError(f.conversationsDir, CONV_ID, host),
+        ]);
+        expect(afterNonError).toEqual([undefined, undefined]);
+        expect(runSpy).toHaveBeenCalledTimes(2);
+
+        // Repeat while WAL is unchanged -> 0 extra worker calls.
+        expect(
+          await readAntigravityLatestStepError(
+            f.conversationsDir,
+            CONV_ID,
+            host,
+          ),
+        ).toBeUndefined();
+        expect(runSpy).toHaveBeenCalledTimes(2);
+
+        // Appending a new WAL-only error step invalidates the cached `undefined`.
+        const nextError = "RESOURCE_EXHAUSTED (code 429): Second quota hit";
+        insert.run(
+          3,
+          17,
+          3,
+          buildErrorStepPayload({
+            stepType: 17,
+            status: 3,
+            seconds: 1796920900,
+            fullMsg: nextError,
+          }),
+        );
+        expect(
+          await readAntigravityLatestStepError(
+            f.conversationsDir,
+            CONV_ID,
+            host,
+          ),
+        ).toMatchObject({ step: 3, error: nextError });
+        expect(runSpy).toHaveBeenCalledTimes(3);
+      } finally {
+        insert.finalize();
+      }
+    } finally {
+      liveDb.close();
+    }
+
+    // 5) Symlinked/junctioned scope aliases are rejected without reading outside the store.
+    const aliasScope = join(f.root, "alias-conversations");
+    await symlink(
+      f.conversationsDir,
+      aliasScope,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    expect(
+      await readAntigravityLatestStepError(aliasScope, CONV_ID, host),
+    ).toBeUndefined();
+
+    // 6) Replacing a cached DB with an escaping file symlink (when host permits
+    // file symlinks) or removing the DB invalidates the cache with 0 worker calls.
+    const callsBeforeEscape = runSpy.mock.calls.length;
+    const outsideDb = join(f.root, "outside-conv.db");
+    await writeFile(outsideDb, "outside");
+    await rm(f.convDbPath);
+    let createdFileSymlink = false;
+    try {
+      await symlink(outsideDb, f.convDbPath);
+      createdFileSymlink = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+    }
+    expect(
+      await readAntigravityLatestStepError(f.conversationsDir, CONV_ID, host),
+    ).toBeUndefined();
+    expect(runSpy).toHaveBeenCalledTimes(callsBeforeEscape);
+    if (createdFileSymlink) {
+      expect(
+        await readAntigravityLatestStepError(
+          f.conversationsDir,
+          CONV_ID,
+          otherHost,
+        ),
+      ).toBeUndefined();
     }
   });
 });

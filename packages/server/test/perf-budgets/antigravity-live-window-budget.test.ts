@@ -23,6 +23,7 @@ import {
 import { ownAntigravitySession } from "../../src/sdk/providers/antigravity-owners.js";
 import type { SDKMessage } from "../../src/sdk/types.js";
 import { readAntigravityResumePoint } from "../../src/sessions/antigravity-log-window.js";
+import { closeAntigravitySummaryReaders } from "../../src/sessions/antigravity-metadata.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
 import { transcriptMessages } from "../sessions/provider-session-fixtures.js";
 import { writeAntigravitySummaries } from "../utils/antigravity-store.js";
@@ -43,6 +44,7 @@ const ID = "c0ffee00-0000-4000-8000-000000000204";
 const cleanup: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
   setAntigravityLiveLimitsForTests();
+  await closeAntigravitySummaryReaders();
   for (const dispose of cleanup.splice(0).reverse()) await dispose();
 });
 

@@ -41,6 +41,7 @@ import {
 import { AntigravitySessionCatalogAdapter } from "../../../src/sessions/catalog-adapters/antigravity-catalog-adapter.js";
 import { createCatalogSessionLookup } from "../../../src/sessions/catalog-session-lookup.js";
 import { projectCatalogIdentities } from "../../../src/sessions/catalog-identity.js";
+import { closeAntigravitySummaryReaders } from "../../../src/sessions/antigravity-metadata.js";
 import { AntigravitySessionReader } from "../../../src/sessions/antigravity-reader.js";
 import type { SDKMessage } from "../../../src/sdk/types.js";
 import type { Process } from "../../../src/supervisor/Process.js";
@@ -333,6 +334,7 @@ describe("Antigravity native process boundary", () => {
     setAntigravityOpenLimitsForTests();
     await admissionFinished;
     admissionFinished = undefined;
+    await closeAntigravitySummaryReaders();
     closeTestDiscoveryDatabases();
     vi.unstubAllEnvs();
     await rm(directory, { recursive: true, force: true });

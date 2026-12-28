@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProviderCatalogFamily } from "../../src/sessions/provider-catalog-family.js";
 import { RetainedSessionCollections } from "../../src/services/RetainedSessionCollections.js";
+import { closeAntigravitySummaryReaders } from "../../src/sessions/antigravity-metadata.js";
 import { AntigravitySessionCatalogAdapter } from "../../src/sessions/catalog-adapters/antigravity-catalog-adapter.js";
 import { createCollectionCatalogAdapters } from "../../src/sessions/catalog-adapters/collection-catalog-adapters.js";
 import { getProviderSqliteWorker } from "../../src/storage/provider-sqlite-worker-host.js";
@@ -40,7 +41,12 @@ async function fixture(
   const root = await realpath(
     await mkdtemp(join(tmpdir(), "ya-agy-catalog-budget-")),
   );
-  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  cleanup.push(async () => {
+    await closeAntigravitySummaryReaders(
+      join(store, "conversation_summaries.db"),
+    );
+    await rm(root, { recursive: true, force: true });
+  });
   const project = join(root, "project");
   await mkdir(project);
   const store = join(root, "antigravity-cli");

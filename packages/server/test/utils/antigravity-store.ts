@@ -1,6 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { closeAntigravitySummaryReaders } from "../../src/sessions/antigravity-metadata.js";
 import { loadSqliteDriver } from "../../src/storage/sqlite.js";
 
 /**
@@ -24,6 +25,7 @@ export async function writeAntigravitySummaries(
 ): Promise<void> {
   await mkdir(join(store, "conversations"), { recursive: true });
   const path = join(store, "conversation_summaries.db");
+  await closeAntigravitySummaryReaders(path);
   await rm(path, { force: true });
   const db = loadSqliteDriver()!.open(path);
   try {

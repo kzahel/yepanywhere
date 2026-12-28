@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BroadcastChannel } from "node:worker_threads";
@@ -152,5 +152,107 @@ describe("ProviderSqliteWorkerHost", () => {
     expect(recovered.value).toEqual({ val: 42 });
     expect(host.getStats().workersStarted).toBe(2);
     await host.closePath(dbPath);
+  });
+
+  it("reuses a kept Antigravity handle across in-place WAL checkpoints, reopens on shrink, and invalidates relationship snapshots", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ya-provider-worker-checkpoint-"));
+    dirs.push(dir);
+    const dbPath = join(dir, "conversation_summaries.db");
+    const writer = openSqliteOrThrow(dbPath);
+    const host = new ProviderSqliteWorkerHost();
+    hosts.push(host);
+    try {
+      writer.exec(`
+        PRAGMA journal_mode = WAL;
+        PRAGMA wal_autocheckpoint = 0;
+        CREATE TABLE conversation_summaries (
+          conversation_id TEXT PRIMARY KEY,
+          title TEXT NOT NULL DEFAULT '',
+          workspace_uris TEXT NOT NULL,
+          parent_conversation_id TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT '',
+          not_fully_idle INTEGER NOT NULL DEFAULT 0,
+          killed INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT INTO conversation_summaries VALUES ('parent', 'Before', '[]', '', 'CASCADE_RUN_STATUS_IDLE', 0, 0);
+      `);
+
+      const openIdFrom = (versionKey: string) => {
+        const hash = versionKey.lastIndexOf("#");
+        const colon = versionKey.lastIndexOf(":");
+        return versionKey.slice(hash + 1, colon);
+      };
+
+      const readVersion = () =>
+        host.run<{ versionKey: string }>({
+          op: "antigravity.readActiveDirectChildren",
+          databasePath: dbPath,
+          parentId: "parent",
+          options: {},
+        });
+
+      const first = await readVersion();
+      const firstOpenId = openIdFrom(first.versionKey);
+      const snap1 = await host.run<{
+        rows: Array<{ conversation_id: string }>;
+      }>({
+        op: "antigravity.readRelationshipSnapshot",
+        databasePath: dbPath,
+        parentIds: ["parent"],
+        keepOpen: true,
+      });
+      expect(snap1.rows.map((r) => r.conversation_id)).toEqual(["parent"]);
+
+      // Grow the DB via WAL writes and force an in-place WAL checkpoint so the
+      // main .db file's mtime, ctime, and size all change on the same inode.
+      writer.exec("BEGIN");
+      const insert = writer.prepare(
+        "INSERT INTO conversation_summaries VALUES (?, ?, '[]', ?, 'CASCADE_RUN_STATUS_RUNNING', 1, 0)",
+      );
+      try {
+        insert.run("child-1", "Child", "parent");
+        for (let i = 0; i < 64; i++) {
+          insert.run(`pad-${i}`, "x".repeat(400), "");
+        }
+        writer.exec("COMMIT");
+      } finally {
+        insert.finalize();
+      }
+      writer.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+
+      const afterCheckpoint = await readVersion();
+      expect(openIdFrom(afterCheckpoint.versionKey)).toBe(firstOpenId);
+      expect(afterCheckpoint.versionKey).not.toBe(first.versionKey);
+
+      // Relationship snapshot cache must still invalidate via full fileStateStamp.
+      const snap2 = await host.run<{
+        rows: Array<{ conversation_id: string }>;
+      }>({
+        op: "antigravity.readRelationshipSnapshot",
+        databasePath: dbPath,
+        parentIds: ["parent"],
+        keepOpen: true,
+      });
+      expect(snap2.rows.map((r) => r.conversation_id)).toEqual([
+        "child-1",
+        "parent",
+      ]);
+
+      // Shrinking the DB in place (DELETE + VACUUM + TRUNCATE checkpoint) must
+      // force a handle reopen so truncated/rewritten pages are never read stale.
+      const sizeAfterCheckpoint = statSync(dbPath).size;
+      writer.exec(
+        "DELETE FROM conversation_summaries WHERE conversation_id LIKE 'pad-%'",
+      );
+      writer.exec("VACUUM");
+      writer.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      expect(statSync(dbPath).size).toBeLessThan(sizeAfterCheckpoint);
+      const afterShrink = await readVersion();
+      expect(openIdFrom(afterShrink.versionKey)).not.toBe(firstOpenId);
+      expect(host.getStats().workersStarted).toBe(1);
+    } finally {
+      writer.close();
+      await host.closePath(dbPath);
+    }
   });
 });

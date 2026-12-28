@@ -29,6 +29,7 @@ import type { SharedReads } from "../../src/lib/sharedReads.js";
 import type { SDKMessage } from "../../src/sdk/types.js";
 import { AntigravityTranscript } from "../../src/sdk/providers/antigravity-transcript.js";
 import { ownAntigravitySession } from "../../src/sdk/providers/antigravity-owners.js";
+import { closeAntigravitySummaryReaders } from "../../src/sessions/antigravity-metadata.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
 import {
   correlateAntigravitySubagentCalls,
@@ -112,6 +113,7 @@ async function createSubagentFixture() {
 
   cleanup.push(async () => {
     insert.finalize();
+    await closeAntigravitySummaryReaders(dbPath);
     db.close();
     await rm(root, { recursive: true, force: true });
   });

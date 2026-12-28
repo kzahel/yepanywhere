@@ -22,6 +22,7 @@ import { AntigravityRuntime } from "../../../src/sdk/providers/antigravity-runti
 import type { AgentSession } from "../../../src/sdk/providers/types.js";
 import type { CanUseTool, SDKMessage } from "../../../src/sdk/types.js";
 import { Process } from "../../../src/supervisor/Process.js";
+import { closeAntigravitySummaryReaders } from "../../../src/sessions/antigravity-metadata.js";
 import { writeAntigravitySummaries } from "../../utils/antigravity-store.js";
 
 /**
@@ -205,6 +206,7 @@ describe("Antigravity permission requests", () => {
   });
   afterEach(async () => {
     vi.unstubAllEnvs();
+    await closeAntigravitySummaryReaders();
     await rm(directory, { recursive: true, force: true });
   });
 
