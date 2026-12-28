@@ -17,6 +17,11 @@
   1,642 test/spec files excluding generated directories in the local checkout.
   These measure repository activity and scope, not active users or reliability.
 
+**December 28, 2026 follow-up:** the [README](https://github.com/get-bb/bb#readme)
+now offers a native Windows x64 installer, labeled alpha like the Linux
+AppImage, with WSL2 as the alternative. That supersedes the WSL2-only
+statements below. The repository had 7,128 stars.
+
 ## Assessment
 
 **Competitive threat: high for agent orchestration and desktop development;

@@ -2,7 +2,7 @@
 
 Analysis of similar tools in the AI coding agent supervisor space.
 
-**[Feature Matrix](feature-matrix.md)** — 2026-12-06 comparison of YA with
+**[Feature Matrix](feature-matrix.md)** — 2026-12-28 comparison of YA with
 Claude Code Remote Control, Codex Remote Control, T3 Code, Paseo, Warp, Paradev, Happy, bb and
 CosmoRemote, each column bounded by its dated review. The public
 [`/compare`](https://yepanywhere.com/compare) page renders a subset from
@@ -32,22 +32,22 @@ Official apps from AI providers:
 |------|------|-------------------|
 | [Codex App](codex-app.md) | macOS + cloud | Cloud sandboxes, automations, GitHub integration |
 | [Claude Code Desktop](claude-code-desktop.md) | Desktop (Electron) | Remote execution, Cowork for non-coders |
-| [Claude Code Remote Control](claude-code-remote-control.md) | CLI + claude.ai/code + Claude mobile apps | First-party remote for local Claude Code; server mode for on-demand sessions (2026-12-06) |
-| [Codex Remote Control](codex-remote-control.md) | ChatGPT desktop host + ChatGPT mobile/desktop controllers | First-party remote for Codex on macOS/Windows hosts (2026-12-06) |
+| [Claude Code Remote Control](claude-code-remote-control.md) | CLI + claude.ai/code + Claude mobile apps | First-party remote for local Claude Code; server mode for on-demand sessions (2026-12-28) |
+| [Codex Remote Control](codex-remote-control.md) | ChatGPT desktop host + ChatGPT mobile/desktop controllers | First-party remote for Codex on macOS/Windows hosts; a CLI daemon also exists (2026-12-28) |
 
 ## Third-Party Tools (Agent Supervisors)
 
 | Tool | Type | Agents | Key Differentiator |
 |------|------|--------|-------------------|
 | [Warp](warp.md) | Native desktop terminal + browser/mobile Remote Control | Warp Agent; 15 advertised local CLIs; Claude/Codex cloud harnesses | Direct local-agent remote supervision, attention mailbox, forks, review, hosted/self-hosted execution and adjacent Factories |
-| [T3 Code](t3code.md) | Web + desktop + native mobile | Codex, Claude, Cursor, Grok, OpenCode, Antigravity | Integrated workbench, offline mobile, multi-environment remote access, full source-control workflow |
+| [T3 Code](t3code.md) | Web + desktop + native mobile | Ten named agents plus any ACP agent | Integrated workbench, offline mobile, linked machines, scheduled tasks, MCP access for outside agents, full source-control workflow |
 | [Paseo](paseo.md) | Electron + native mobile + web + headless daemon + CLI | Ten documented integrations plus generic ACP and plugins | Managed worktrees, integrated review and preview, public mobile apps, encrypted multi-host access and optional Hub automation |
 | [bb](bb.md) | Web + desktop + early-access mobile shell | Claude, Codex, Pi, five named ACP agents + custom ACP | Extensible plugin workbench, durable workflows, scheduling, managed environments and multi-host execution |
 | [AionUi](aionui.md) | Desktop + WebUI + Telegram | 17 (ACP) | Messaging platform bots, cron scheduling, Zed ACP bridges |
 | [emdash](emdash.md) | Desktop app | 20+ | Multi-agent orchestration, git worktrees |
 | [Conductor](conductor.md) | macOS app | Claude, Codex | Git worktree isolation |
-| [Paradev](paradev.md) | Desktop + native mobile + headless host | Any CLI; structured chat for Claude, Codex, OpenCode, Pi | Managed Git worktrees, integrated GitHub review, cloud workspaces and event-triggered runs |
-| [HAPI](hapi.md) | Web + CLI | Claude, Codex, Gemini, OpenCode | CLI-wrapper architecture, terminal page |
+| [Paradev](paradev.md) | Desktop + native mobile + headless host | Any CLI; structured chat for Claude, Codex, OpenCode, Pi, Antigravity | Managed Git worktrees, integrated GitHub review, cloud workspaces and event-triggered runs |
+| [HAPI](hapi.md) | Web + CLI | Claude, Codex, Pi, OpenCode, Kimi, Grok (repository description, 2026-12-28) | CLI-wrapper architecture, terminal page |
 | [Happy](happy.md) | Desktop + headless runtime + native mobile; legacy CLI | Claude, Codex, Grok | Unified harness, persistent bots, encrypted mobile sync, shared team sessions and collaborative documents |
 | [Pi Roam](pi-roam.md) | Local Node server + web/mobile browser + macOS app + optional Radius relay | Pi (`pi-durable` / `pi-ai` own loop, 44 provider kinds) | 3-facet hot-reloading plugin OS, Places/Things/Roles multiplayer RBAC, sandboxed HTML widgets, shared canvas/docs, `pi-env` terminals, waterfall trace debugger (2026-12-27) |
 | [CosmoRemote](cosmoremote.md) | Native mobile + Mac bridge | Claude, Codex, Cursor, terminal | Multi-Mac mobile fleet and interactive simulator/emulator streaming |
@@ -131,14 +131,18 @@ The combination that most clearly distinguishes yepanywhere:
   execution, whose history stays readable
 - **Optional multi-account pooling** through the separately installed Agent
   Auth Router, with mid-session account switching for Claude and Codex
-- **Cross-machine agent coordination** through Server Connections and the
-  alpha HTTP v0 Agent API
+- **Cross-provider, cross-machine agent coordination** through Server
+  Connections and the alpha, opt-in HTTP v0 Agent API
+
+On `main` but not in npm 0.15.1 (2026-12-04): Fleet Inbox across paired servers,
+Project Boss, session labels, API-only Schedules and several routers at once.
+Describe these as unreleased until a stable release carries them.
 
 These describe a combination, not individually unique capabilities. The
 [bb source review](bb.md) confirms conversation forks, daemon-owned execution
 and remote access there too. Against bb, emphasize provider-native history,
-the tiered inbox, application-layer E2E relay encryption, and native Windows
-support; bb currently requires WSL2 on Windows.
+the tiered inbox and application-layer E2E relay encryption. bb's native Windows
+installer is alpha.
 
 The [Warp source review](warp.md) also confirms local-agent Remote Control,
 attention notifications, earlier-turn native conversation forks and native
@@ -163,13 +167,15 @@ provider-native forks from explicit import and history-attachment forks.
 
 Features competitors have that we should consider:
 
-- **Git worktree creation and exact workspace rollback** per session
+- **Git worktree creation and exact workspace rollback** per session (YA runs
+  sessions in worktrees the user creates)
 - **Integrated terminal/browser and full forge workflows** (T3 Code)
 - **Native mobile store distribution** (T3 Code, Happy, CosmoRemote)
 - **Offline mobile outbox** (T3 Code)
 - **Phone-driven simulator build/test loop** (CosmoRemote)
-- **Multiple provider-account instances** with explicit resume rules (T3 Code)
-- **Scheduling/automations** (Codex App, AionUi)
+- **A management UI for schedules, and event triggers** (T3 Code, Paseo,
+  Paradev, Warp, Codex App); YA Schedules are API-only and unreleased
+- **Moving a session and its code to another machine** (T3 Code, Codex)
 - **Durable agent workflows and a general workbench plugin SDK** (bb)
 - **Messaging platform bots** as mobile proxy (AionUi — Telegram/Lark/DingTalk)
 
@@ -179,7 +185,8 @@ See **[Ecosystem](../ecosystem/)** for adjacent projects — agent-to-agent coor
 
 ## Last Updated
 
-2026-12-06 ([feature matrix](feature-matrix.md) refresh,
+2026-12-28 ([feature matrix](feature-matrix.md) refresh,
 [Claude Code Remote Control](claude-code-remote-control.md) and
-[Codex Remote Control](codex-remote-control.md) notes). Other
-reviews retain their own snapshot dates.
+[Codex Remote Control](codex-remote-control.md) notes, and dated follow-ups in
+the T3 Code, Paseo, Paradev and bb reviews). Other reviews retain their own
+snapshot dates.

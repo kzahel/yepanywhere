@@ -14,6 +14,24 @@ Paradev now has enough mobile review and agent control to compete directly for
 that workflow, especially for developers who already start their tasks there.
 [Paradev overview][overview] · [Paradev mobile][mobile] · [YA features][ya-features]
 
+## December 28 follow-up: 2.1.0 and public docs
+
+Checked **2026-12-28** against the [FAQ][faq], [pricing][pricing] and release
+notes up to [desktop 2.1.0][release-210]. The rest of this review stays pinned
+to November 25.
+
+- [Cloud workspaces come with every paid plan][dec-cloud] since December 18.
+  This supersedes the plan boundary under Distribution and positioning. Pro is
+  still $20 per user monthly, or $16 billed yearly.
+- A chat that hits a usage limit can [switch to another login][dec-accounts]
+  and resume. **Managed** logins send the agent's calls through Paradev's
+  router, which the FAQ says stores neither prompts nor replies.
+- Mobile Home has an **All hosts** view of local, remote and cloud workspaces.
+  The FAQ still lists mobile push as coming.
+- Structured chat adds Antigravity over `agy acp` (2.0.16).
+- Linux stays experimental, and Windows is "planned with no date".
+- The repository had 17,756 stars.
+
 ## Workflow comparison
 
 | Workflow | Paradev | Yep Anywhere |
@@ -128,6 +146,9 @@ valuable even when the user keeps their existing desktop workflow.
 [paradev-stats]: https://api.github.com/repos/ParadevAI/Paradev
 [ya-stats]: https://api.github.com/repos/kzahel/yepanywhere
 [release]: https://github.com/ParadevAI/Paradev/releases/tag/desktop-v2.0.11
+[release-210]: https://github.com/ParadevAI/Paradev/releases/tag/desktop-v2.1.0
+[dec-cloud]: https://paradev.com/changelog/2026-12-18-cloud-on-pro-claude-thinking
+[dec-accounts]: https://paradev.com/changelog/2026-12-14-sidebar-sections-chat-plugins
 [overview]: https://docs.paradev.com/overview
 [quickstart]: https://docs.paradev.com/first-workspace
 [workspaces]: https://docs.paradev.com/workspaces

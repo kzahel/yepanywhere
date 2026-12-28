@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- Refresh the `/compare` table to December 28, 2026, with new rows for attention
+  views, agent coordination, schedules and multiple accounts.
+
 ## [site-v1.19.1] - 2026-12-06
 
 ### Changed

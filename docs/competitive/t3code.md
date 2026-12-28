@@ -26,6 +26,45 @@ refresh every architecture or YA comparison in the September source review.
 - **Repository scale as of 2026-09-04:** 21,689 stars, 5,285 forks, 520 open
   issues; 1,008 test/spec files in the non-vendored tree
 
+## December 28 follow-up: v0.1.18 documentation
+
+Checked **2026-12-28** against the README, user documentation and release notes
+tagged [v0.1.18](https://github.com/pingdotgg/t3code/releases/tag/v0.1.18)
+(December 26). This is a documentation review; nothing was run. It supersedes
+"release availability not verified" for the items below.
+
+- **Agents.** The [README][t3-dec-readme] names Claude Code, Codex, OpenCode,
+  Grok Build, Antigravity, Kiro, Pi, Muse Code, fx and GitHub Copilot, plus any
+  ACP agent.
+- **Session import is released.** The [Welcome page][t3-dec-welcome] imports
+  projects and conversations active in the last 30 days, best-effort, up to
+  100 conversations per project per pass.
+- **Scheduling is released.** Scheduled tasks are managed on web, desktop and
+  mobile, with webhooks ([project settings][t3-dec-settings]). Durable
+  [Workflows][t3-dec-workflows] with schedules, webhooks and approvals are in
+  Labs.
+- **Outside agents.** An OAuth [MCP server and the `t3 thread` CLI][t3-dec-outside]
+  let agents outside T3 list, launch, message and wait for threads.
+- **Several machines.** T3 Connect adds every environment on an account. Agents
+  can delegate to linked machines, and an idle thread can move to one with its
+  conversation and code ([remote access][t3-dec-remote]). Free accounts link
+  three hosts. The page describes no end-to-end encryption for Connect.
+- **Accounts.** Extra provider instances hold separate accounts
+  ([install guide][t3-dec-install]).
+- **Push** needs T3 Connect sign-in on both the phone and the host
+  ([mobile notifications][t3-dec-push]).
+- **Adoption.** 115,005 GitHub stars, up from 90,654 on December 6; 100K+ Play
+  downloads and 4.7/5 from 457 US reviews.
+
+[t3-dec-readme]: https://github.com/pingdotgg/t3code/blob/v0.1.18/README.md
+[t3-dec-welcome]: https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/welcome-page.md
+[t3-dec-settings]: https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/project-settings.md
+[t3-dec-workflows]: https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/workflows.md
+[t3-dec-outside]: https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/outside-agents.md
+[t3-dec-remote]: https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/remote-access.md
+[t3-dec-install]: https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/install.md
+[t3-dec-push]: https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/mobile-notifications.md
+
 ## October 17 follow-up: Android health and adoption
 
 Checked **2026-10-17** against current official listings, GitHub metadata,

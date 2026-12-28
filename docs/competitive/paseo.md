@@ -18,6 +18,21 @@ and optional team automation make it a direct competitor across more of that
 workflow than the March 2026 survey captured.
 [Paseo workspaces][workspaces] · [Hub][hub-product] · [YA README][ya-readme]
 
+## December 28 follow-up: v0.22.4 release notes
+
+Checked **2026-12-28** against Paseo's
+[changelog](https://github.com/getpaseo/paseo/blob/main/CHANGELOG.md) from
+v0.17.6 to v0.22.4 (December 22). The rest of this review stays pinned to
+v0.17.5.
+
+- v0.22.2 adds a built-in Mistral Vibe provider.
+- v0.22.4 adds an opt-in **Hide notification previews** setting, so payloads
+  sent through Expo, APNs and FCM can omit message text, commands and paths.
+  Previews remain the default.
+- v0.22.0 wakes agents when an existing comment on a watched pull request is
+  edited, and v0.19.0 adds `paseo hub run` for manual Hub triggers.
+- The repository had 29,104 stars.
+
 ## What changed since March
 
 | March 2026 snapshot | November 2026 evidence |
