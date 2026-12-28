@@ -18,7 +18,9 @@ const {
   publishedTime,
   canonicalPath,
 } = Astro.props;
-const pathname = (canonicalPath || Astro.url.pathname).replace(/\.html$/, "");
+const pathname = (canonicalPath || Astro.url.pathname)
+  .replace(/\/index\.html$/, "/")
+  .replace(/\.html$/, "");
 const canonicalURL = new URL(pathname, Astro.site);
 const ogImageURL = ogImage
   ? new URL(ogImage, Astro.site)

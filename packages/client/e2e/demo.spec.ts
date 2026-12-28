@@ -440,6 +440,79 @@ test("phone: banner fits and a new session streams its reply", async ({
   await context.close();
 });
 
+test("Fleet Inbox and Project Boss: cross-host approval, host filter, boss rail", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const problems = watchProblems(page);
+  await page.goto(`${origin}/demo/`);
+
+  // The Inbox header offers Local | Fleet once the paired hosts load.
+  const fleetTab = page.getByTestId("inbox-scope-fleet");
+  await expect(fleetTab).toBeVisible();
+  await fleetTab.click();
+  await expect(page).toHaveURL(/#\/inbox\?scope=fleet$/);
+  await expect(page.getByTestId("fleet-inbox")).toBeVisible();
+  await expect(page.getByTestId("fleet-connection-summary")).toContainText(
+    "3/3 warm",
+  );
+  await expect(page.getByText("macbook-pro").first()).toBeVisible();
+  await expect(page.getByText("build-box").first()).toBeVisible();
+  await expect(page.getByText("cloud-dev").first()).toBeVisible();
+
+  // Cross-host supervisor tree shows the pending approval on cloud-dev.
+  const passkeyRow = page
+    .getByText("Build the passkey settings screen")
+    .first();
+  await expect(passkeyRow).toBeVisible();
+  await expect(
+    page.getByText("Ship order exports end to end").first(),
+  ).toBeVisible();
+
+  // Host filter scopes the Fleet Inbox to one host, then back to All.
+  await page
+    .getByTestId("fleet-host-chip")
+    .filter({ hasText: "cloud-dev" })
+    .click();
+  await expect(passkeyRow).toBeVisible();
+  await page.getByTestId("fleet-host-all").click();
+
+  // Approving the peer tool call updates the Fleet Inbox live via SSE.
+  const passkeyChild = page.locator("li", {
+    hasText: "Build the passkey settings screen",
+  });
+  await passkeyChild.getByTestId("fleet-approve").click();
+  await expect(passkeyChild.getByTestId("fleet-approve")).toHaveCount(0);
+
+  // Clicking a local macbook-pro boss row opens it inside the demo with its
+  // Project Boss rail and live workers.
+  await page.getByText("Ship order exports end to end").first().click();
+  await expect(
+    page.getByText("Nothing needs you right now").first(),
+  ).toBeVisible();
+  const bossButton = page.getByRole("button", { name: /^Boss of/ });
+  await expect(bossButton).toBeVisible();
+  await bossButton.click();
+  const bossRegion = page.getByRole("region", { name: "Boss of" });
+  await expect(
+    bossRegion.getByText("Add the CSV export endpoint").first(),
+  ).toBeVisible();
+  await expect(
+    bossRegion.getByText("Build the export dialog").first(),
+  ).toBeVisible();
+  await expect(
+    bossRegion.getByText("Review the export query plan").first(),
+  ).toBeVisible();
+
+  // Opening an active worker streams its scripted completion turn.
+  await bossRegion.getByText("Add the CSV export endpoint").first().click();
+  await expect(page.getByText("GET /v1/orders/export").first()).toBeVisible();
+  await expect(page.getByText("is ready and tested").first()).toBeVisible();
+
+  expect(await unhandledRequests(page)).toEqual([]);
+  expect(problems).toEqual([]);
+});
+
 test("captures for visual review", async ({ browser }) => {
   test.skip(
     !process.env.YEP_E2E_UI_CAPTURE_DIR,
@@ -469,6 +542,23 @@ test("captures for visual review", async ({ browser }) => {
     ).toBeVisible();
     await page.mouse.move(0, 0);
     await recordUiCapture(page, `demo-${name}-approved`);
+    await page.goto(`${origin}/demo/#/inbox?scope=fleet`);
+    await expect(
+      page.getByText("Build the passkey settings screen").first(),
+    ).toBeVisible();
+    await recordUiCapture(page, `demo-${name}-fleet`);
+    await page.getByText("Ship order exports end to end").first().click();
+    await expect(
+      page.getByText("Nothing needs you right now").first(),
+    ).toBeVisible();
+    await page.getByRole("button", { name: /^Boss of/ }).click();
+    await expect(
+      page
+        .getByRole("region", { name: "Boss of" })
+        .getByText("Review the export query plan")
+        .first(),
+    ).toBeVisible();
+    await recordUiCapture(page, `demo-${name}-boss`);
     await page.goto(`${origin}/demo/#/git-status?projectId=${ACME}`);
     await page.getByText("orders.ts", { exact: true }).first().click();
     await expect(

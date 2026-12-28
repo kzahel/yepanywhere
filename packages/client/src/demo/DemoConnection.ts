@@ -48,6 +48,8 @@ export class DemoConnection implements SourceTransport, Connection {
   }
 
   async fetchResponse(path: string, init?: RequestInit): Promise<Response> {
+    const stream = this.workspace.streamResponse(path, init);
+    if (stream) return stream;
     try {
       const body = await this.workspace.request(path, init);
       return new Response(JSON.stringify(body), {
@@ -61,6 +63,12 @@ export class DemoConnection implements SourceTransport, Connection {
         headers: { "Content-Type": "application/json" },
       });
     }
+  }
+
+  fetchStream(path: string, init?: RequestInit): Promise<Response> {
+    const stream = this.workspace.streamResponse(path, init);
+    if (stream) return Promise.resolve(stream);
+    return this.fetchResponse(path, init);
   }
 
   fetchBlob(path: string): Promise<Blob> {

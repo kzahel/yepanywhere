@@ -4,6 +4,20 @@ All notable changes to the Yep Anywhere website and remote relay client will be 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [site-v1.22.0] - 2026-12-28
+
+### Changed
+- Refresh the interactive `/demo/` fixtures and in-browser transport to
+  showcase **Fleet Inbox** (the `Local | Fleet` switcher across `macbook-pro`,
+  `build-box`, and `cloud-dev` with host filtering, cross-host worker trees,
+  and live inline approvals) and **Project Boss** (supervisor session with
+  live `Boss of` worker rail, role labels, and streaming worker sessions).
+
+### Fixed
+- Emit `https://yepanywhere.com/` instead of `https://yepanywhere.com/index`
+  for the homepage `<link rel="canonical">` and `og:url` metadata, and enforce
+  exact canonical matching in `site/scripts/validate-build.mjs`.
+
 ## [site-v1.21.0] - 2026-12-28
 
 ### Changed

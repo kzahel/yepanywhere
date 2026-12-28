@@ -60,8 +60,14 @@ for (const file of astroPages) {
   const html = await readFile(file, "utf8");
   const route = publicPath(file);
 
-  if (!/<link rel="canonical" href="https:\/\/yepanywhere\.com\//.test(html)) {
-    failures.push(`${route}: missing canonical URL`);
+  const expectedCanonical = `https://yepanywhere.com${route}`;
+  if (
+    !html.includes(`<link rel="canonical" href="${expectedCanonical}">`) &&
+    !html.includes(`<link rel="canonical" href="${expectedCanonical}" />`)
+  ) {
+    failures.push(
+      `${route}: canonical URL does not match ${expectedCanonical}`,
+    );
   }
   if (!html.includes("static.cloudflareinsights.com/beacon.min.js")) {
     failures.push(`${route}: missing Cloudflare Web Analytics beacon`);

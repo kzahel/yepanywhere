@@ -29,7 +29,11 @@ import {
 } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
-import { toUrlProjectId } from "@yep-anywhere/shared";
+import {
+  type FleetInboxItem,
+  toUrlProjectId,
+  type UrlProjectId,
+} from "@yep-anywhere/shared";
 import { InstallService } from "../../server/src/services/InstallService.js";
 import {
   disposeYaServerProcess,
@@ -37,8 +41,13 @@ import {
   type YaServerProcess,
 } from "../e2e/support/ya-server-process.js";
 import {
+  ANTIGRAVITY_MODEL,
+  BOSS_WORKERS,
+  CLAUDE_MODEL,
+  CODEX_MODEL,
   type ClaudeTurn,
   type RepoName,
+  SESSION_LABELS,
   SESSIONS,
   bashResult,
   edit,
@@ -47,12 +56,18 @@ import {
   writeAgyStub,
   writeClaudeSession,
 } from "./marketing-fixtures";
+import { bossRoster, fleetSnapshot } from "./marketing-live-state";
 
 const clientRoot = resolve(import.meta.dirname, "..");
 const OUT = join(clientRoot, "src", "demo", "fixtures", "workspace.json");
 const DISPLAY_HOME = "/Users/alex-dev";
 const REPOS: RepoName[] = ["acme-api", "northstar-web", "mobile-kit"];
 const SHOWN_PROVIDERS = new Set(["claude", "codex", "antigravity"]);
+const PROVIDER_MODELS: Record<string, string> = {
+  claude: CLAUDE_MODEL,
+  codex: CODEX_MODEL,
+  antigravity: ANTIGRAVITY_MODEL,
+};
 const RELAY_URL = "wss://relay.yepanywhere.com/ws";
 const RELAY_USER = "alex-dev";
 
@@ -63,7 +78,11 @@ const PENDING_TOOL: Partial<Record<keyof typeof SESSIONS, string>> = {
   webhookFlake: "Edit",
   nodeUpgrade: "Bash",
 };
-const RUNNING: (keyof typeof SESSIONS)[] = ["dashboardPerf"];
+const RUNNING: (keyof typeof SESSIONS)[] = [
+  "dashboardPerf",
+  "exportApi",
+  "exportDialog",
+];
 
 // ---------------------------------------------------------------------------
 // Scripted continuations
@@ -286,6 +305,79 @@ function carriers(repos: Record<RepoName, string>): Carrier[] {
               "  [projects, query],",
               ");",
               "```",
+            ].join("\n"),
+          },
+        ],
+      },
+    },
+    {
+      name: "continue:exportApi",
+      repo: "acme-api",
+      turn: {
+        user: "carrier",
+        steps: [
+          {
+            tool: "Bash",
+            input: {
+              command: "pnpm vitest run test/export.test.ts",
+              description: "Run the streaming CSV export tests",
+            },
+            ...bashResult(
+              [
+                " RUN  v3.2.4 /Users/alex-dev/code/acme-api",
+                "",
+                " ✓ test/export.test.ts (6 tests) 318ms",
+                "",
+                " Test Files  1 passed (1)",
+                "      Tests  6 passed (6)",
+                "   Duration  0.94s",
+              ].join("\n"),
+            ),
+          },
+          {
+            text: [
+              "`GET /v1/orders/export` is ready and tested.",
+              "",
+              "- Streams rows from a keyset cursor in batches of 500 so memory stays flat.",
+              "- Sets `Content-Type: text/csv; charset=utf-8` and escapes quoted fields.",
+              "- All **6 export tests** pass.",
+              "",
+              DEMO_NOTE,
+            ].join("\n"),
+          },
+        ],
+      },
+    },
+    {
+      name: "continue:exportDialog",
+      repo: "northstar-web",
+      turn: {
+        user: "carrier",
+        steps: [
+          {
+            tool: "Bash",
+            input: {
+              command: "pnpm test export-dialog",
+              description: "Run the export dialog unit tests",
+            },
+            ...bashResult(
+              [
+                " ✓ src/orders/ExportDialog.test.tsx (5 tests) 241ms",
+                "",
+                " Test Files  1 passed (1)",
+                "      Tests  5 passed (5)",
+              ].join("\n"),
+            ),
+          },
+          {
+            text: [
+              "The export dialog is wired to `GET /v1/orders/export`.",
+              "",
+              "- Date-range inputs reuse `@northstar/forms`.",
+              "- Streams the response body so the progress bar tracks rows received.",
+              "- **5 tests** pass.",
+              "",
+              DEMO_NOTE,
             ].join("\n"),
           },
         ],
@@ -564,10 +656,16 @@ async function main(): Promise<void> {
         throw new Error(`${init?.method ?? "GET"} ${path}: ${response.status}`);
       return (await response.json()) as Json;
     };
-    for (const session of Object.values(SESSIONS))
+    for (const [key, session] of Object.entries(SESSIONS) as [
+      keyof typeof SESSIONS,
+      (typeof SESSIONS)[keyof typeof SESSIONS],
+    ][])
       await api(`/sessions/${session.id}/metadata`, {
         method: "PUT",
-        body: JSON.stringify({ title: session.title }),
+        body: JSON.stringify({
+          title: session.title,
+          labels: SESSION_LABELS[key],
+        }),
       });
 
     const realPid = (repo: RepoName) => toUrlProjectId(workspace.repos[repo]);
@@ -622,9 +720,15 @@ async function main(): Promise<void> {
       } = awake.status as Json;
       awake.status = { ...rest, hasInternalBattery: false };
     }
-    // Report a released server: no source revision of the capturing checkout,
-    // and drafts stay in the browser, as they do with servers that predate
-    // account-owned draft sync.
+    // Report a released server: no source revision of the capturing checkout.
+    // Omit capabilities backed by server-only sync or live worktree streams so
+    // drafts stay in the browser and Source Control reads the fixture's static
+    // untracked-files responses instead of waiting on passive worktree sockets.
+    const OMITTED_DEMO_CAPABILITIES = new Set([
+      "draft-sync-v1",
+      "git-working-tree-sections",
+      "git-working-tree-complete-scan",
+    ]);
     const version = statics["/version"] as Json;
     statics["/version"] = {
       ...version,
@@ -632,7 +736,7 @@ async function main(): Promise<void> {
       installSource: "npm",
       sourceRevision: undefined,
       capabilities: ((version.capabilities as string[]) ?? []).filter(
-        (name) => name !== "draft-sync-v1",
+        (name) => !OMITTED_DEMO_CAPABILITIES.has(name),
       ),
     };
     // Host facts: installation paths, the auth file and the host name belong
@@ -707,18 +811,37 @@ async function main(): Promise<void> {
     // (as the marketing screenshots also assume).
     sessionList.sessions = (sessionList.sessions as Json[])
       .filter(notScratch)
-      .map((item) =>
-        item.provider === "antigravity" && !item.lastHumanTurnAt
-          ? { ...item, lastHumanTurnAt: item.updatedAt }
-          : item,
-      );
+      .map((item) => {
+        const provider = String(item.provider ?? "");
+        const model =
+          typeof item.model === "string" && item.model
+            ? item.model
+            : PROVIDER_MODELS[provider];
+        return {
+          ...item,
+          ...(model ? { model } : {}),
+          ...(provider === "antigravity" && !item.lastHumanTurnAt
+            ? { lastHumanTurnAt: item.updatedAt, createdAt: item.updatedAt }
+            : {}),
+        };
+      });
     sessionList.projects = (sessionList.projects as Json[]).filter(notScratch);
     const inbox = await api("/inbox?summaryMode=retained");
+    const bossWorkers = new Set<string>(
+      BOSS_WORKERS.map((key) => SESSIONS[key].id),
+    );
     const inboxItems: Json[] = [];
     for (const [tier, items] of Object.entries(inbox))
       if (Array.isArray(items))
         for (const item of items as Json[])
-          if (notScratch(item)) inboxItems.push({ ...item, tier });
+          if (notScratch(item))
+            inboxItems.push({
+              ...item,
+              tier,
+              ...(bossWorkers.has(String(item.sessionId))
+                ? { createdBySessionId: SESSIONS.supervisor.id }
+                : {}),
+            });
 
     const projectDetails: Record<string, unknown> = {};
     for (const repo of REPOS) {
@@ -915,6 +1038,24 @@ async function main(): Promise<void> {
       };
     }
 
+    const projectBosses = bossRoster(
+      (key) => demoPid(SESSIONS[key].repo) as UrlProjectId,
+      now,
+    );
+    const baseFleet = fleetSnapshot({}, now);
+    // Keep peer hosts non-navigable in the static demo (no dead example.com
+    // external links) while local macbook-pro sessions open inside the demo.
+    const fleet = {
+      hosts: baseFleet.hosts.map(({ webTarget: _webTarget, ...host }) => host),
+      peerItems: [
+        ...baseFleet.needsAttention,
+        ...baseFleet.active,
+        ...baseFleet.recentActivity,
+        ...baseFleet.unread8h,
+        ...baseFleet.unread24h,
+      ] as FleetInboxItem[],
+    };
+
     const fixture = {
       generatedAt: now,
       projectIds: Object.fromEntries(
@@ -936,6 +1077,8 @@ async function main(): Promise<void> {
       pending,
       scripts,
       git,
+      projectBosses,
+      fleet,
     };
 
     // ---- sanitize and gate -------------------------------------------------

@@ -427,8 +427,15 @@ primary header navigation.
   frames to its own origin. Every interaction is answered in the page, and it
   never shows the first-run wizard or CLI update prompt.
 - **Behaviour.** It opens on the Inbox with sessions needing approval, a
-  running Codex session and recent Claude Code, Codex and Antigravity work.
-  Approving or denying the pending call finishes it and streams a follow-up;
+  running Codex session, a Project Boss supervisor coordinating active and
+  completed workers across Claude Code and Codex, and recent Claude Code,
+  Codex and Antigravity work. The Inbox header's **Local | Fleet** switcher
+  opens the Fleet Inbox across fictional paired servers (`macbook-pro`,
+  `build-box`, `cloud-dev`) with live host filtering, cross-host worker trees,
+  and inline tool approvals answered over an in-browser event stream; opening
+  the Project Boss session exposes its **Boss of** worker rail and live worker
+  navigation. Approving or denying a pending call finishes it and streams a
+  follow-up;
   a typed prompt, in any session or a new one for any project and provider,
   appends at once and streams a scripted reply marked as a demo reply;
   opening the running session streams its remaining turn, and a new session's

@@ -6,7 +6,15 @@
  * session/activity stream events a YA server emits. All state lives in this
  * object; nothing is sent over the network.
  */
-import type { SessionRelationshipPage } from "@yep-anywhere/shared";
+import type {
+  FleetHostSummary,
+  FleetInboxItem,
+  FleetInboxResponse,
+  ProjectBossRoster,
+  ProviderName,
+  SessionRelationshipPage,
+  UrlProjectId,
+} from "@yep-anywhere/shared";
 import type { StreamHandlers, Subscription } from "../lib/transport/types";
 import { generateUUID } from "../lib/uuid";
 import { DemoHttpError } from "./demoHttpError";
@@ -18,6 +26,11 @@ interface ScriptFixture {
   messages: Json[];
   /** Identifiers a replay must make unique (message uuids and tool ids). */
   ids: string[];
+}
+
+export interface DemoFleetFixture {
+  hosts: Json[];
+  peerItems: Json[];
 }
 
 export interface DemoFixture {
@@ -34,6 +47,8 @@ export interface DemoFixture {
   pending: Record<string, Json>;
   scripts: Record<string, ScriptFixture>;
   git: Record<string, DemoGitFixture>;
+  projectBosses?: Json;
+  fleet?: DemoFleetFixture;
 }
 
 type ProcessState = "idle" | "in-turn" | "waiting-input";
@@ -81,7 +96,16 @@ const STREAM_CHUNK_MS = 28;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 
 /** Epoch-millisecond fields the captured file metadata carries. */
-const EPOCH_MS_KEYS = new Set(["modifiedAt", "mtimeMs"]);
+const EPOCH_MS_KEYS = new Set(["modifiedAt", "mtimeMs", "asOf"]);
+
+const EMPTY_BOSS_ROSTER: ProjectBossRoster = {
+  enabled: false,
+  bosses: [],
+  members: [],
+  asOf: 0,
+};
+
+const TEXT_ENCODER = new TextEncoder();
 
 /** Shift every timestamp so the fixture reads as recent activity. */
 function rebase<T>(value: T, offsetMs: number): T {
@@ -138,6 +162,14 @@ export class DemoWorkspace {
   private statics: Record<string, unknown> = {};
   private sessions = new Map<string, DemoSession>();
   private sessionOrder: string[] = [];
+  private bossRoster: ProjectBossRoster = clone(EMPTY_BOSS_ROSTER);
+  private fleetHosts: FleetHostSummary[] = [];
+  private fleetPeerItems: FleetInboxItem[] = [];
+  private fleetRevision = 1;
+  private fleetStreams = new Set<{
+    push: (event: string, data: unknown) => void;
+    close: () => void;
+  }>();
   private sourceControl!: DemoSourceControl;
   private creations = new Map<string, Json>();
   private activity = new Set<StreamHandlers>();
@@ -163,6 +195,8 @@ export class DemoWorkspace {
     this.activity.clear();
     this.sessionSubscribers.clear();
     this.passiveSubscriptions.clear();
+    for (const stream of [...this.fleetStreams]) stream.close();
+    this.fleetStreams.clear();
   }
 
   // ---------------------------------------------------------------------
@@ -172,6 +206,16 @@ export class DemoWorkspace {
   private load(): void {
     const fixture = rebase(this.fixture, Date.now() - this.fixture.generatedAt);
     this.statics = fixture.statics;
+    this.bossRoster = fixture.projectBosses
+      ? (clone(fixture.projectBosses) as unknown as ProjectBossRoster)
+      : clone(EMPTY_BOSS_ROSTER);
+    this.fleetHosts = fixture.fleet
+      ? (clone(fixture.fleet.hosts) as unknown as FleetHostSummary[])
+      : [];
+    this.fleetPeerItems = fixture.fleet
+      ? (clone(fixture.fleet.peerItems) as unknown as FleetInboxItem[])
+      : [];
+    this.fleetRevision = 1;
     this.sessions.clear();
     this.creations.clear();
     const keys = new Map(
@@ -203,7 +247,9 @@ export class DemoWorkspace {
         projectId: summary.projectId as string,
         repo: summary.projectName as string,
         provider: summary.provider as string,
-        model: detailSession.model as string | undefined,
+        model:
+          (detailSession.model as string | undefined) ??
+          (summary.model as string | undefined),
         summary,
         inboxItem,
         detail: stored.detail,
@@ -257,12 +303,34 @@ export class DemoWorkspace {
     };
   }
 
+  private bossSessionFor(sessionId: string): string | undefined {
+    const member = this.bossRoster.members.find(
+      (entry) => entry.sessionId === sessionId,
+    );
+    if (!member) return undefined;
+    return this.bossRoster.bosses.find(
+      (boss) => boss.projectId === member.projectId,
+    )?.sessionId;
+  }
+
+  private localFleetHostId(): string {
+    return (
+      this.fleetHosts.find((host) => host.local)?.serverId ?? "demo-local-host"
+    );
+  }
+
   private inboxItemOf(session: DemoSession): Json {
+    const bossId = this.bossSessionFor(session.id);
+    const labels = Array.isArray(session.summary.labels)
+      ? session.summary.labels
+      : undefined;
     return {
       ...session.inboxItem,
       ...this.liveFields(session),
       updatedAt: session.summary.updatedAt,
       hasUnread: session.summary.hasUnread,
+      ...(labels ? { labels } : {}),
+      ...(bossId ? { createdBySessionId: bossId } : {}),
       modelConfig: {
         provider: session.provider,
         ...(session.model ? { model: session.model } : {}),
@@ -324,6 +392,67 @@ export class DemoWorkspace {
     return blob;
   }
 
+  /** Server-sent event streams backed by in-memory state (Fleet Inbox). */
+  streamResponse(path: string, init?: RequestInit): Response | null {
+    if (this.disposed) return null;
+    const url = new URL(path, "https://demo.invalid");
+    const pathname = url.pathname.replace(/^\/api(?=\/)/, "");
+    if (pathname !== "/fleet/events") return null;
+    if (!this.fleetHosts.length) return null;
+    const signal = init?.signal;
+    let entry:
+      | { push: (event: string, data: unknown) => void; close: () => void }
+      | undefined;
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        let closed = false;
+        const close = () => {
+          if (closed) return;
+          closed = true;
+          if (entry) this.fleetStreams.delete(entry);
+          try {
+            controller.close();
+          } catch {
+            // Stream already closed by reader cancellation.
+          }
+        };
+        const push = (event: string, data: unknown) => {
+          if (closed) return;
+          try {
+            controller.enqueue(
+              TEXT_ENCODER.encode(
+                `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
+              ),
+            );
+          } catch {
+            close();
+          }
+        };
+        entry = { push, close };
+        this.fleetStreams.add(entry);
+        if (signal?.aborted) {
+          close();
+          return;
+        }
+        signal?.addEventListener("abort", close, { once: true });
+        push("fleet-snapshot", {
+          type: "fleet-snapshot",
+          snapshot: this.buildFleetSnapshot(),
+        });
+      },
+      cancel: () => {
+        entry?.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+      },
+    });
+  }
+
   private read(pathname: string, query: URLSearchParams): unknown {
     const segments = pathname
       .split("/")
@@ -332,8 +461,35 @@ export class DemoWorkspace {
     if (pathname === "/inbox") return this.inbox();
     if (pathname === "/sessions") return this.sessionList(query);
     if (pathname === "/projects") return this.fixture.projects;
-    if (pathname === "/processes")
-      return { processes: [], terminatedProcesses: [] };
+    if (pathname === "/processes") return this.processList();
+    if (pathname === "/project-bosses") return this.projectBossRoster();
+    if (pathname === "/fleet/inbox")
+      return this.fleetHosts.length ? this.buildFleetSnapshot() : undefined;
+    if (
+      segments[0] === "fleet" &&
+      segments[1] === "servers" &&
+      segments[2] &&
+      segments[3] === "sessions" &&
+      segments[4] &&
+      segments[5] === "requests" &&
+      segments.length === 6
+    )
+      return this.fleetSessionRequests(segments[2], segments[4]);
+    if (
+      segments[0] === "providers" &&
+      segments[1] &&
+      segments[2] === "subscription-usage" &&
+      segments.length === 3
+    )
+      return this.statics[pathname] ?? { usage: null };
+    if (pathname === "/agent-auth-router/connections")
+      return { defaultRouterId: null, routers: [] };
+    if (pathname === "/agent-auth-router/connections/recovery")
+      return {
+        defaultRouterId: null,
+        defaultPairingName: "Yep Anywhere on alex-dev-mbp",
+        routers: [],
+      };
     if (pathname === "/drafts/index")
       return { entries: [], next: null, owner: "", sequence: 0 };
     if (pathname === "/drafts/changes") return { sequence: 0 };
@@ -385,11 +541,36 @@ export class DemoWorkspace {
           return this.updateMetadata(sessionId, body);
         case "mode":
           return this.setMode(sessionId, body);
+        case "project-boss":
+          return this.updateProjectBoss(method, sessionId, body);
         case "view":
           return { ok: true };
         default:
           return undefined;
       }
+    }
+    if (pathname === "/fleet/refresh" && method === "POST") {
+      this.emitFleetUpdated();
+      return { ok: true };
+    }
+    if (
+      method === "POST" &&
+      segments[0] === "fleet" &&
+      segments[1] === "servers" &&
+      segments[2] &&
+      segments[3] === "sessions" &&
+      segments[4] &&
+      segments[5] === "requests" &&
+      segments[6] &&
+      segments[7] === "response" &&
+      segments.length === 8
+    ) {
+      return this.respondToFleetRequest(
+        segments[2],
+        segments[4],
+        segments[6],
+        body,
+      );
     }
     if (segments[0] === "projects" && segments[1]) {
       const projectId = segments[1];
@@ -406,6 +587,8 @@ export class DemoWorkspace {
       return this.createSession(body.projectId, body);
     if (pathname === "/recents/visit") return { recorded: true };
     if (pathname === "/agent-auth-router/selection") return null;
+    if (pathname === "/agent-auth-router/connections/selection")
+      return { defaultRouterId: null, routers: [] };
     if (pathname === "/rendez/compose") return { active: false };
     // Drafts stay in the browser: the fixture's server does not advertise
     // account-owned draft sync, so the client never writes them here.
@@ -518,14 +701,334 @@ export class DemoWorkspace {
     };
   }
 
-  /** No demo session creates or spawns another, so every page is empty. */
+  /** Boss-to-worker creation links for sessions on the boss roster. */
   private sessionRelationships(
     projectId: string,
     sessionId: string,
   ): SessionRelationshipPage {
-    if (this.require(sessionId).projectId !== projectId)
+    const session = this.require(sessionId);
+    if (session.projectId !== projectId)
       throw new DemoHttpError(404, "Session not found");
-    return { relationships: [], nextCursor: null };
+    const serverId = this.localFleetHostId();
+    const endpoint = (target: DemoSession) => ({
+      kind: "session" as const,
+      serverId,
+      sessionId: target.id,
+      projectId: target.projectId,
+      provider: target.provider as ProviderName,
+    });
+    const relationships: SessionRelationshipPage["relationships"] = [];
+    const boss = this.bossRoster.bosses.find((b) => b.sessionId === sessionId);
+    if (boss) {
+      for (const member of this.bossRoster.members) {
+        if (member.projectId !== boss.projectId) continue;
+        const worker = this.sessions.get(member.sessionId);
+        if (!worker) continue;
+        relationships.push({
+          type: "launched",
+          source: endpoint(session),
+          target: endpoint(worker),
+          evidence: [
+            {
+              trust: "local-authenticated",
+              observedAt: String(
+                worker.summary.createdAt ?? worker.summary.updatedAt,
+              ),
+              title: String(
+                worker.summary.customTitle ?? worker.summary.title ?? "",
+              ),
+            },
+          ],
+        });
+      }
+    } else {
+      const bossId = this.bossSessionFor(sessionId);
+      const bossSession = bossId ? this.sessions.get(bossId) : undefined;
+      if (bossSession) {
+        relationships.push({
+          type: "launched",
+          source: endpoint(bossSession),
+          target: endpoint(session),
+          evidence: [
+            {
+              trust: "local-authenticated",
+              observedAt: String(
+                session.summary.createdAt ?? session.summary.updatedAt,
+              ),
+              title: String(
+                session.summary.customTitle ?? session.summary.title ?? "",
+              ),
+            },
+          ],
+        });
+      }
+    }
+    return { relationships, nextCursor: null };
+  }
+
+  private processList(): Json {
+    const processes = this.orderedSessions()
+      .filter((session) => session.state !== "idle")
+      .map((session) => ({
+        id: `demo-${session.id}`,
+        sessionId: session.id,
+        projectId: session.projectId,
+        projectPath: `/Users/alex-dev/code/${session.repo}`,
+        projectName: session.repo,
+        sessionTitle: (session.summary.customTitle ??
+          session.summary.title ??
+          null) as string | null,
+        state: session.state,
+        startedAt: String(
+          session.summary.createdAt ?? new Date().toISOString(),
+        ),
+        queueDepth: 0,
+        provider: session.provider,
+        ...(session.model ? { model: session.model } : {}),
+      }));
+    return { processes, terminatedProcesses: [] };
+  }
+
+  private projectBossRoster(): ProjectBossRoster {
+    return { ...this.bossRoster, asOf: Date.now() };
+  }
+
+  private updateProjectBoss(
+    method: string,
+    sessionId: string,
+    body: Json,
+  ): ProjectBossRoster {
+    const session = this.require(sessionId);
+    const title = String(
+      session.summary.customTitle ?? session.summary.title ?? "",
+    );
+    if (method === "DELETE") {
+      const removedBoss = this.bossRoster.bosses.find(
+        (b) => b.sessionId === sessionId,
+      );
+      this.bossRoster = {
+        ...this.bossRoster,
+        bosses: this.bossRoster.bosses.filter((b) => b.sessionId !== sessionId),
+        members: this.bossRoster.members.filter(
+          (m) =>
+            m.sessionId !== sessionId &&
+            (!removedBoss || m.projectId !== removedBoss.projectId),
+        ),
+        asOf: Date.now(),
+      };
+    } else if (method === "PUT" && body.role === "boss") {
+      const projectId = session.projectId as UrlProjectId;
+      this.bossRoster = {
+        ...this.bossRoster,
+        enabled: true,
+        bosses: [
+          ...this.bossRoster.bosses.filter((b) => b.projectId !== projectId),
+          { projectId, sessionId, title },
+        ],
+        members: this.bossRoster.members.filter(
+          (m) => m.sessionId !== sessionId,
+        ),
+        asOf: Date.now(),
+      };
+    } else if (
+      method === "PUT" &&
+      body.role === "member" &&
+      typeof body.projectId === "string"
+    ) {
+      const bossProjectId = body.projectId as UrlProjectId;
+      this.bossRoster = {
+        ...this.bossRoster,
+        enabled: true,
+        members: [
+          ...this.bossRoster.members.filter((m) => m.sessionId !== sessionId),
+          {
+            projectId: bossProjectId,
+            sessionProjectId: session.projectId as UrlProjectId,
+            sessionId,
+            title,
+          },
+        ],
+        asOf: Date.now(),
+      };
+    }
+    this.emitActivity("session-metadata-changed", {
+      type: "session-metadata-changed",
+      sessionId,
+      projectBoss:
+        method === "DELETE"
+          ? null
+          : { role: body.role, projectId: body.projectId ?? session.projectId },
+      timestamp: new Date().toISOString(),
+    });
+    this.emitFleetUpdated();
+    return this.projectBossRoster();
+  }
+
+  private buildFleetSnapshot(): FleetInboxResponse {
+    const nowIso = new Date().toISOString();
+    const localId = this.localFleetHostId();
+    const localItems: FleetInboxItem[] = this.orderedSessions().map(
+      (session) => {
+        const bossId = this.bossSessionFor(session.id);
+        const labels = Array.isArray(session.summary.labels)
+          ? (session.summary.labels as string[])
+          : undefined;
+        return {
+          serverId: localId,
+          sessionId: session.id,
+          projectId: session.projectId,
+          projectName: session.repo,
+          sessionTitle: String(
+            session.summary.customTitle ?? session.summary.title ?? "",
+          ),
+          customTitle:
+            typeof session.summary.customTitle === "string"
+              ? session.summary.customTitle
+              : undefined,
+          updatedAt: String(session.summary.updatedAt),
+          hasUnread: Boolean(session.summary.hasUnread),
+          ...(labels?.length ? { labels } : {}),
+          ...(session.state === "idle" ? {} : { activity: session.state }),
+          ...(session.pending
+            ? {
+                pendingInputType: "tool-approval" as const,
+                pendingRequestId: String(session.pending.id),
+              }
+            : {}),
+          ...(bossId
+            ? {
+                createdBy: {
+                  serverId: localId,
+                  sessionId: bossId,
+                  trust: "local-authenticated" as const,
+                },
+              }
+            : {}),
+          modelConfig: {
+            provider: session.provider as ProviderName,
+            ...(session.model ? { model: session.model } : {}),
+          },
+        };
+      },
+    );
+    const allItems = [...localItems, ...this.fleetPeerItems].sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt),
+    );
+    const needsAttention: FleetInboxItem[] = [];
+    const active: FleetInboxItem[] = [];
+    const recentActivity: FleetInboxItem[] = [];
+    for (const item of allItems) {
+      if (item.pendingInputType || item.activity === "waiting-input")
+        needsAttention.push(item);
+      else if (item.activity === "in-turn") active.push(item);
+      else recentActivity.push(item);
+    }
+    const localActiveCount = localItems.filter(
+      (item) => item.activity === "in-turn" || item.pendingInputType,
+    ).length;
+    const hosts: FleetHostSummary[] = this.fleetHosts.map((host) =>
+      host.local
+        ? {
+            ...host,
+            lastSyncedAt: nowIso,
+            health: host.health
+              ? { ...host.health, activeSessions: localActiveCount }
+              : undefined,
+          }
+        : { ...host, lastSyncedAt: nowIso },
+    );
+    return {
+      revision: this.fleetRevision,
+      observedAt: nowIso,
+      hosts,
+      needsAttention,
+      active,
+      recentActivity,
+      unread8h: [],
+      unread24h: [],
+    };
+  }
+
+  private emitFleetUpdated(): void {
+    if (!this.fleetHosts.length) return;
+    this.fleetRevision += 1;
+    const payload = { type: "fleet-updated", revision: this.fleetRevision };
+    for (const stream of [...this.fleetStreams])
+      stream.push("fleet-updated", payload);
+  }
+
+  private fleetSessionRequests(serverId: string, sessionId: string): Json {
+    if (serverId === this.localFleetHostId()) {
+      const session = this.sessions.get(sessionId);
+      if (!session?.pending) return { items: [] };
+      return {
+        items: [
+          {
+            id: String(session.pending.id),
+            kind: "permission",
+            description: String(session.pending.prompt ?? "Allow tool?"),
+            toolName:
+              typeof session.pending.toolName === "string"
+                ? session.pending.toolName
+                : undefined,
+            canRespond: true,
+          },
+        ],
+      };
+    }
+    const peer = this.fleetPeerItems.find(
+      (item) => item.serverId === serverId && item.sessionId === sessionId,
+    );
+    if (!peer?.pendingRequestId) return { items: [] };
+    return {
+      items: [
+        {
+          id: peer.pendingRequestId,
+          kind: "permission",
+          description: "Allow tool execution?",
+          toolName: "Bash",
+          canRespond: true,
+        },
+      ],
+    };
+  }
+
+  private respondToFleetRequest(
+    serverId: string,
+    sessionId: string,
+    requestId: string,
+    body: Json,
+  ): Json {
+    const decision = body.response === "deny" ? "deny" : "approve";
+    if (serverId === this.localFleetHostId()) {
+      return this.respondToInput(sessionId, {
+        requestId,
+        response: decision,
+      });
+    }
+    const peer = this.fleetPeerItems.find(
+      (item) => item.serverId === serverId && item.sessionId === sessionId,
+    );
+    if (!peer || peer.pendingRequestId !== requestId)
+      return { accepted: false };
+    delete peer.pendingInputType;
+    delete peer.pendingRequestId;
+    peer.updatedAt = new Date().toISOString();
+    if (decision === "approve") {
+      peer.activity = "in-turn";
+      this.emitFleetUpdated();
+      this.later(() => {
+        delete peer.activity;
+        peer.hasUnread = true;
+        peer.updatedAt = new Date().toISOString();
+        this.emitFleetUpdated();
+      }, 2_800);
+    } else {
+      delete peer.activity;
+      peer.hasUnread = true;
+      this.emitFleetUpdated();
+    }
+    return { accepted: true };
   }
 
   private processInfo(sessionId: string): Json {
@@ -990,6 +1493,14 @@ export class DemoWorkspace {
     const eventId = `demo-activity-${this.activitySeq}`;
     for (const handler of [...this.activity])
       handler.onEvent(eventType, eventId, data);
+    if (
+      eventType === "process-state-changed" ||
+      eventType === "session-created" ||
+      eventType === "session-updated" ||
+      eventType === "session-metadata-changed" ||
+      eventType === "session-seen"
+    )
+      this.emitFleetUpdated();
   }
 
   private sendConnected(sessionId: string, handlers: StreamHandlers): void {
