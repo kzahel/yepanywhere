@@ -104,6 +104,8 @@ describe("RemoteAccessSetup", () => {
   };
   let relayStatus: "waiting" | "connecting";
   let refuseRelayDisconnect: boolean;
+  /** Makes loading the current settings fail. */
+  let unreachable: boolean;
 
   beforeEach(() => {
     state.version = version(true);
@@ -119,6 +121,7 @@ describe("RemoteAccessSetup", () => {
     };
     relayStatus = "waiting";
     refuseRelayDisconnect = false;
+    unreachable = false;
     vi.mocked(fetchJSON)
       .mockReset()
       .mockImplementation(async (path, init) => {
@@ -126,6 +129,7 @@ describe("RemoteAccessSetup", () => {
         const [route, query] = path.split("?");
         switch (route) {
           case "/remote-access/config":
+            if (unreachable) throw new Error("offline");
             return { ...config };
           case "/remote-access/relay":
             if (init?.method === "PUT") {
@@ -217,17 +221,82 @@ describe("RemoteAccessSetup", () => {
     );
   });
 
+  const unconfigured = {
+    enabled: false,
+    configured: false,
+    relayEnabled: false,
+    savedRelayUrl: null,
+    username: null,
+  };
+
+  it("starts a new account on the default relay", async () => {
+    config = { ...unconfigured };
+    await openSetup();
+    expect(relayServer().value).toBe("default");
+    expect(
+      screen.queryByRole("button", { name: "remoteSetupUpdate" }),
+    ).toBeNull();
+
+    edit(usernameInput(), "new-host");
+    setPassword("remoteSetupPassword");
+    await save();
+    expect(writes()).toEqual([
+      [
+        "/remote-access/configure",
+        "POST",
+        {
+          username: "new-host",
+          password,
+          relayEnabled: true,
+          relayUrl: DEFAULT_RELAY_URL,
+        },
+      ],
+    ]);
+  });
+
+  it("shows None for an account already in Direct-only mode", async () => {
+    config.relayEnabled = false;
+    await openSetup();
+    expect(relayServer().value).toBe("none");
+    expect(screen.getByText("remoteSetupStatusDirectOnly")).toBeTruthy();
+  });
+
+  it("changes only the password when only that was edited", async () => {
+    await openSetup();
+    // Switched to Direct-only and renamed from another device meanwhile.
+    config.relayEnabled = false;
+    config.username = "renamed-host";
+    setPassword("remoteSetupNewPassword");
+    await save();
+    expect(writes()).toEqual([
+      ["/remote-access/configure", "POST", { password }],
+    ]);
+    await screen.findByText("remoteSetupStatusDirectOnly");
+    expect(usernameInput().value).toBe("renamed-host");
+  });
+
+  it("keeps the entries of a save whose result cannot be loaded", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await openSetup();
+    unreachable = true;
+    edit(relayServer(), "none");
+    await save();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "remoteSetupErrorReload",
+    );
+    expect(relayServer().value).toBe("none");
+
+    unreachable = false;
+    await save();
+    await screen.findByText("remoteSetupStatusDirectOnly");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("configures a Direct-only account atomically, with relay controls and requests hidden", async () => {
     state.version = null;
-    config = {
-      enabled: false,
-      configured: false,
-      relayEnabled: false,
-      username: null,
-    };
+    config = { ...unconfigured };
     await openSetup();
 
-    expect(relayServer().value).toBe("none");
     expect(
       screen.queryByRole("button", { name: "remoteSetupUpdate" }),
     ).toBeNull();
@@ -328,23 +397,45 @@ describe("RemoteAccessSetup", () => {
       ).toBeNull(),
     );
     expect(writes()).toEqual([
-      [
-        "/remote-access/configure",
-        "POST",
-        {
-          username: "new-owner",
-          password,
-          relayEnabled: true,
-          relayUrl: customRelayUrl,
-        },
-      ],
+      ["/remote-access/configure", "POST", { username: "new-owner", password }],
     ]);
   });
 
-  it("keeps pending input when a two-second status refresh returns", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  it("checks a pending relay again only after the last check finished", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     relayStatus = "connecting";
-    await openSetup();
+    render(<RemoteAccessSetup />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    const answer = vi.mocked(fetchJSON).getMockImplementation()!;
+    let finishCheck = () => {};
+    const slow = new Promise<void>((resolve) => {
+      finishCheck = resolve;
+    });
+    let checks = 0;
+    vi.mocked(fetchJSON).mockImplementation(async (path, init) => {
+      if (path === "/remote-access/config") {
+        checks++;
+        await slow;
+      }
+      return answer(path, init);
+    });
+
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(checks).toBe(1);
+    finishCheck();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(checks).toBe(2);
+    cleanup();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(checks).toBe(2);
+  });
+
+  it("keeps pending input when a two-second status refresh returns", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    relayStatus = "connecting";
+    render(<RemoteAccessSetup />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
     const input = usernameInput();
     input.focus();
     edit(input, "edited-host");

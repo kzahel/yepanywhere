@@ -87,34 +87,37 @@ interface UseRemoteAccessResult {
    * before applying (topics/connection-safe-settings.md). A declined prompt
    * rejects with ConnectionImpactDeclinedError and changes nothing; pass one
    * scope to the calls of a single save so it asks once.
+   *
+   * Each change resolves once the server has applied it, to whether the
+   * resulting state was then loaded; false leaves the state from before it.
    */
   /** Set the password and optionally change the identity and relay mode. */
   configure: (
     password: string,
     options?: ConfigureOptions,
     scope?: ConnectionImpactScope,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   /** Enable remote access (must be configured first) */
-  enable: () => Promise<void>;
+  enable: () => Promise<boolean>;
   /** Disable remote access */
-  disable: () => Promise<void>;
+  disable: () => Promise<boolean>;
   /** Clear credentials without disabling */
-  clearCredentials: () => Promise<void>;
+  clearCredentials: () => Promise<boolean>;
   /** Update relay configuration */
   updateRelayConfig: (
     config: RelayConfig & { enabled?: true },
     scope?: ConnectionImpactScope,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   /** Switch to Direct-only while preserving credentials. */
-  disableRelay: (scope?: ConnectionImpactScope) => Promise<void>;
+  disableRelay: (scope?: ConnectionImpactScope) => Promise<boolean>;
   /** Clear relay configuration */
-  clearRelayConfig: () => Promise<void>;
+  clearRelayConfig: () => Promise<boolean>;
   /** Revoke a specific session */
-  revokeSession: (sessionId: string) => Promise<void>;
+  revokeSession: (sessionId: string) => Promise<boolean>;
   /** Revoke all sessions */
-  revokeAllSessions: () => Promise<void>;
-  /** Refresh the configuration */
-  refresh: () => Promise<void>;
+  revokeAllSessions: () => Promise<boolean>;
+  /** Refresh the configuration; false when it could not be loaded. */
+  refresh: () => Promise<boolean>;
 }
 
 export function useRemoteAccess(): UseRemoteAccessResult {
@@ -125,10 +128,9 @@ export function useRemoteAccess(): UseRemoteAccessResult {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const confirmImpact = useConnectionImpactConfirmation();
-  const refreshGeneration = useRef(0);
+  const latestRefresh = useRef<Promise<boolean>>(undefined);
 
-  const refresh = useCallback(async () => {
-    const generation = ++refreshGeneration.current;
+  const load = useCallback(async (isLatest: () => boolean) => {
     try {
       const [configResponse, relayResponse, sessionsResponse] =
         await Promise.all([
@@ -136,23 +138,35 @@ export function useRemoteAccess(): UseRemoteAccessResult {
           fetchJSON<RelayResponse>("/remote-access/relay"),
           fetchJSON<{ sessions: RemoteSession[] }>("/remote-access/sessions"),
         ]);
-      if (generation !== refreshGeneration.current) return;
+      if (!isLatest()) return false;
       const statusResponse =
         configResponse.relayEnabled === false
           ? null
           : await fetchJSON<RelayStatusInfo>("/remote-access/relay/status");
-      if (generation !== refreshGeneration.current) return;
+      if (!isLatest()) return false;
       setConfig(configResponse);
       setRelayConfig(relayResponse.relay);
       setRelayStatus(statusResponse);
       setSessions(sessionsResponse.sessions);
       setError(null);
+      return true;
     } catch (err) {
-      if (generation !== refreshGeneration.current) return;
+      if (!isLatest()) return false;
       console.error("[useRemoteAccess] Failed to fetch config:", err);
       setError(err instanceof Error ? err.message : "Failed to fetch config");
+      return false;
     }
   }, []);
+
+  /** Load the current state. An overtaken refresh answers as the newest one. */
+  const refresh = useCallback(async (): Promise<boolean> => {
+    const run: Promise<boolean> = load(() => latestRefresh.current === run);
+    latestRefresh.current = run;
+    const loaded = await run;
+    return latestRefresh.current === run
+      ? loaded
+      : ((await latestRefresh.current) ?? false);
+  }, [load]);
 
   useEffect(() => {
     setLoading(true);
@@ -173,13 +187,13 @@ export function useRemoteAccess(): UseRemoteAccessResult {
             fetchJSON(withImpactConfirmation(path, confirmed), init),
           options,
         );
-        await refresh();
       } catch (err) {
         if (isConnectionImpactDeclined(err)) throw err;
         const message = err instanceof Error ? err.message : failure;
         setError(message);
         throw new Error(message);
       }
+      return refresh();
     },
     [confirmImpact, refresh],
   );

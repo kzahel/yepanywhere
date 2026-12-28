@@ -302,6 +302,7 @@ describe("limited-user session access through the app's session catalog", () => 
         connection.authState = "authenticated";
         connection.connectionMode = "srp";
         connection.sessionKey = new Uint8Array(32).fill(7);
+        connection.srpPrincipal = { kind: "limited" };
         connection.requiresEncryptedMessages = true;
         connection.username = username;
         connection.sessionId = `remote-${username}`;

@@ -9,18 +9,19 @@ export class RelayConnectionRegistry {
   /** Track a socket until the returned function is called. */
   track(connectionId: string, close: () => void): () => void {
     this.connections.set(connectionId, close);
-    return () => {
-      this.connections.delete(connectionId);
-    };
+    return () => this.release(connectionId);
   }
 
   /**
-   * Close every socket except one that closes itself, such as the caller
-   * whose response is still to be sent.
+   * Leave a socket to whoever will close it, such as the request whose
+   * response it still has to carry.
    */
-  closeAll(exceptConnectionId?: string): void {
+  release(connectionId: string): void {
+    this.connections.delete(connectionId);
+  }
+
+  closeAll(): void {
     for (const [connectionId, close] of [...this.connections]) {
-      if (connectionId === exceptConnectionId) continue;
       this.connections.delete(connectionId);
       close();
     }

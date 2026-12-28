@@ -25,6 +25,7 @@ import type { AttachmentStagingService } from "../uploads/AttachmentStagingServi
 import type { UploadManager } from "../uploads/manager.js";
 import type { EventBus, FocusedSessionWatchManager } from "../watcher/index.js";
 import type { RelayConnectionRegistry } from "./relay-connection-registry.js";
+import { startAuthenticationDeadline } from "./ws-auth-deadline.js";
 import {
   deriveWsConnectionPolicy,
   isPolicyTrustedWithoutSrp,
@@ -354,6 +355,8 @@ export function createWsRelayRoutes(
             typeof directLoginUsername === "string"
               ? directLoginUsername
               : null;
+        } else {
+          startAuthenticationDeadline(wsAdapter, connState);
         }
 
         // Start WebSocket ping every 30s for dead connection detection
@@ -458,6 +461,7 @@ export function createAcceptRelayConnection(
     attachmentStagingService,
     remoteAccessService,
     remoteSessionService,
+    relayConnections,
     securityClientService,
     sessionQueuePersistenceService,
     connectedBrowsers,

@@ -167,7 +167,7 @@ describe("WebSocket Local Cookie Auth E2E", () => {
     ).rejects.toThrow("Unexpected server response: 401");
   });
 
-  it("admits a cookieless upgrade to nothing but an SRP login", async () => {
+  it("refuses application requests on a cookieless upgrade before an SRP login", async () => {
     // Loopback is trusted without SRP only when no password protects it.
     for (const cookie of [undefined, `${SESSION_COOKIE_NAME}=expired`]) {
       const ws = await connectWebSocket(cookie);
@@ -238,6 +238,23 @@ describe("WebSocket Local Cookie Auth E2E", () => {
       await remoteAccessService.enable();
       const resumed = await srpResume(await connectWebSocket(), saved);
       expect((await resumed.request("GET", "/health")).status).toBe(200);
+    });
+
+    it("judges a login by its password, or by age when an older server saved it", async () => {
+      const saved = await login();
+      const session = remoteSessionService.getSession(saved.sessionId)!;
+      // The clock stepped back between setting the password and logging in.
+      session.createdAt = new Date(Date.now() - 60_000).toISOString();
+      const resume = async () => srpResume(await connectWebSocket(), saved);
+      await expect(resume()).resolves.toBeDefined();
+
+      session.principal = undefined;
+      await expect(resume()).rejects.toThrow(/srp_invalid/);
+      session.createdAt = new Date().toISOString();
+      expect(
+        (await (await resume()).request("GET", "/api/remote-access/config"))
+          .status,
+      ).toBe(200);
     });
 
     it("is refused once the password is replaced behind the session store", async () => {

@@ -62,8 +62,8 @@ export function mountLimitedUsers(
       getHiddenProjectIds: (username) =>
         projectAppStore.hiddenProjectIds(username),
       sessionAccess: sessionAccessResolver,
-      getSuperuserIdentity: () =>
-        options.remoteAccessService?.getUsername() ?? null,
+      isCurrentOwnerLogin: (login) =>
+        options.remoteAccessService?.isCurrentOwnerLogin(login) ?? false,
       getCookieSessionUsername: async (c) =>
         authService.getSessionUsername(
           getRequestCookie(c, SESSION_COOKIE_NAME),
@@ -78,6 +78,8 @@ export function mountLimitedUsers(
         forgetDrafts: (username) => draftStore?.deleteOwner(username),
         limitedUsers: limitedUsersService,
         authService,
+        getOwnerUsername: () =>
+          options.remoteAccessService?.getUsername() ?? null,
         isEnabled: isLimitedUsersEnabled,
         setEnabled: async (enabled) => {
           await options.serverSettingsService?.updateSettings({
@@ -89,8 +91,8 @@ export function mountLimitedUsers(
           : {}),
         revokeUserLogins: async (username) => {
           await authService.invalidateUserSessions(username);
-          // Relay sessions are keyed by SRP identity, and a limited name equal
-          // to the superuser's relay identity logs in as the superuser.
+          // An older install may hold a limited user under the owner's Remote
+          // Access name. SRP logins under that name are the owner's.
           if (username === options.remoteAccessService?.getUsername()) return;
           await options.remoteSessionService?.invalidateUserSessions(username);
         },

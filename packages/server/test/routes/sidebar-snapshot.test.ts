@@ -97,7 +97,7 @@ it("replaces independent granted windows using bounded SQL reads after edits", a
             throw Error("unexpected session lookup");
           },
         }),
-        getSuperuserIdentity: () => "owner",
+        isCurrentOwnerLogin: () => false,
         getCookieSessionUsername: async () => "alice",
         getCookieSecret: () => "secret",
       }),

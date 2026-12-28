@@ -151,6 +151,7 @@ it("uses the production authentication and catalog for direct reads, SRP reads, 
               [AUTHENTICATED_SRP_TRANSPORT]: {
                 kind: "srp" as const,
                 username: "reader",
+                principal: { kind: "limited" as const },
                 sessionId: "fixture",
               },
             }

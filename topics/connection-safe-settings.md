@@ -92,10 +92,18 @@ until it is updated; the change is refused, never applied unannounced.
   reports `relayEnabled: false`, **Settings → Remote Access → Relay Server**
   offers **None (Direct only)**. A missing flag on older servers keeps the
   Default and Custom relay options and legacy save requests.
+- A server with no Remote Access account also reports `relayEnabled: false`.
+  That is not a choice of Direct-only: a new account starts on **Default**.
+- Saving sends only what was edited in that form, or everything for a new
+  account. A password change from a tab left open therefore keeps a username
+  or relay mode changed elsewhere since.
+- When a save is accepted but its result cannot be loaded, the form keeps its
+  entries and says so rather than showing the earlier settings as current.
 - An enabled Direct-only account shows **Direct only** instead of relay
   status. Relay URLs, hosted client settings, and the relay connect link
-  and QR code are hidden when None is selected. Periodic relay status
-  refreshes preserve pending form edits.
+  and QR code are hidden when None is selected. While a relay is still
+  connecting, its status is checked again two seconds after each check
+  finishes; these refreshes preserve pending form edits.
 - `POST /api/remote-access/configure` sets the password, optionally changes
   the username and relay mode in the same write, and enables Remote Access.
   Include a new password to change the username. With `relayEnabled: true`
@@ -103,10 +111,15 @@ until it is updated; the change is refused, never applied unannounced.
 - `PUT /api/remote-access/relay` with `{ "enabled": false }` switches to
   Direct-only while preserving credentials, the saved relay URL and Direct
   logins. The server closes the live Remote Access relay sockets, including
-  speech. The initiating relay socket closes after its response is sent. To
+  speech. The initiating relay socket closes after its response is sent, and
+  nothing closes it sooner. To
   return to a relay without setting a new password, send its URL and the
   current username with `enabled: true`. An older request without that flag
   gets 409 `direct-only` for a configured Direct-only account.
+- `remote-access.json` holds no `relay` in Direct-only mode, so an older
+  server connects to none after a downgrade. A relay set up there is used
+  after upgrading again. A file from a newer version, or with an invalid
+  username or relay URL, stops startup and is left unchanged.
 - Selecting a relay again offers the saved custom URL. Turning Remote
   Access on applies valid pending changes before enabling the account.
 - Public links require a relay. Direct-only prevents new public links

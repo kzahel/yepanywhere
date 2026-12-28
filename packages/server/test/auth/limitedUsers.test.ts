@@ -17,6 +17,7 @@ import {
 import { buildUserMessageMetadata } from "../../src/routes/session-request-helpers.js";
 import {
   PRINCIPAL_VARIABLE,
+  type SrpPrincipal,
   signActingUser,
 } from "../../src/auth/principal.js";
 import type { ModelSettings } from "../../src/supervisor/model-settings.js";
@@ -859,7 +860,7 @@ describe("limited-user middleware", () => {
       createLimitedUsersMiddleware({
         getActiveGrants: (username) => service.getActiveGrants(username),
         sessionAccess: resolver,
-        getSuperuserIdentity: () => "owner",
+        isCurrentOwnerLogin: () => false,
         getCookieSessionUsername: async () => "alice",
         getCookieSecret: () => "secret",
       }),
@@ -1034,6 +1035,7 @@ describe("limited-user middleware", () => {
               [AUTHENTICATED_SRP_TRANSPORT]: {
                 kind: "srp" as const,
                 username: "alice",
+                principal: { kind: "limited" as const },
               },
             }
           : {};
@@ -1192,22 +1194,35 @@ describe("limited-user middleware", () => {
           readCatalogRows: async () => [],
           getSessionMetadata: () => undefined,
         }),
-        getSuperuserIdentity: () => "owner",
+        isCurrentOwnerLogin: ({ username, principal }) =>
+          username === "owner" &&
+          principal.kind === "owner" &&
+          principal.credentialSalt === "current",
         getCookieSessionUsername: async () => null,
         getCookieSecret: () => "secret",
       }),
     );
     app.get("/api/issues", (c) => c.json({ ok: true }));
-    const relayLogin = (username: string) => ({
-      [AUTHENTICATED_SRP_TRANSPORT]: { kind: "srp", username },
-    });
+    const statusFor = async (username: string, principal: SrpPrincipal) =>
+      (
+        await app.request(
+          "/api/issues",
+          {},
+          {
+            [AUTHENTICATED_SRP_TRANSPORT]: { kind: "srp", username, principal },
+          },
+        )
+      ).status;
 
+    expect(await statusFor("alice", { kind: "limited" })).toBe(401);
+    // Holding the owner's name does not make a limited login the owner's.
+    expect(await statusFor("owner", { kind: "limited" })).toBe(401);
     expect(
-      (await app.request("/api/issues", {}, relayLogin("alice"))).status,
-    ).toBe(401);
-    expect(
-      (await app.request("/api/issues", {}, relayLogin("owner"))).status,
+      await statusFor("owner", { kind: "owner", credentialSalt: "current" }),
     ).toBe(200);
+    expect(
+      await statusFor("owner", { kind: "owner", credentialSalt: "replaced" }),
+    ).toBe(401);
   });
 
   it("acts as the superuser when the acting cookie names nobody", async () => {
@@ -1221,7 +1236,7 @@ describe("limited-user middleware", () => {
           readCatalogRows: async () => [],
           getSessionMetadata: () => undefined,
         }),
-        getSuperuserIdentity: () => "owner",
+        isCurrentOwnerLogin: () => false,
         getCookieSessionUsername: async () => null,
         getCookieSecret: () => "secret",
       }),
@@ -1251,7 +1266,7 @@ describe("limited-user middleware", () => {
           readCatalogRows: async () => [],
           getSessionMetadata: () => undefined,
         }),
-        getSuperuserIdentity: () => "owner",
+        isCurrentOwnerLogin: () => false,
         getCookieSessionUsername: async () => null,
         getCookieSecret: () => "secret",
       }),

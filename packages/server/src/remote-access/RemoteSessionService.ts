@@ -20,6 +20,7 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import type { SrpPrincipal } from "../auth/principal.js";
 import { getLogger } from "../logging/logger.js";
 import { decrypt } from "../crypto/nacl-wrapper.js";
 import {
@@ -74,12 +75,25 @@ export interface RemoteSession {
   lastConnectedAt?: string;
   /** Registered security client that proved ownership of this session. */
   securityClientId?: string;
+  /** Whose login this is; absent on one saved by an older server. */
+  principal?: SrpPrincipal;
 }
 
-export type RemoteSessionPublic = Omit<RemoteSession, "sessionKey">;
+export type RemoteSessionPublic = Omit<
+  RemoteSession,
+  "sessionKey" | "principal"
+>;
 export type RemoteSessionEvictionListener = (
   session: RemoteSessionPublic,
 ) => Promise<void> | void;
+
+function toPublicSession({
+  sessionKey: _key,
+  principal: _principal,
+  ...session
+}: RemoteSession): RemoteSessionPublic {
+  return session;
+}
 
 interface RemoteSessionsState {
   /** Schema version for future migrations */
@@ -244,12 +258,14 @@ export class RemoteSessionService {
    * @param username - The authenticated username
    * @param sessionKey - The derived secretbox key (32 bytes)
    * @param metadata - Optional connection metadata (browserProfileId, userAgent, origin)
+   * @param principal - Whose login the SRP proof established
    * @returns The new session ID
    */
   async createSession(
     username: string,
     sessionKey: Uint8Array,
     metadata?: SessionConnectionMetadata,
+    principal?: SrpPrincipal,
   ): Promise<string> {
     const sessionId = randomUUID();
     const now = new Date().toISOString();
@@ -264,6 +280,7 @@ export class RemoteSessionService {
       userAgent: metadata?.userAgent,
       origin: metadata?.origin,
       lastConnectedAt: now,
+      principal,
     };
 
     this.state.sessions[sessionId] = session;
@@ -505,7 +522,7 @@ export class RemoteSessionService {
   listSessions(): RemoteSessionPublic[] {
     return Object.values(this.state.sessions)
       .filter((s) => !this.isExpired(s))
-      .map(({ sessionKey: _, ...rest }) => rest)
+      .map(toPublicSession)
       .sort(
         (a, b) =>
           new Date(b.lastUsed).getTime() - new Date(a.lastUsed).getTime(),
@@ -549,8 +566,7 @@ export class RemoteSessionService {
       if (oldest) {
         delete this.state.sessions[oldest.sessionId];
         if (this.evictionListener) {
-          const { sessionKey: _, ...publicSession } = oldest;
-          await this.evictionListener(publicSession);
+          await this.evictionListener(toPublicSession(oldest));
         }
       }
     }

@@ -32,6 +32,7 @@ Related enforcement flag:
 |---|---|---|---|---|---|
 | Localhost/LAN, remote access disabled | `createWsRelayRoutes` | `local_unrestricted` | `authenticated` | none | false |
 | Localhost/LAN, remote access enabled, valid session cookie | `createWsRelayRoutes` | `local_cookie_trusted` | `authenticated` | none | false |
+| Loopback, remote access enabled, no cookie, no local password | `createWsRelayRoutes` | `local_unrestricted` | `authenticated` | none | false |
 | Localhost/LAN, remote access enabled, no cookie | `createWsRelayRoutes` | `srp_required` | `unauthenticated` | none | false |
 | Direct encrypted WS (SecureConnection, no relay) | `createWsRelayRoutes` | `srp_required` | `unauthenticated` | after SRP | true after SRP |
 | Relay encrypted WS | `createAcceptRelayConnection` | `srp_required` | `unauthenticated` | after SRP | true after SRP |
@@ -41,6 +42,16 @@ Notes:
 - Relay always starts `srp_required` (`packages/server/src/routes/ws-relay.ts`).
 - Local trusted paths set `authState = "authenticated"` without SRP key only when policy is trusted.
 - `AUTH_DISABLED` middleware bypass is not treated as SRP-established transport auth.
+- A direct `srp_required` socket has a login deadline (`ws-auth-deadline.ts`).
+
+## Whose Login It Is
+
+`srpPrincipal` records whether an established SRP login is the owner's, with
+the salt of the password it proved, or a limited user's. It is settled by the
+proof and saved with the resumable session. Never derive it from `username`:
+names can change hands while a socket lives on. `connectionIdentity(...)` reads
+it for socket messages and the limited-users middleware for tunneled requests;
+both refuse an owner login whose password or username was since replaced.
 
 ## SRP Required Flow
 

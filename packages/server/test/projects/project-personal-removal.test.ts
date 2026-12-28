@@ -41,7 +41,7 @@ it("limited deletion hides lists after reconnect while the superuser retains the
       createLimitedUsersMiddleware({
         getActiveGrants: (name) => (name === "archer" ? grants : null),
         getHiddenProjectIds: (name) => store.hiddenProjectIds(name),
-        getSuperuserIdentity: () => "owner",
+        isCurrentOwnerLogin: () => false,
         getCookieSessionUsername: async () => username,
         getCookieSecret: () => "test-secret",
         sessionAccess: new SessionAccessResolver({

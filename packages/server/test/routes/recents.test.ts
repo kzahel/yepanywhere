@@ -225,7 +225,7 @@ describe("Recents Routes", () => {
           joinStaleOffsetMinutes: 0,
           lock: {},
         }),
-        getSuperuserIdentity: () => null,
+        isCurrentOwnerLogin: () => false,
         getCookieSessionUsername: async () => "alice",
         getCookieSecret: () => "secret",
         sessionAccess: new SessionAccessResolver({

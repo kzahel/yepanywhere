@@ -322,6 +322,7 @@ describe("Remote Access self-disconnect", () => {
     [AUTHENTICATED_SRP_TRANSPORT]: {
       kind: "srp",
       username: "alice",
+      principal: { kind: "owner", credentialSalt: "salt" },
       sessionId: "session-1",
       transportNonce: "nonce",
       authenticationMethod: "srp-full",

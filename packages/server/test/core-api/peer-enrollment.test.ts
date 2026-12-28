@@ -207,7 +207,10 @@ it("validates actual owner proof under auth-off, rejecting unknown cookies, limi
   const proof = createPeerOwnerProof({
     authService: auth,
     agentServerTokens: agents,
-    remoteAccessService: { isEnabled: () => true, getUsername: () => "owner" },
+    remoteAccessService: {
+      isEnabled: () => true,
+      isCurrentOwnerLogin: ({ principal }) => principal.kind === "owner",
+    },
   });
   let actor: Principal = SUPERUSER;
   const app = new Hono<{ Variables: { yaPrincipal: Principal } }>();
@@ -254,6 +257,7 @@ it("validates actual owner proof under auth-off, rejecting unknown cookies, limi
   const srp: AuthenticatedSrpTransportContext = {
     kind: "srp",
     username: "owner",
+    principal: { kind: "owner", credentialSalt: "salt" },
     sessionId: "owned-live-srp-session",
     transportNonce: "owned-transport-nonce",
     authenticationMethod: "srp-full",
@@ -271,6 +275,9 @@ it("validates actual owner proof under auth-off, rejecting unknown cookies, limi
       ).json()
     ).owner;
   expect(await checkSrp()).toBe(true);
+  srp.principal = { kind: "limited" };
+  expect(await checkSrp()).toBe(false);
+  srp.principal = { kind: "owner", credentialSalt: "salt" };
   active = false;
   expect(await checkSrp()).toBe(false);
   delete srp.isActive;

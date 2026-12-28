@@ -119,6 +119,7 @@ it.each(["direct", "relay"])(
             [AUTHENTICATED_SRP_TRANSPORT]: {
               kind: "srp",
               username: "reader",
+              principal: { kind: "limited" },
               sessionId: "test-session",
             },
           }
@@ -152,6 +153,7 @@ it.each(["direct", "relay"])(
             [AUTHENTICATED_SRP_TRANSPORT]: {
               kind: "srp",
               username: "reader",
+              principal: { kind: "limited" },
               sessionId: "test-session",
             },
           }
@@ -168,6 +170,7 @@ it.each(["direct", "relay"])(
             [AUTHENTICATED_SRP_TRANSPORT]: {
               kind: "srp",
               username: "reader",
+              principal: { kind: "limited" },
               sessionId: "test-session",
             },
           }

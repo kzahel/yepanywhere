@@ -17,12 +17,16 @@ the local password ([connection-safe settings](connection-safe-settings.md)).
 When local authentication is disabled, anyone who can reach an admitted server
 endpoint has that same authority without first presenting a credential. When it
 is enabled, the `/api/auth` login and status routes remain available before
-login. A cookieless `GET /api/ws` WebSocket upgrade can also proceed solely to
-SRP while Remote Access is enabled. This applies under both Local Access
+login. A cookieless `GET /api/ws` WebSocket upgrade can also proceed to an SRP
+login while Remote Access is enabled. This applies under both Local Access
 password protection and the desktop token floor, including on loopback. The
-socket requires SRP even if Remote Access is disabled during the upgrade, and
-cannot make application requests before authenticating. Other unauthenticated
-API requests still receive 401. Host and origin checks continue to apply.
+socket requires SRP even if Remote Access is disabled during the upgrade.
+Before authenticating it can make one kind of request: reads of
+`/public-api/shares/<secret>`, which already need no login over HTTP; using
+the socket for those rules out an SRP login on it. A direct socket that has
+neither logged in nor had a share read in progress for 30 seconds is closed.
+Other unauthenticated API requests still receive 401. Host and origin checks
+continue to apply.
 
 Password guessing at `POST /api/auth/login`, for the superuser and limited
 users alike, is throttled in memory: each client address may sustain five
@@ -167,10 +171,19 @@ limited user. A folder listing likewise shows a link
 that leaves the project with neither its target's kind, size nor date.
 
 A `/api/ws` socket acts for its whole lifetime as the login that opened it.
+An SRP proof settles whether that login is the owner's or a limited user's,
+for the socket and for the saved login it can resume from. Later changes to
+either account's name never change the answer: a deleted limited user's
+socket is refused with 401 even after the owner takes the name. An owner's SRP
+login lasts only as long as the password and username it proved. Replacing or
+clearing either closes the owner's other SRP sockets at once, and the socket
+that made the change once its response is sent; subscriptions end with them.
+Disabling Remote Access replaces neither, so it leaves live sockets open.
+
 The owner’s Remote Access username and limited-user names must be distinct,
 case-insensitively. Settings and CLI setup reject assigning a limited user’s
-name to the owner, and limited-user creation reserves the owner’s name even
-in Direct-only mode.
+name to the owner, and limited-user creation reserves the owner’s name, even
+in Direct-only mode, for as long as the owner's account exists.
 Its tunneled requests receive the same decisions as direct requests. A
 subscription is judged by every id its channel reads, and an upload over the
 socket by the session it writes to. The activity channel,
@@ -418,8 +431,9 @@ The server registers with a relay while Remote Access is enabled and a relay is
 selected. Disabling Remote Access preserves the account and its settings,
 closes its relay registration, and keeps already-established logins open.
 Saved SRP logins can resume only while Remote Access is enabled. An owner
-login created before the current password was set cannot resume, including
-after a CLI reset. The relay may release a username that stays unregistered
+login made with an earlier password cannot resume, including after a CLI
+reset. Leaving relay mode or removing the account stops the relay even when
+the saved logins could not be updated. The relay may release a username that stays unregistered
 for its reclaim period (90 days on the default relay).
 
 The client is part of the trust root. Malicious JavaScript served by a hosted

@@ -4,6 +4,7 @@ import type {
   ConnectionState,
   RelayResponseStreamState,
 } from "./ws-relay-connection-state.js";
+import { clearAuthenticationDeadline } from "./ws-auth-deadline.js";
 import { abortRelayRequests } from "./ws-relay-request-cancel.js";
 import {
   cleanupSrpConnectionState,
@@ -28,6 +29,7 @@ export function createConnectionState(options?: {
     connectionMode: "unselected",
     requiresEncryptedMessages: false,
     username: null,
+    srpPrincipal: null,
     directLoginUsername: null,
     sessionId: null,
     transportNonce: null,
@@ -58,6 +60,8 @@ export function createConnectionState(options?: {
 export function cleanupConnectionState(connState: ConnectionState): void {
   if (connState.cleanupStarted) return;
   connState.cleanupStarted = true;
+  clearAuthenticationDeadline(connState);
+  connState.untrackOwnerSocket?.();
   connState.outbound?.close();
   abortRelayRequests(connState);
   responsePolicy.abortCollections(connState);

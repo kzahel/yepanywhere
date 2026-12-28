@@ -9,6 +9,7 @@ import {
   wsConnectionPath,
 } from "../network/connection-path.js";
 import {
+  hasEstablishedSrpTransport,
   isTrustedWithoutSrpTransport,
   shouldMarkInternalWsAuthenticated,
   type WsTransportAuthState,
@@ -34,6 +35,9 @@ export function internalWsRequestEnv(
   srpTransport: AuthenticatedSrpTransportContext | null,
 ): Record<symbol, unknown> {
   if (!shouldMarkInternalWsAuthenticated(connState)) return {};
+  // Without its login attached, an SRP socket's request would read as the
+  // server's own, which is the superuser's.
+  if (hasEstablishedSrpTransport(connState) && !srpTransport) return {};
   return {
     [WS_INTERNAL_AUTHENTICATED]: true,
     [REQUEST_CONNECTION_PATH]: wsConnectionPath(connState),

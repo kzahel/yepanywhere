@@ -46,6 +46,7 @@ describe("security-client routes", () => {
     transport = {
       kind: "srp",
       username: "testuser",
+      principal: { kind: "owner", credentialSalt: "salt" },
       sessionId,
       transportNonce: randomUUID(),
       authenticationMethod: "srp-full",

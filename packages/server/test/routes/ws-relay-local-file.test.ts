@@ -107,6 +107,7 @@ describe("WebSocket relay local-file requests", () => {
     });
     srpState.authState = "authenticated";
     srpState.sessionKey = new Uint8Array(32);
+    srpState.srpPrincipal = { kind: "owner", credentialSalt: "salt" };
     srpState.username = "testuser";
     srpState.sessionId = "session-id";
     srpState.transportNonce = "fresh-transport-nonce";

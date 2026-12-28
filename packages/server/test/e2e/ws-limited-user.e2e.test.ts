@@ -56,7 +56,7 @@ describe("WebSocket limited-user login E2E", () => {
     superuserCookie = `${SESSION_COOKIE_NAME}=${await authService.createSession("superuser")}`;
     limitedCookie = `${SESSION_COOKIE_NAME}=${await authService.createSession("bob", "bob")}`;
 
-    // A limited user may hold the very name the owner's relay login uses.
+    // An older install may hold a limited user under the owner's own name.
     ownerNamedCookie = `${SESSION_COOKIE_NAME}=${await authService.createSession("owner", "owner")}`;
 
     const limitedUsersService = new LimitedUsersService({ dataDir });

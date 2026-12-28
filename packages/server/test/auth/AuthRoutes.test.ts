@@ -354,6 +354,7 @@ describe("Auth routes - Remote Access owner", () => {
     [AUTHENTICATED_SRP_TRANSPORT]: {
       kind: "srp",
       username: "owner-relay",
+      principal: { kind: "owner", credentialSalt: "salt" },
       sessionId: "session-1",
       transportNonce: "nonce",
       authenticationMethod: "srp-full",

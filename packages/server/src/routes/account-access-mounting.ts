@@ -68,7 +68,7 @@ export function mountAccountAccessRoutes(
         remoteSessionService: options.remoteSessionService,
         relayClientService: options.relayClientService,
         onRelayConfigChanged: callbackHolder
-          ? (caller) => callbackHolder.callback?.(caller) ?? Promise.resolve()
+          ? () => callbackHolder.callback?.() ?? Promise.resolve()
           : undefined,
         hasLimitedUser: (username) =>
           options.limitedUsersService?.hasUsername(username) ?? false,

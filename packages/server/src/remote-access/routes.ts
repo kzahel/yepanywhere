@@ -83,33 +83,65 @@ export function createRemoteAccessRoutes(
    */
   const applyRelayChange = async (c: Context) => {
     const srp = getAuthenticatedSrpTransport(c.env);
-    const relayCaller = srp?.transport === "relay" ? srp : null;
-    if (relayCaller && !remoteAccessService.getRelayConfig())
-      relayCaller.closeAfterResponse();
-    await onRelayConfigChanged?.({
-      relayConnectionId: relayCaller?.connectionId,
-    });
-  };
-
-  /** End every saved login of these usernames. */
-  const endLogins = async (...usernames: (string | null)[]) => {
-    for (const username of new Set(usernames)) {
-      if (!username) continue;
-      const count =
-        (await remoteSessionService?.invalidateUserSessions(username)) ?? 0;
-      if (count > 0) {
-        console.log(
-          `[RemoteAccess] Invalidated ${count} sessions for ${username}`,
-        );
-      }
-    }
+    if (srp?.transport === "relay" && !remoteAccessService.getRelayConfig())
+      srp.closeAfterResponse("Relay disabled");
+    await onRelayConfigChanged?.();
   };
 
   /**
-   * Check a username the owner asks for. Logins and live sockets are told
-   * apart by name alone, so taking a limited user's name would turn that
-   * user's into the owner's. The name the owner already has is no change: a
-   * limited user may hold it and still log in only as themselves.
+   * End every saved login of these usernames. One that cannot be saved does
+   * not keep the others from ending.
+   */
+  const endLogins = async (usernames: (string | null)[]) => {
+    const results = await Promise.allSettled(
+      [...new Set(usernames)].map(async (username) => {
+        if (!username) return;
+        const count =
+          (await remoteSessionService?.invalidateUserSessions(username)) ?? 0;
+        if (count > 0) {
+          console.log(
+            `[RemoteAccess] Invalidated ${count} sessions for ${username}`,
+          );
+        }
+      }),
+    );
+    for (const result of results)
+      if (result.status === "rejected") throw result.reason;
+  };
+
+  /**
+   * Carry out a saved change of the owner's password or username: end the
+   * logins it voids, open and saved, then bring the relay in line. The caller
+   * keeps its own socket until its response is sent. Saved logins end before a
+   * relay can carry a new connection, but failing to end them never keeps a
+   * relay running that the saved configuration no longer has.
+   */
+  const applyAccountChange = async (
+    c: Context,
+    ...usernames: (string | null)[]
+  ) => {
+    const srp = getAuthenticatedSrpTransport(c.env);
+    if (
+      srp?.principal.kind === "owner" &&
+      !remoteAccessService.isCurrentOwnerLogin(srp)
+    )
+      srp.closeAfterResponse("Credentials changed");
+    remoteAccessService.closeStaleOwnerSockets();
+    try {
+      await endLogins(usernames);
+    } catch (error) {
+      if (!remoteAccessService.getActiveRelayConfig())
+        await applyRelayChange(c);
+      throw error;
+    }
+    await applyRelayChange(c);
+  };
+
+  /**
+   * Check a username the owner asks for. A login names one account, so the
+   * owner cannot take a limited user's name; user creation refuses the reverse.
+   * The name the owner already has is no change: an older configuration may
+   * have a limited user of that name, who still logs in only as themselves.
    */
   const requireOwnerUsername = (username: string) => {
     const error = remoteAccessUsernameError(username);
@@ -195,10 +227,8 @@ export function createRemoteAccessRoutes(
         relayUrl,
       });
       const newUsername = remoteAccessService.getUsername();
-      // Before anything can connect with the new password: end the logins the
-      // old one opened, and any left by an earlier holder of the new name.
-      await endLogins(existingUsername, newUsername);
-      await applyRelayChange(c);
+      // The new name too, for logins left by an earlier holder of it.
+      await applyAccountChange(c, existingUsername, newUsername);
 
       await recordAuthEvent(c, {
         event: "remote-access-configure",
@@ -283,8 +313,7 @@ export function createRemoteAccessRoutes(
       if (refusal) return refusal;
 
       await remoteAccessService.clearCredentials();
-      await endLogins(existingUsername);
-      await applyRelayChange(c);
+      await applyAccountChange(c, existingUsername);
       await recordAuthEvent(c, {
         event: "remote-access-clear",
         outcome: "success",
@@ -382,10 +411,9 @@ export function createRemoteAccessRoutes(
       if (refusal) return refusal;
 
       await remoteAccessService.setRelayConfig({ url: relayUrl, username });
-      // Sessions are tied to the username's identity.
       if (existingUsername !== username)
-        await endLogins(existingUsername, username);
-      await applyRelayChange(c);
+        await applyAccountChange(c, existingUsername, username);
+      else await applyRelayChange(c);
       await recordAuthEvent(c, {
         event: "remote-access-relay",
         outcome: "success",
@@ -415,8 +443,7 @@ export function createRemoteAccessRoutes(
       if (refusal) return refusal;
 
       await remoteAccessService.clearRelayConfig();
-      await endLogins(existingUsername);
-      await applyRelayChange(c);
+      await applyAccountChange(c, existingUsername);
       await recordAuthEvent(c, {
         event: "remote-access-relay",
         outcome: "success",

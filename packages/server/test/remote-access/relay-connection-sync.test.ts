@@ -16,6 +16,7 @@ import {
   type AcceptRelayConnectionDeps,
   createAcceptRelayConnection,
 } from "../../src/routes/ws-relay.js";
+import { getServerCompatibilityInfo } from "../../src/routes/version.js";
 import {
   type SyncRelayConnection,
   createRelayConnectionSync,
@@ -38,6 +39,11 @@ describe("leaving relay mode, over a real relay", () => {
   let sync: SyncRelayConnection;
   /** Runs when a handed-over socket reaches the server, before it is judged. */
   let beforeHandoff: (() => Promise<unknown>) | undefined;
+  /** Runs while a start waits for what it will register. */
+  let beforeStart: (() => Promise<unknown>) | undefined;
+  let onRelayChange: SyncRelayConnection;
+  /** How the server closed the sockets handed to it. */
+  let closeReasons: string[];
   const phones = new Set<WebSocket>();
 
   beforeEach(async () => {
@@ -57,6 +63,10 @@ describe("leaving relay mode, over a real relay", () => {
     appRelay = new RelayClientService();
     speechRelay = new RelayClientService();
     beforeHandoff = undefined;
+    beforeStart = undefined;
+
+    onRelayChange = () => sync();
+    closeReasons = [];
 
     const app = new Hono<{ Bindings: HttpBindings }>();
     const relayConnections = new RelayConnectionRegistry();
@@ -77,8 +87,17 @@ describe("leaving relay mode, over a real relay", () => {
       serverSettingsService: { getSetting: () => false } as never,
       speechBackendRegistry: { enabledIds: () => ["any"] } as never,
       deviceBridgeService: undefined,
+      getCompatibility: async (options) => {
+        await beforeStart?.();
+        return getServerCompatibilityInfo(options);
+      },
       getAcceptRelayConnection: () => async (ws, message, isBinary) => {
         await beforeHandoff?.();
+        const close = ws.close.bind(ws);
+        ws.close = (code, reason) => {
+          closeReasons.push(`${code} ${reason}`);
+          close(code, reason);
+        };
         accept(ws, message, isBinary);
       },
     });
@@ -87,7 +106,7 @@ describe("leaving relay mode, over a real relay", () => {
       createRemoteAccessRoutes({
         remoteAccessService: service,
         remoteSessionService: sessions,
-        onRelayConfigChanged: sync,
+        onRelayConfigChanged: () => onRelayChange(),
       }),
     );
 
@@ -170,6 +189,28 @@ describe("leaving relay mode, over a real relay", () => {
     expect(sessions.listSessions().length).toBeGreaterThan(0);
   });
 
+  it("leaves the caller's socket to its response when another sync overlaps", async () => {
+    const phone = await dial();
+    const caller = await srpLogin(phone, USERNAME, PASSWORD);
+    const answering = Promise.withResolvers<void>();
+    onRelayChange = async () => {
+      await sync();
+      // Such as a speech backend or worktree setting changing meanwhile.
+      await sync();
+      await answering.promise;
+    };
+    const closed = closeOf(phone);
+    const answer = caller.request("PUT", CONFIRMED, { enabled: false });
+    await vi.waitFor(() =>
+      expect(appRelay.getState().status).toBe("disconnected"),
+    );
+    answering.resolve();
+    expect(await answer).toMatchObject({ status: 200 });
+    await closed;
+    // ws closes again itself when the other end answers the close.
+    expect(new Set(closeReasons)).toEqual(new Set(["4001 Relay disabled"]));
+  });
+
   it("refuses a socket handed over while the relay was being turned off", async () => {
     beforeHandoff = () => service.setRelayEnabled(false);
     const phone = await dial();
@@ -191,12 +232,15 @@ describe("leaving relay mode, over a real relay", () => {
 
   it("never reconnects from a start that a later stop overtook", async () => {
     const started = vi.spyOn(appRelay, "start");
+    const compatibility = Promise.withResolvers<void>();
+    beforeStart = () => compatibility.promise;
     const starting = sync();
     await service.setRelayEnabled(false);
     await sync();
     // Back on in the saved config, but nobody has asked to connect yet, so
     // only the overtaken start could.
     await service.setRelayEnabled(true);
+    compatibility.resolve();
     await starting;
     expect(started).not.toHaveBeenCalled();
     expect(appRelay.getState().status).toBe("disconnected");

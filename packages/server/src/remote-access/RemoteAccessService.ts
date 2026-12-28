@@ -12,12 +12,12 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { isValidRelayUsername, normalizeRelayUrl } from "@yep-anywhere/shared";
 import { z } from "zod";
+import type { SrpLogin } from "../auth/principal.js";
 import { generateVerifier } from "../crypto/srp-server.js";
 import {
   OWNER_READ_WRITE_FILE_MODE,
   enforceOwnerReadWriteFilePermissions,
 } from "../utils/filePermissions.js";
-import { createCoalescingSaver } from "../lib/coalescingSaver.js";
 import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 const CURRENT_VERSION = 1;
@@ -84,12 +84,26 @@ export interface RemoteAccessServiceOptions {
 }
 
 const nonEmpty = z.string().min(1);
+const usernameSchema = z
+  .string()
+  .refine(isValidRelayUsername, { message: "Invalid username" });
+const relayUrlSchema = z.string().transform((value, context) => {
+  try {
+    return normalizeRelayUrl(value);
+  } catch (error) {
+    context.addIssue({
+      code: "custom",
+      message: error instanceof Error ? error.message : "Invalid relay URL",
+    });
+    return z.NEVER;
+  }
+});
 const persistedStateSchema = z.object({
-  version: z.number(),
+  version: z.literal(CURRENT_VERSION),
   enabled: z.boolean(),
-  username: nonEmpty.optional(),
+  username: usernameSchema.optional(),
   relayEnabled: z.boolean().optional(),
-  savedRelayUrl: nonEmpty.optional(),
+  savedRelayUrl: relayUrlSchema.optional(),
   credentials: z
     .object({
       salt: nonEmpty,
@@ -99,10 +113,10 @@ const persistedStateSchema = z.object({
         .refine((value) => Number.isFinite(Date.parse(value)), {
           message: "Invalid date",
         }),
-      username: nonEmpty.optional(),
+      username: usernameSchema.optional(),
     })
     .optional(),
-  relay: z.object({ url: nonEmpty, username: nonEmpty }).optional(),
+  relay: z.object({ url: relayUrlSchema, username: usernameSchema }).optional(),
 });
 
 /** Why a name cannot be the Remote Access username, or null when it can. */
@@ -122,10 +136,17 @@ function assertUsername(username: string): void {
 /**
  * Reconcile a file an older server may have rewritten. It keeps the fields it
  * does not know but updates only `relay` and `credentials`, so `relay`, when
- * present, names the last identity configured.
+ * present, names the last identity configured. That holds beside
+ * `relayEnabled: false` too: Direct-only mode saves no `relay`, so an older
+ * server set this one up after a downgrade.
  */
 function reconcileLoadedState(loaded: RemoteAccessState): RemoteAccessState {
   const { relay } = loaded;
+  if (relay && loaded.relayEnabled === false) {
+    console.warn(
+      "[RemoteAccessService] An older server set up a relay after Direct-only mode was chosen; using that relay.",
+    );
+  }
   // Relay mode without a relay: an older server removed the relay, which was
   // its way to remove the account.
   const username =
@@ -135,7 +156,7 @@ function reconcileLoadedState(loaded: RemoteAccessState): RemoteAccessState {
     version: CURRENT_VERSION,
     enabled: loaded.enabled,
     username,
-    relayEnabled: relay !== undefined && loaded.relayEnabled !== false,
+    relayEnabled: relay !== undefined,
     savedRelayUrl: relay?.url ?? loaded.savedRelayUrl,
     credentials: loaded.credentials && {
       ...loaded.credentials,
@@ -167,14 +188,17 @@ export class RemoteAccessService {
   private state: RemoteAccessState;
   private dataDir: string;
   private filePath: string;
-  private saver = createCoalescingSaver(() => this.doSave());
   /** Settles with the last queued mutation; never rejects. */
   private mutations: Promise<unknown> = Promise.resolve();
+  /** Open sockets logged in as the owner; each leaves when it closes. */
+  private readonly ownerSockets = new Set<{
+    login: SrpLogin;
+    close: () => void;
+  }>();
 
-  /** Wait for changes and saves already queued. */
+  /** Wait for changes already queued. */
   async waitForPendingWrites(): Promise<void> {
     await this.mutations;
-    await this.saver.idle();
   }
 
   constructor(options: RemoteAccessServiceOptions) {
@@ -196,19 +220,9 @@ export class RemoteAccessService {
       );
 
       const content = await fs.readFile(this.filePath, "utf-8");
-      const parsed = persistedStateSchema.parse(JSON.parse(content));
-
-      if (parsed.version === CURRENT_VERSION) {
-        this.state = reconcileLoadedState(parsed);
-      } else {
-        // Future: handle migrations
-        this.state = {
-          version: CURRENT_VERSION,
-          enabled: parsed.enabled,
-          credentials: parsed.credentials,
-        };
-        await this.saver.flush();
-      }
+      this.state = reconcileLoadedState(
+        persistedStateSchema.parse(JSON.parse(content)),
+      );
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
         // Fail closed rather than start with remote access unconfigured,
@@ -255,7 +269,45 @@ export class RemoteAccessService {
     };
   }
 
-  /** When the password was set. An owner login from before it is void. */
+  /**
+   * Whether a login is the owner's under the username and password in force
+   * now. Disabling Remote Access changes neither.
+   */
+  isCurrentOwnerLogin({ username, principal }: SrpLogin): boolean {
+    const credentials = this.getCredentials();
+    return (
+      principal.kind === "owner" &&
+      credentials !== null &&
+      username === this.state.username &&
+      principal.credentialSalt === credentials.salt
+    );
+  }
+
+  /** Track an owner's open socket until the returned function is called. */
+  trackOwnerSocket(login: SrpLogin, close: () => void): () => void {
+    const socket = { login, close };
+    this.ownerSockets.add(socket);
+    return () => {
+      this.ownerSockets.delete(socket);
+    };
+  }
+
+  /**
+   * Close the owner sockets whose password or username is no longer in force.
+   * Refusing their requests is not enough: subscriptions keep streaming.
+   */
+  closeStaleOwnerSockets(): void {
+    for (const socket of [...this.ownerSockets]) {
+      if (this.isCurrentOwnerLogin(socket.login)) continue;
+      this.ownerSockets.delete(socket);
+      socket.close();
+    }
+  }
+
+  /**
+   * When the password was set. Judges only owner logins saved without the
+   * password's salt, by servers that did not record it.
+   */
   getCredentialsCreatedAtMs(): number | null {
     const { credentials } = this.state;
     return credentials ? Date.parse(credentials.createdAt) : null;
@@ -410,9 +462,8 @@ export class RemoteAccessService {
   }
 
   /**
-   * Run one change after every earlier one, and resolve once it is on disk.
-   * A change that cannot be saved is undone, in case a restart would load
-   * something other than what this server enforces.
+   * Run one change after every earlier one. It takes effect, and resolves,
+   * only once it is on disk; until then every reader sees the state before it.
    */
   private mutate(
     change: (
@@ -420,23 +471,23 @@ export class RemoteAccessService {
     ) => RemoteAccessState | Promise<RemoteAccessState>,
   ): Promise<void> {
     const run = this.mutations.then(async () => {
-      const previous = this.state;
-      this.state = await change(previous);
+      const next = await change(this.state);
       try {
-        await this.saver.flush();
+        await this.write(next);
       } catch (error) {
-        this.state = previous;
-        // The failed write may still have been published.
-        await this.saver.flush().catch(() => {});
+        // The failed write may still have been published, and a restart would
+        // then load something other than what this server enforces.
+        await this.write(this.state).catch(() => {});
         throw error;
       }
+      this.state = next;
     });
     this.mutations = run.catch(() => {});
     return run;
   }
 
-  private async doSave(): Promise<void> {
-    const content = JSON.stringify(this.state, null, 2);
+  private async write(state: RemoteAccessState): Promise<void> {
+    const content = JSON.stringify(state, null, 2);
     // Atomic: an in-place write interrupted by shutdown leaves an empty file.
     await writeFileAtomically(this.filePath, content, {
       mode: OWNER_READ_WRITE_FILE_MODE,

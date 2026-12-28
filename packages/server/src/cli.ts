@@ -38,7 +38,10 @@ import {
   SETUP_AUTH_PASSWORD,
   takePassword,
 } from "./cli-passwords.js";
-import { takeRelayOption } from "./cli-relay-option.js";
+import {
+  type RemoteAccessSetupArgs,
+  takeRemoteAccessSetup,
+} from "./cli-remote-access-options.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -323,48 +326,10 @@ const setupAuthPassword = takeCliPassword(SETUP_AUTH_PASSWORD);
 const remotePassword = takeCliPassword(REMOTE_ACCESS_PASSWORD);
 
 // Parse --setup-remote-access flag and its options
-const setupRemoteIndex = args.indexOf("--setup-remote-access");
-let setupRemoteAccess = false;
-let remoteUsername: string | undefined;
-
-if (setupRemoteIndex === -1 && remotePassword !== undefined) {
-  console.error("Error: --password is only used with --setup-remote-access");
+const remoteAccess = takeRemoteAccessSetup(args, remotePassword);
+if ("error" in remoteAccess) {
+  console.error(`Error: ${remoteAccess.error}`);
   process.exit(1);
-}
-
-const relayOption = takeRelayOption(args, setupRemoteIndex !== -1);
-if ("error" in relayOption) {
-  console.error(`Error: ${relayOption.error}`);
-  process.exit(1);
-}
-
-if (setupRemoteIndex !== -1) {
-  setupRemoteAccess = true;
-  args.splice(setupRemoteIndex, 1);
-
-  // Parse --username
-  const usernameIndex = args.indexOf("--username");
-  if (usernameIndex !== -1) {
-    const usernameValue = args[usernameIndex + 1];
-    if (!usernameValue || usernameValue.startsWith("-")) {
-      console.error("Error: --username requires a value");
-      process.exit(1);
-    }
-    remoteUsername = usernameValue;
-    args.splice(usernameIndex, 2);
-  }
-
-  // Validate required options
-  if (!remoteUsername) {
-    console.error("Error: --setup-remote-access requires --username");
-    process.exit(1);
-  }
-  if (!remotePassword) {
-    console.error(
-      "Error: --setup-remote-access requires --password <pass>, --password-file <path|->, or a bare --password with YEP_REMOTE_ACCESS_PASSWORD set",
-    );
-    process.exit(1);
-  }
 }
 
 // If there are unknown arguments, show error and help
@@ -381,14 +346,8 @@ if (!process.env.NODE_ENV) {
 }
 
 // Handle setup commands (exit after completion)
-if (setupAuthPassword || setupRemoteAccess) {
-  void runSetup(
-    setupAuthPassword,
-    setupRemoteAccess,
-    remoteUsername,
-    remotePassword,
-    relayOption,
-  );
+if (setupAuthPassword || remoteAccess.setup) {
+  void runSetup(setupAuthPassword, remoteAccess.setup);
 } else {
   // Only check for Claude CLI when starting the server (not for setup commands)
   checkClaudeCli();
@@ -398,10 +357,7 @@ if (setupAuthPassword || setupRemoteAccess) {
 
 async function runSetup(
   authPassword: string | undefined,
-  remoteAccess: boolean,
-  username: string | undefined,
-  password: string | undefined,
-  relay: { noRelay: boolean; relayUrl: string | undefined },
+  remoteAccessSetup: RemoteAccessSetupArgs | undefined,
 ): Promise<never> {
   try {
     const { setupAuth, setupRemoteAccess } = await import("./cli-setup.js");
@@ -410,9 +366,7 @@ async function runSetup(
       await setupAuth({ password: authPassword });
     }
 
-    if (remoteAccess && username && password) {
-      await setupRemoteAccess({ username, password, ...relay });
-    }
+    if (remoteAccessSetup) await setupRemoteAccess(remoteAccessSetup);
 
     process.exit(0);
   } catch (error) {

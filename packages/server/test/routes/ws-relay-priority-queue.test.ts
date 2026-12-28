@@ -27,6 +27,7 @@ function setup() {
   const state = createConnectionState();
   state.authState = "authenticated";
   state.sessionKey = KEY;
+  state.srpPrincipal = { kind: "owner", credentialSalt: "salt" };
   const socket = {
     isOpen: () => !state.cleanupStarted,
     bufferedAmount: () => bufferedAmount,

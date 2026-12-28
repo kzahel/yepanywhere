@@ -35,6 +35,8 @@ export interface UsersRoutesDeps {
   forgetDrafts?: (username: string) => void;
   limitedUsers: LimitedUsersService;
   authService: AuthService;
+  /** The owner's Remote Access username, which no limited user may take. */
+  getOwnerUsername: () => string | null;
   isEnabled: () => boolean;
   setEnabled?: (enabled: boolean) => Promise<void>;
   /** Absent on a server built without the usage ledger; usage then 404s. */
@@ -231,6 +233,10 @@ export function createUsersRoutes(deps: UsersRoutesDeps): Hono {
     if (usernameError) return c.json({ error: usernameError }, 400);
 
     try {
+      if (
+        body.username?.toLowerCase() === deps.getOwnerUsername()?.toLowerCase()
+      )
+        throw new Error("Username is already used by the Remote Access owner");
       const user = await limitedUsers.create({
         username: body.username as string,
         password: body.password,

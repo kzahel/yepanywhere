@@ -1002,6 +1002,7 @@ it("keeps owner authority bound to the current live stored SRP session", async (
     state.authState = "authenticated";
     state.sessionKey = new Uint8Array(32).fill(42);
     state.username = "owner";
+    state.srpPrincipal = { kind: "owner", credentialSalt: "salt" };
     state.transportNonce = "owned-nonce";
     state.authenticationMethod = "srp-full";
     state.sessionId = await sessions.createSession("owner", state.sessionKey);

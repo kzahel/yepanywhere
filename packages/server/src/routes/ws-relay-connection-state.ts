@@ -4,6 +4,7 @@ import type {
   OriginMetadata,
   YepMessage,
 } from "@yep-anywhere/shared";
+import type { SrpPrincipal } from "../auth/principal.js";
 import type { SrpServerSession } from "../crypto/index.js";
 import type { RelayOutboundScheduler } from "./ws-relay-priority-queue.js";
 import type { WsTransportAuthState } from "./ws-transport-auth.js";
@@ -41,6 +42,14 @@ export interface ConnectionState extends WsTransportAuthState {
   requiresEncryptedMessages: boolean;
   /** Username if authenticated */
   username: string | null;
+  /** Whose login `username` is; settled with it, and valid under the same proof. */
+  srpPrincipal: SrpPrincipal | null;
+  /** Stops tracking this socket as the owner's (RemoteAccessService). */
+  untrackOwnerSocket?: () => void;
+  /** Pending close of a socket that has not logged in. */
+  authenticationDeadline?: ReturnType<typeof setTimeout>;
+  /** A request this socket carries will close it once answered. */
+  closesAfterResponse?: boolean;
   /**
    * Limited username on the cookie session that upgraded a trusted-local
    * socket, bound once at upgrade; null for the superuser or an SRP socket.

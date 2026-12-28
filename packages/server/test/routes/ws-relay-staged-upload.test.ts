@@ -8,7 +8,8 @@ import type {
   YepMessage,
 } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { limitedIdentityForConnection } from "../../src/routes/ws-connection-identity.js";
+import type { SrpLogin, SrpPrincipal } from "../../src/auth/principal.js";
+import { connectionIdentity } from "../../src/routes/ws-connection-identity.js";
 import { createConnectionState } from "../../src/routes/ws-relay-connection-lifecycle.js";
 import {
   type RelayUploadState,
@@ -166,37 +167,45 @@ describe("WS relay staged uploads", () => {
   });
 
   it("stages the owner's relay uploads in the superuser's own store", () => {
-    const connection = (username: string | null, srp: boolean) => ({
+    const srpConnection = (username: string, srpPrincipal: SrpPrincipal) => ({
       ...createConnectionState({ transport: "relay" }),
-      ...(srp
-        ? {
-            authState: "authenticated" as const,
-            sessionKey: new Uint8Array(32),
-          }
-        : {}),
+      authState: "authenticated" as const,
+      sessionKey: new Uint8Array(32),
       username,
+      srpPrincipal,
+    });
+    const service = {
+      isCurrentOwnerLogin: ({ principal }: SrpLogin) =>
+        principal.kind === "owner" && principal.credentialSalt === "current",
+    };
+    const owner = (credentialSalt: string): SrpPrincipal => ({
+      kind: "owner",
+      credentialSalt,
     });
 
-    // The tunneled routes read the owner's relay identity as the superuser,
-    // so drafts they validate and queue must live in the root store.
+    // The tunneled routes read the owner's SRP login as the superuser, so
+    // drafts they validate and queue must live in the root store.
     expect(
-      limitedIdentityForConnection(connection("owner", true), "owner"),
+      connectionIdentity(srpConnection("owner", owner("current")), service),
+    ).toEqual({ limitedUser: null });
+    expect(
+      connectionIdentity(srpConnection("owner", owner("replaced")), service),
     ).toBeNull();
-    expect(
-      limitedIdentityForConnection(connection("alice", true), "owner"),
-    ).toBe("alice");
+    // Whatever name it goes by, a limited login stays that user's.
+    for (const name of ["alice", "owner"])
+      expect(
+        connectionIdentity(srpConnection(name, { kind: "limited" }), service),
+      ).toEqual({ limitedUser: name });
     // An identity still awaiting its proof names no account.
     expect(
-      limitedIdentityForConnection(connection("owner", false), "owner"),
-    ).toBeNull();
-    expect(
-      limitedIdentityForConnection(
-        { ...connection(null, false), directLoginUsername: "alice" },
-        "alice",
+      connectionIdentity(
+        {
+          ...srpConnection("alice", { kind: "limited" }),
+          sessionKey: null,
+          directLoginUsername: "bob",
+        },
+        service,
       ),
-    ).toBe("alice");
-    expect(
-      limitedIdentityForConnection(connection(null, false), "owner"),
-    ).toBeNull();
+    ).toEqual({ limitedUser: "bob" });
   });
 });

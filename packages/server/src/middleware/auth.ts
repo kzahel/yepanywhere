@@ -15,8 +15,9 @@
  * unauthenticated access when no other auth is configured.
  *
  * While Remote Access is enabled, an upgrade of the application WebSocket
- * without any of these is admitted to an SRP login and nothing else, as it
- * already is over the relay.
+ * without any of these is admitted to an SRP login, as it already is over the
+ * relay. Before that login it can read only `/public-api/shares/<secret>`,
+ * which needs no login over HTTP either.
  */
 
 import * as crypto from "node:crypto";

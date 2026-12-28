@@ -21,7 +21,10 @@ type OwnerProofOptions = {
   authService: Pick<AuthService, "isSessionActive" | "getSessionUsername">;
   desktopAuthToken?: string;
   desktopBootstrapService?: Pick<DesktopBootstrapService, "validateSession">;
-  remoteAccessService?: Pick<RemoteAccessService, "isEnabled" | "getUsername">;
+  remoteAccessService?: Pick<
+    RemoteAccessService,
+    "isEnabled" | "isCurrentOwnerLogin"
+  >;
   agentServerTokens?: Pick<AgentServerTokens, "accepts">;
 };
 export function createPeerOwnerBinding(options: OwnerProofOptions) {
@@ -55,7 +58,7 @@ export function createPeerOwnerBinding(options: OwnerProofOptions) {
       srp &&
       srp.isActive?.() === true &&
       options.remoteAccessService?.isEnabled() &&
-      srp.username === options.remoteAccessService.getUsername()
+      options.remoteAccessService.isCurrentOwnerLogin(srp)
     )
       return bind("srp-session", srp.sessionId);
     const session = getCookie(c, SESSION_COOKIE_NAME);

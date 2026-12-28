@@ -53,7 +53,12 @@ describe("limited-user logins through the users routes", () => {
       },
       {
         [WS_INTERNAL_AUTHENTICATED]: true,
-        [AUTHENTICATED_SRP_TRANSPORT]: { kind: "srp", username, sessionId },
+        [AUTHENTICATED_SRP_TRANSPORT]: {
+          kind: "srp",
+          username,
+          principal: { kind: "limited" },
+          sessionId,
+        },
       },
     );
 

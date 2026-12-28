@@ -13,13 +13,7 @@ import type {
 } from "./services/index.js";
 import type { SpeechBackendRegistry } from "./services/voice/registry.js";
 
-/** The caller whose request changed the relay configuration. */
-interface RelayChangeCaller {
-  /** Set for a caller on a relay socket, which closes itself once answered. */
-  relayConnectionId?: string;
-}
-
-export type SyncRelayConnection = (caller?: RelayChangeCaller) => Promise<void>;
+export type SyncRelayConnection = () => Promise<void>;
 
 /**
  * Returns the function that starts, restarts or stops the relay clients to
@@ -38,6 +32,7 @@ export function createRelayConnectionSync({
   speechBackendRegistry,
   deviceBridgeService,
   getAcceptRelayConnection,
+  getCompatibility = getServerCompatibilityInfo,
 }: {
   remoteAccessService: Pick<
     RemoteAccessService,
@@ -56,25 +51,25 @@ export function createRelayConnectionSync({
   getAcceptRelayConnection: () => ReturnType<
     typeof createAcceptRelayConnection
   >;
+  getCompatibility?: typeof getServerCompatibilityInfo;
 }): SyncRelayConnection {
   let generation = 0;
 
-  const stopRelay = (caller: RelayChangeCaller) => {
+  const stopRelay = () => {
     relayClientService.stop();
     relaySpeechClientService.stop();
     // Disabling Remote Access keeps logins already established, over the relay
     // too (topics/security.md). Having no relay at all ends them.
-    if (!remoteAccessService.getRelayConfig())
-      relayConnections.closeAll(caller.relayConnectionId);
+    if (!remoteAccessService.getRelayConfig()) relayConnections.closeAll();
   };
 
-  return async (caller = {}) => {
+  return async () => {
     const current = ++generation;
     if (!remoteAccessService.getActiveRelayConfig()) {
-      stopRelay(caller);
+      stopRelay();
       return;
     }
-    const compatibility = await getServerCompatibilityInfo({
+    const compatibility = await getCompatibility({
       browserSettingsBackupAvailable: true,
       securityClientAuditAvailable: true,
       nativePush: nativePushService.version(),
@@ -91,7 +86,7 @@ export function createRelayConnectionSync({
     if (current !== generation) return;
     const relayConfig = remoteAccessService.getActiveRelayConfig();
     if (!relayConfig) {
-      stopRelay(caller);
+      stopRelay();
       return;
     }
     const registration = {

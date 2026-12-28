@@ -17,6 +17,7 @@ import {
   deriveTransportKey,
   encrypt,
 } from "../crypto/index.js";
+import type { SrpPrincipal } from "../auth/principal.js";
 import { getLogger } from "../logging/logger.js";
 import type {
   RemoteAccessService,
@@ -24,6 +25,7 @@ import type {
 } from "../remote-access/index.js";
 import type { RemoteSession } from "../remote-access/RemoteSessionService.js";
 import type { SecurityClientService } from "../services/SecurityClientService.js";
+import { clearAuthenticationDeadline } from "./ws-auth-deadline.js";
 import type {
   ConnectionState,
   WSAdapter,
@@ -324,6 +326,7 @@ function startSrpHandshakeTimeout(
 
 export function cleanupSrpConnectionState(connState: ConnectionState): void {
   cleanupSrpHandshakeState(connState);
+  connState.srpPrincipal = null;
   connState.sessionKey = null;
   connState.baseSessionKey = null;
   connState.transportNonce = null;
@@ -381,21 +384,54 @@ function sendSrpMessage(
 }
 
 /**
- * Why a saved login may not resume now, or null when it may. A password set
- * by another process, such as the command line, leaves this server's saved
- * logins in place, so an owner login is also judged by its age.
+ * Whose login a saved session resumes as, or why it may not resume now. A
+ * password set by another process, such as the command line, leaves this
+ * server's saved logins in place, so an owner login must still match the
+ * password it proved. A session saved without its principal, by an older
+ * server, is told apart by name, and an owner's judged by its age instead.
  */
-function resumeRefusal(
-  session: Pick<RemoteSession, "username" | "createdAt">,
+function resumePrincipal(
+  session: Pick<RemoteSession, "username" | "createdAt" | "principal">,
   remoteAccessService: RemoteAccessService | undefined,
-): "remote_access_disabled" | "credentials_changed" | null {
-  if (!remoteAccessService?.isEnabled()) return "remote_access_disabled";
-  if (session.username !== remoteAccessService.getUsername()) return null;
+):
+  | { principal: SrpPrincipal }
+  | { refusal: "remote_access_disabled" | "credentials_changed" } {
+  if (!remoteAccessService?.isEnabled())
+    return { refusal: "remote_access_disabled" };
+  const { username, principal } = session;
+  if (principal) {
+    return principal.kind === "limited" ||
+      remoteAccessService.isCurrentOwnerLogin({ username, principal })
+      ? { principal }
+      : { refusal: "credentials_changed" };
+  }
+  if (username !== remoteAccessService.getUsername())
+    return { principal: { kind: "limited" } };
+  const credentials = remoteAccessService.getCredentials();
   const passwordSetAt = remoteAccessService.getCredentialsCreatedAtMs();
-  return passwordSetAt !== null &&
+  return credentials &&
+    passwordSetAt !== null &&
     Date.parse(session.createdAt) >= passwordSetAt
-    ? null
-    : "credentials_changed";
+    ? { principal: { kind: "owner", credentialSalt: credentials.salt } }
+    : { refusal: "credentials_changed" };
+}
+
+/** Record that SRP proved this socket's login, once its keys are in place. */
+function bindSrpLogin(
+  ws: WSAdapter,
+  connState: ConnectionState,
+  username: string,
+  principal: SrpPrincipal,
+  remoteAccessService: RemoteAccessService | undefined,
+): void {
+  connState.username = username;
+  connState.srpPrincipal = principal;
+  clearAuthenticationDeadline(connState);
+  if (principal.kind === "owner")
+    connState.untrackOwnerSocket = remoteAccessService?.trackOwnerSocket(
+      { username, principal },
+      () => ws.close(4001, "Credentials changed"),
+    );
 }
 
 /**
@@ -462,9 +498,9 @@ export async function handleSrpResumeInit(
       return;
     }
 
-    const refusal = resumeRefusal(session, remoteAccessService);
-    if (refusal) {
-      refuse(refusal);
+    const resumable = resumePrincipal(session, remoteAccessService);
+    if ("refusal" in resumable) {
+      refuse(resumable.refusal);
       sendSrpMessage(ws, { type: "srp_invalid", reason: "invalid_proof" });
       return;
     }
@@ -588,11 +624,11 @@ export async function handleSrpResume(
     // Judged after the last wait: Remote Access may have been disabled, the
     // login revoked, or this socket closed since the proof was checked.
     if (connState.cleanupStarted) return;
-    const refusal = remoteSessionService.getSession(session.sessionId)
-      ? resumeRefusal(session, remoteAccessService)
-      : "missing_session";
-    if (refusal) {
-      refuse(refusal);
+    const resumable = remoteSessionService.getSession(session.sessionId)
+      ? resumePrincipal(session, remoteAccessService)
+      : { refusal: "missing_session" };
+    if ("refusal" in resumable) {
+      refuse(resumable.refusal);
       sendSrpMessage(ws, { type: "srp_invalid", reason: "invalid_proof" });
       return;
     }
@@ -610,7 +646,13 @@ export async function handleSrpResume(
     connState.sessionKey = deriveTransportKey(baseSessionKey, transportNonce);
     connState.authState = "authenticated";
     connState.requiresEncryptedMessages = true;
-    connState.username = session.username;
+    bindSrpLogin(
+      ws,
+      connState,
+      session.username,
+      resumable.principal,
+      remoteAccessService,
+    );
     connState.sessionId = session.sessionId;
     connState.transportNonce = transportNonce;
     connState.authenticationMethod = "srp-resume";
@@ -736,6 +778,9 @@ export async function handleSrpHello(
     cleanupSrpHandshakeState(connState);
     connState.srpSession = new SrpServerSession();
     connState.username = msg.identity;
+    connState.srpPrincipal = limitedCredentials
+      ? { kind: "limited" }
+      : { kind: "owner", credentialSalt: credentials.salt };
     const handshake = connState.srpSession;
     connState.srpHandshakeCurrent = () => {
       if (
@@ -801,9 +846,16 @@ export async function handleSrpProof(
   msg: SrpClientProof,
   clientA: string,
   remoteSessionService: RemoteSessionService | undefined,
+  remoteAccessService: RemoteAccessService | undefined,
   securityClientService?: SecurityClientService,
 ): Promise<void> {
-  if (!connState.srpSession || !isSrpProofPending(connState)) {
+  const { username, srpPrincipal } = connState;
+  if (
+    !connState.srpSession ||
+    !isSrpProofPending(connState) ||
+    !username ||
+    !srpPrincipal
+  ) {
     cleanupSrpHandshakeState(connState);
     sendSrpMessage(ws, {
       type: "srp_error",
@@ -870,6 +922,7 @@ export async function handleSrpProof(
     connState.sessionKey = deriveTransportKey(baseSessionKey, transportNonce);
     connState.authState = "authenticated";
     connState.requiresEncryptedMessages = true;
+    bindSrpLogin(ws, connState, username, srpPrincipal, remoteAccessService);
     connState.pendingResumeChallenge = null;
     connState.transportNonce = transportNonce;
     connState.authenticationMethod = "srp-full";
@@ -897,6 +950,7 @@ export async function handleSrpProof(
           userAgent: connState.originMetadata?.userAgent,
           origin: connState.originMetadata?.origin,
         },
+        srpPrincipal,
       );
       if (handshakeCurrent && !handshakeCurrent()) {
         await remoteSessionService.deleteSession(sessionId);

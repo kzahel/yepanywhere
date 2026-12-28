@@ -19,6 +19,7 @@ import {
   type LimitedPrincipal,
   type Principal,
   PRINCIPAL_VARIABLE,
+  type SrpLogin,
   SUPERUSER,
   verifyActingUser,
 } from "../auth/principal.js";
@@ -50,8 +51,8 @@ export interface LimitedUsersMiddlewareOptions {
    */
   getActiveGrants: (username: string) => LimitedUserGrants | null;
   sessionAccess: SessionAccessResolver;
-  /** The superuser's relay/SRP identity, when remote access is configured. */
-  getSuperuserIdentity: () => string | null;
+  /** Whether an SRP login is the superuser's under the password in force. */
+  isCurrentOwnerLogin: (login: SrpLogin) => boolean;
   /** Username recorded on the direct cookie session, when there is one. */
   getCookieSessionUsername: (
     c: Parameters<MiddlewareHandler>[0],
@@ -94,8 +95,7 @@ async function resolvePrincipal(
   directLoginUsername: string | null,
 ): Promise<Principal> {
   const srp = getAuthenticatedSrpTransport(c.env);
-  const superuserIdentity = options.getSuperuserIdentity();
-  if (srp && srp.username !== superuserIdentity) {
+  if (srp?.principal.kind === "limited") {
     const grants = options.getActiveGrants(srp.username);
     if (!grants) return DENIED_PRINCIPAL;
     return limitedPrincipal(srp.username, grants, {
@@ -104,6 +104,7 @@ async function resolvePrincipal(
       via: "relay",
     });
   }
+  if (srp && !options.isCurrentOwnerLogin(srp)) return DENIED_PRINCIPAL;
 
   if (directLoginUsername) {
     const grants = options.getActiveGrants(directLoginUsername);
@@ -134,7 +135,8 @@ async function resolvePrincipal(
 }
 
 /**
- * A login that named a limited user who no longer exists or was disabled.
+ * A login that named a limited user who no longer exists or was disabled, or
+ * the superuser under a password or username since replaced.
  * The middleware turns this into 401 so the client logs in again rather than
  * driving a UI in which every operation is refused.
  */
@@ -389,7 +391,6 @@ export function createLimitedUsersMiddleware(
       return;
     }
     if (principal === DENIED_PRINCIPAL) {
-      // The login named a user who is gone or disabled.
       return c.json({ error: "Session expired" }, 401);
     }
 

@@ -217,7 +217,7 @@ async function fixture(
     createLimitedUsersMiddleware({
       getActiveGrants: (username) => (username === "reader" ? grants : null),
       sessionAccess: {} as SessionAccessResolver,
-      getSuperuserIdentity: () => null,
+      isCurrentOwnerLogin: () => false,
       getCookieSessionUsername: async (c) => getCookie(c, "user") ?? null,
       getCookieSecret: () => "secret",
     }),

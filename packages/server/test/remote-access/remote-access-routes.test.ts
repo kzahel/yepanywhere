@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AUTHENTICATED_SRP_TRANSPORT } from "../../src/middleware/authenticated-transport.js";
 import { RemoteAccessService } from "../../src/remote-access/RemoteAccessService.js";
 import { RemoteSessionService } from "../../src/remote-access/RemoteSessionService.js";
@@ -67,6 +67,10 @@ describe("Remote Access routes", () => {
     [AUTHENTICATED_SRP_TRANSPORT]: {
       kind: "srp",
       username,
+      principal: {
+        kind: "owner",
+        credentialSalt: service.getCredentials()?.salt,
+      },
       sessionId: "session-1",
       transportNonce: "nonce",
       authenticationMethod: "srp-full",
@@ -175,8 +179,8 @@ describe("Remote Access routes", () => {
     ).toEqual(taken);
     expect(service.getUsername()).toBeNull();
 
-    // A limited user created later under the owner's name cannot block the
-    // owner's next password.
+    // A limited user an older server let take the owner's name cannot block
+    // the owner's next password.
     await configureDirectOnly();
     limitedUsers = ["alice"];
     expect(
@@ -272,6 +276,41 @@ describe("Remote Access routes", () => {
       username: null,
     });
     expect((await send("POST", "/enable")).status).toBe(400);
+  });
+
+  it.each([
+    [
+      "Direct-only",
+      () =>
+        send("POST", "/configure", { password: PASSWORD, relayEnabled: false }),
+    ],
+    ["a cleared password", () => send("POST", "/clear")],
+    ["a removed account", () => send("DELETE", "/relay")],
+  ])(
+    "stops the relay for %s even when logins cannot be ended",
+    async (_label, leave) => {
+      await configureRelay();
+      loginsAtRelayChange = [];
+      vi.spyOn(sessions, "invalidateUserSessions").mockRejectedValue(
+        new Error("disk full"),
+      );
+      expect(await leave()).toEqual({
+        status: 400,
+        body: { error: "disk full" },
+      });
+      expect(service.getActiveRelayConfig()).toBeNull();
+      expect(loginsAtRelayChange).toHaveLength(1);
+    },
+  );
+
+  it("never starts a relay before the logins it could carry have ended", async () => {
+    await configureDirectOnly();
+    loginsAtRelayChange = [];
+    vi.spyOn(sessions, "invalidateUserSessions").mockRejectedValue(
+      new Error("disk full"),
+    );
+    expect((await configureRelay()).status).toBe(400);
+    expect(loginsAtRelayChange).toEqual([]);
   });
 
   it("audits how the caller really reached the server", async () => {

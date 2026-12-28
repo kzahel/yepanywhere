@@ -161,6 +161,32 @@ function normalizeYaClientUrlForComparison(raw: string): string {
   }
 }
 
+/**
+ * Recheck an in-progress relay registration, each time after the last check
+ * has finished.
+ */
+function useRelayStatusChecks(
+  active: boolean,
+  refresh: () => Promise<boolean>,
+): void {
+  useEffect(() => {
+    if (!active) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    const schedule = () => {
+      timer = setTimeout(async () => {
+        await refresh();
+        if (!stopped) schedule();
+      }, 2000);
+    };
+    schedule();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [active, refresh]);
+}
+
 export function RemoteAccessSetup({
   title = "Remote Access",
   description = "Access your server from anywhere.",
@@ -211,11 +237,14 @@ export function RemoteAccessSetup({
   const isEnabled = config?.enabled ?? false;
   const hasCredentials = config?.configured ?? Boolean(config?.username);
   const savedUsername = config?.username ?? relayConfig?.username ?? "";
-  const savedRelayEnabled = config?.relayEnabled;
-  const savedDirectOnly = savedRelayEnabled === false;
+  // A server without an account reports no relay either, which is not a choice
+  // of Direct-only: new accounts start on the default relay.
+  const reportsNoRelay = config?.relayEnabled === false;
+  const savedDirectOnly =
+    reportsNoRelay && Boolean(config.configured || config.username);
   const supportsDirectOnly =
     serverHasCapability(version, SERVER_CAPABILITIES.remoteAccessDirectOnly) ||
-    savedDirectOnly;
+    reportsNoRelay;
   const savedCustomRelayUrl = [relayConfig?.url, config?.savedRelayUrl].find(
     (url) => url && url !== DEFAULT_RELAY_URL,
   );
@@ -268,19 +297,11 @@ export function RemoteAccessSetup({
     }
   }, [directOnly]);
 
-  // Recheck an in-progress relay registration.
-  useEffect(() => {
-    if (
-      !savedDirectOnly &&
-      !isSaving &&
-      (relayStatus?.status === "connecting" ||
-        relayStatus?.status === "registering")
-    ) {
-      const interval = setInterval(refresh, 2000);
-      return () => clearInterval(interval);
-    }
-    return;
-  }, [savedDirectOnly, isSaving, relayStatus?.status, refresh]);
+  const relayPending =
+    !savedDirectOnly &&
+    (relayStatus?.status === "connecting" ||
+      relayStatus?.status === "registering");
+  useRelayStatusChecks(relayPending && !isSaving, refresh);
 
   const getUsableYaClientBaseUrl = () => {
     try {
@@ -290,47 +311,92 @@ export function RemoteAccessSetup({
     }
   };
 
-  // Save changes (relay config + password)
-  const saveChanges = async () => {
-    setError(null);
-
-    // Validation
+  /** What stops the form from being saved, or null. */
+  const findInputError = () => {
     if (!username.trim()) {
-      setError(t("remoteSetupErrorUsernameRequired" as never));
-      return false;
+      return t("remoteSetupErrorUsernameRequired" as never);
     }
     if (username.length < 3) {
-      setError(t("remoteSetupErrorUsernameShort" as never));
-      return false;
+      return t("remoteSetupErrorUsernameShort" as never);
     }
     if (!hasCredentials && !password) {
-      setError(t("remoteSetupErrorPasswordRequired" as never));
-      return false;
+      return t("remoteSetupErrorPasswordRequired" as never);
     }
     if (hasCredentials && usernameChanged && !password) {
-      setError(t("remoteSetupErrorUsernameNeedsPassword"));
-      return false;
+      return t("remoteSetupErrorUsernameNeedsPassword");
     }
     if (password && password.length < 8) {
-      setError(t("remoteSetupErrorPasswordShort" as never));
-      return false;
+      return t("remoteSetupErrorPasswordShort" as never);
     }
     if (password && password !== confirmPassword) {
-      setError(t("remoteSetupErrorPasswordMismatch" as never));
-      return false;
+      return t("remoteSetupErrorPasswordMismatch" as never);
     }
     if (relayOption === "custom" && !customRelayUrl.trim()) {
-      setError(t("remoteSetupErrorCustomRelayRequired" as never));
-      return false;
+      return t("remoteSetupErrorCustomRelayRequired" as never);
     }
     if (
       usingRelay &&
       yaClientOption === "custom" &&
       !customYaClientUrl.trim()
     ) {
-      setError(t("remoteSetupErrorCustomYaRequired" as never));
-      return false;
+      return t("remoteSetupErrorCustomYaRequired" as never);
     }
+    return null;
+  };
+
+  /**
+   * Save the account and the relay it uses (null for Direct-only). Resolves to
+   * whether the resulting settings loaded.
+   */
+  const saveAccount = async (
+    relayUrl: string | null,
+    impactScope: { confirmed: boolean },
+  ): Promise<boolean> => {
+    if (password && supportsDirectOnly) {
+      // Name only what was edited here. The rest may have been changed from
+      // elsewhere since this form loaded, and the server keeps what is
+      // omitted.
+      const relayMode =
+        relayUrl === null
+          ? { relayEnabled: false }
+          : { relayEnabled: true, relayUrl };
+      return configure(
+        password,
+        {
+          ...(!hasCredentials || usernameChanged ? { username } : {}),
+          ...(!hasCredentials || relayModeChanged || relayUrlChanged
+            ? relayMode
+            : {}),
+        },
+        impactScope,
+      );
+    }
+    if (relayUrl === null) {
+      return relayModeChanged ? disableRelay(impactScope) : true;
+    }
+    let loaded = true;
+    if (
+      relayModeChanged ||
+      relayUrl !== relayConfig?.url ||
+      username !== relayConfig?.username
+    ) {
+      loaded = await updateRelayConfig(
+        {
+          url: relayUrl,
+          username,
+          ...(supportsDirectOnly ? { enabled: true } : {}),
+        },
+        impactScope,
+      );
+    }
+    return password ? configure(password, undefined, impactScope) : loaded;
+  };
+
+  // Save changes (relay config + password)
+  const saveChanges = async () => {
+    const inputError = findInputError();
+    setError(inputError);
+    if (inputError) return false;
 
     // One save may send several disconnecting requests; ask once.
     const impactScope = { confirmed: false };
@@ -340,46 +406,16 @@ export function RemoteAccessSetup({
       const yaClientBaseUrl = usingRelay
         ? normalizeYaClientBaseUrl(yaClientUrlInput)
         : null;
-      if (relayUrl === null) {
-        if (password) {
-          await configure(
-            password,
-            { username, relayEnabled: false },
-            impactScope,
-          );
-        } else if (relayModeChanged) {
-          await disableRelay(impactScope);
-        }
-      } else if (password && supportsDirectOnly) {
-        await configure(
-          password,
-          { username, relayEnabled: true, relayUrl },
-          impactScope,
-        );
-      } else {
-        if (
-          relayModeChanged ||
-          relayUrl !== relayConfig?.url ||
-          username !== relayConfig?.username
-        ) {
-          await updateRelayConfig(
-            {
-              url: relayUrl,
-              username,
-              ...(supportsDirectOnly ? { enabled: true } : {}),
-            },
-            impactScope,
-          );
-        }
-        if (password) await configure(password, undefined, impactScope);
-      }
-
+      const loaded = await saveAccount(relayUrl, impactScope);
       if (password && usingRelay) setSavedPassword(password);
-      setPassword("");
-      setConfirmPassword("");
-      setUsernameDraft(undefined);
-      setRelayOptionDraft(undefined);
-      if (relayOption === "custom") setCustomRelayDraft(undefined);
+      // Without these the form would show the settings from before the save.
+      if (loaded) {
+        setPassword("");
+        setConfirmPassword("");
+        setUsernameDraft(undefined);
+        setRelayOptionDraft(undefined);
+        if (relayOption === "custom") setCustomRelayDraft(undefined);
+      }
 
       // Apply the hosted client URL after changes that may require confirmation.
       if (
@@ -394,7 +430,8 @@ export function RemoteAccessSetup({
         if (yaClientOption === "custom") setCustomYaClientDraft(undefined);
       }
 
-      return true;
+      if (!loaded) setError(t("remoteSetupErrorReload"));
+      return loaded;
     } catch (err) {
       if (isConnectionImpactDeclined(err)) return false;
       setError(
@@ -413,10 +450,13 @@ export function RemoteAccessSetup({
     try {
       if (checked) {
         if (hasChanges && !(await saveChanges())) return;
-        if (!password) await enable();
+        if (!password && !(await enable())) {
+          setError(t("remoteSetupErrorReload"));
+          return;
+        }
         onSetupComplete?.();
-      } else {
-        await disable();
+      } else if (!(await disable())) {
+        setError(t("remoteSetupErrorReload"));
       }
     } catch (err) {
       if (isConnectionImpactDeclined(err)) return;

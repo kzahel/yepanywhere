@@ -203,6 +203,7 @@ describe("SecurityClientService", () => {
     return {
       kind: "srp",
       username: "testuser",
+      principal: { kind: "owner", credentialSalt: "salt" },
       sessionId,
       transportNonce: randomUUID(),
       authenticationMethod,

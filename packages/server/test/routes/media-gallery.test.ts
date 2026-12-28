@@ -175,7 +175,7 @@ async function fixture() {
   };
   const access = createLimitedUsersMiddleware({
     getActiveGrants: (username) => (username === "viewer" ? grant : null),
-    getSuperuserIdentity: () => null,
+    isCurrentOwnerLogin: () => false,
     getCookieSessionUsername: async (c) => c.req.header("test-user") ?? null,
     getCookieSecret: () => "test fixture",
     sessionAccess: sessionAccess as Parameters<

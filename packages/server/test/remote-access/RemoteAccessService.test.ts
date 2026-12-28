@@ -1,8 +1,28 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RemoteAccessService } from "../../src/remote-access/RemoteAccessService.js";
+
+/** Runs before each state file is replaced. */
+const { beforeWrite } = vi.hoisted(() => ({
+  beforeWrite: { run: async () => {} },
+}));
+vi.mock("../../src/utils/writeFileAtomically.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../../src/utils/writeFileAtomically.js")
+    >();
+  return {
+    ...actual,
+    writeFileAtomically: async (
+      ...args: Parameters<typeof actual.writeFileAtomically>
+    ) => {
+      await beforeWrite.run();
+      return actual.writeFileAtomically(...args);
+    },
+  };
+});
 
 describe("RemoteAccessService file permissions", () => {
   let service: RemoteAccessService;
@@ -179,11 +199,52 @@ describe("RemoteAccessService account and relay mode", () => {
       username: "bob",
     });
 
-    // Direct-only is an explicit choice, so a relay beside it is not used.
-    await writeFile({ ...withoutRelay, relayEnabled: false, relay });
-    const directOnly = await load();
-    expect(directOnly.getRelayConfig()).toBeNull();
-    expect(directOnly.isEnabled()).toBe(true);
+    // Direct-only mode saves no relay, so one beside it was set up later.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await writeFile({ ...withoutRelay, relayEnabled: false, relay });
+      const upgraded = await load();
+      expect(upgraded.getActiveRelayConfig()).toEqual(relay);
+      expect(upgraded.isRelayEnabled()).toBe(true);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/older server/));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("shows a change only once it is on disk", async () => {
+    const service = await load();
+    await service.configure(PASSWORD, {
+      username: "alice",
+      relayEnabled: false,
+    });
+    const before = [service.getConfig(), service.getCredentials()];
+    const gate = Promise.withResolvers<void>();
+    const writing = Promise.withResolvers<void>();
+    beforeWrite.run = async () => {
+      writing.resolve();
+      await gate.promise;
+    };
+    try {
+      const change = service.configure("another-password", {
+        username: "bob",
+        relayEnabled: true,
+        relayUrl: CUSTOM_RELAY,
+      });
+      await writing.promise;
+      expect([service.getConfig(), service.getCredentials()]).toEqual(before);
+      gate.resolve();
+      await change;
+      expect(service.getActiveRelayConfig()?.username).toBe("bob");
+
+      beforeWrite.run = async () => {
+        throw new Error("disk full");
+      };
+      await expect(service.disable()).rejects.toThrow("disk full");
+      expect(service.isEnabled()).toBe(true);
+    } finally {
+      beforeWrite.run = async () => {};
+    }
   });
 
   it("does not accept a password set for another username", async () => {

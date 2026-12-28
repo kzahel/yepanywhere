@@ -2,10 +2,12 @@ import type {
   SecurityClientAuthenticationMethod,
   SecurityClientTransport,
 } from "@yep-anywhere/shared";
+import type { SrpPrincipal } from "../auth/principal.js";
 
 export interface AuthenticatedSrpTransportContext {
   kind: "srp";
   username: string;
+  principal: SrpPrincipal;
   sessionId: string;
   transportNonce: string;
   authenticationMethod: Extract<
@@ -18,7 +20,11 @@ export interface AuthenticatedSrpTransportContext {
   isActive?: () => boolean;
   peerAddress?: string;
   closeConnection: () => void;
-  closeAfterResponse: () => void;
+  /**
+   * Close the socket once this request is answered. Nothing else closes it
+   * before then. The default reason is a revoked security client.
+   */
+  closeAfterResponse: (reason?: string) => void;
   deferAfterResponse: (task: () => Promise<void> | void) => void;
 }
 

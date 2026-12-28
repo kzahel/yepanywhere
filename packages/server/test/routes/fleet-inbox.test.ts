@@ -17,6 +17,7 @@ import { LimitedUsersService } from "../../src/auth/LimitedUsersService.js";
 import { SUPERUSER } from "../../src/auth/principal.js";
 import { SESSION_COOKIE_NAME } from "../../src/auth/routes.js";
 import { receiptSchema } from "../../src/core-api/command-contracts.js";
+import { inboxSchema } from "../../src/core-api/inbox-contracts.js";
 import { readServerIdentity } from "../../src/core-api/server-identity.js";
 import { ProjectMetadataService } from "../../src/metadata/ProjectMetadataService.js";
 import { PeerAccessManager } from "../../src/peer-api/manager.js";
@@ -205,6 +206,7 @@ async function profile(name: string) {
     router,
     auth,
     limited,
+    remote,
     sockets,
     setOnline(value: boolean) {
       online = value;
@@ -400,6 +402,10 @@ it("authenticates owners, stitches an unlisted launcher and forwards a pending a
     {
       kind: "srp",
       username: "hub",
+      principal: {
+        kind: "owner",
+        credentialSalt: hub.remote.getCredentials()!.salt,
+      },
       sessionId: "fixture",
       authenticationMethod: "srp-full",
       transportNonce: "nonce",
@@ -429,6 +435,13 @@ it("authenticates owners, stitches an unlisted launcher and forwards a pending a
     snapshot: { hosts: [{ local: true, webTarget: { relayUsername: "hub" } }] },
   });
   await relay.reader.cancel();
+  // Without a password nobody could log in through that relay username.
+  await hub.remote.clearCredentials();
+  expect(hub.remote.getRelayConfig()).not.toBeNull();
+  const { host } = inboxSchema.parse(
+    await hub.router.read("inbox", SUPERUSER, { serverId: hub.id }),
+  );
+  expect(host.relayUsername).toBeUndefined();
   const invitation = await pair(hub, peer);
   const serverId = peer.id;
   const create = receiptSchema.parse(

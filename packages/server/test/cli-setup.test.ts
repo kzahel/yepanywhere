@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import { LimitedUsersService } from "../src/auth/LimitedUsersService.js";
-import { takeRelayOption } from "../src/cli-relay-option.js";
+import { takeRemoteAccessSetup } from "../src/cli-remote-access-options.js";
 import { setupRemoteAccess } from "../src/cli-setup.js";
 import { RemoteAccessService } from "../src/remote-access/RemoteAccessService.js";
 import { RemoteSessionService } from "../src/remote-access/RemoteSessionService.js";
@@ -145,26 +145,63 @@ describe("--setup-remote-access", () => {
   });
 });
 
-describe("takeRelayOption", () => {
-  it.each([
-    [[], true, { noRelay: false, relayUrl: undefined }],
-    [["--no-relay"], true, { noRelay: true, relayUrl: undefined }],
-    [
+describe("takeRemoteAccessSetup", () => {
+  const alice = {
+    username: "alice",
+    password: PASSWORD,
+    noRelay: false,
+    relayUrl: undefined,
+  };
+  const orders = (...parts: string[][]) =>
+    parts.flatMap((first) => {
+      const rest = parts.filter((part) => part !== first);
+      return [[first, ...rest].flat(), [first, ...rest.toReversed()].flat()];
+    });
+
+  type Setup = typeof alice | { relayUrl: string };
+  it.each<[string[], Setup]>([
+    ...orders(
+      ["--no-relay"],
+      ["--setup-remote-access"],
+      ["--username", "alice"],
+    ).map((argv): [string[], Setup] => [argv, { ...alice, noRelay: true }]),
+    ...orders(
       ["--relay", "wss://r/ws"],
-      true,
-      { noRelay: false, relayUrl: "wss://r/ws" },
-    ],
-    [["--relay", "wss://r/ws", "--no-relay"], true, { error: /not both/ }],
-    [["--no-relay"], false, { error: /only used with/ }],
-    [["--relay"], true, { error: /requires a URL/ }],
-  ])("%j with setup %s", (argv, setup, expected) => {
+      ["--setup-remote-access"],
+      ["--username", "alice"],
+    ).map((argv): [string[], Setup] => [
+      argv,
+      { ...alice, relayUrl: "wss://r/ws" },
+    ]),
+    [["--setup-remote-access", "--username", "alice"], alice],
+  ])("%j", (argv, setup) => {
     const args = [...argv];
-    const result = takeRelayOption(args, setup);
-    if ("error" in expected) {
-      expect(result).toEqual({ error: expect.stringMatching(expected.error) });
-    } else {
-      expect(result).toEqual(expected);
-      expect(args).toEqual([]);
-    }
+    expect(takeRemoteAccessSetup(args, PASSWORD)).toEqual({ setup });
+    expect(args).toEqual([]);
+  });
+
+  it.each([
+    [["--relay", "wss://r/ws", "--no-relay"], PASSWORD, /not both/],
+    [["--relay"], PASSWORD, /requires a URL/],
+    [["--username"], PASSWORD, /--username requires a value/],
+    [[], PASSWORD, /requires --username/],
+    [["--username", "alice"], undefined, /requires --password/],
+  ])("refuses %j with password %s", (options, password, error) => {
+    expect(
+      takeRemoteAccessSetup(["--setup-remote-access", ...options], password),
+    ).toEqual({ error: expect.stringMatching(error) });
+  });
+
+  it("claims its options only with the command", () => {
+    expect(takeRemoteAccessSetup(["--no-relay"], undefined)).toEqual({
+      error: expect.stringMatching(/only used with/),
+    });
+    expect(takeRemoteAccessSetup([], PASSWORD)).toEqual({
+      error: expect.stringMatching(/only used with/),
+    });
+    // Left for the caller to report as unknown.
+    const args = ["--relay", "wss://r/ws"];
+    expect(takeRemoteAccessSetup(args, undefined)).toEqual({});
+    expect(args).toHaveLength(2);
   });
 });

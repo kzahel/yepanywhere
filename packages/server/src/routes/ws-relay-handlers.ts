@@ -124,7 +124,12 @@ import {
   admitSessionUpload,
   subscriptionAccessTarget,
 } from "./ws-access-target.js";
-import { limitedIdentityForConnection } from "./ws-connection-identity.js";
+import {
+  clearAuthenticationDeadline,
+  startAuthenticationDeadline,
+} from "./ws-auth-deadline.js";
+import type { RelayConnectionRegistry } from "./relay-connection-registry.js";
+import { connectionIdentity } from "./ws-connection-identity.js";
 import {
   hasEstablishedSrpTransport,
   tryLockWsConnectionMode,
@@ -170,6 +175,8 @@ export interface RelayHandlerDeps {
   }) => Promise<boolean>;
   /** Remote session service for session persistence (optional for direct, required for relay) */
   remoteSessionService?: RemoteSessionService;
+  /** Relayed sockets that leaving relay mode closes together. */
+  relayConnections?: RelayConnectionRegistry;
   /** Registered-client continuity and security audit service. */
   securityClientService?: SecurityClientService;
   /** Durable patient queue state included in session snapshots. */
@@ -484,12 +491,15 @@ function admitPreauthPublicShareRequest(
   }
   const controller = new AbortController();
   connState.preauthPublicShareRequest = { requestId: request.id, controller };
+  // The read may outlast the login deadline; an idle socket still may not.
+  const hadDeadline = clearAuthenticationDeadline(connState);
   return {
     signal: controller.signal,
     preauthPublicShare: true,
     release: () => {
       if (connState.preauthPublicShareRequest?.controller === controller) {
         connState.preauthPublicShareRequest = null;
+        if (hadDeadline) startAuthenticationDeadline(ws, connState);
       }
     },
   };
@@ -531,18 +541,22 @@ function internalFetchRequest(
 /** What a route asked to happen once its response has been sent. */
 class AfterResponseWork {
   private readonly tasks: Array<() => Promise<void> | void> = [];
-  private closesConnection = false;
+  private close: { code: number; reason: string } | undefined;
 
   defer(task: () => Promise<void> | void): void {
     this.tasks.push(task);
   }
 
-  closeConnection(): void {
-    this.closesConnection = true;
+  /** The first reason given is the one the client sees. */
+  closeConnection(reason?: string): void {
+    this.close ??=
+      reason === undefined
+        ? { code: 4004, reason: "Security client revoked" }
+        : { code: 4001, reason };
   }
 
   async run(ws: WSAdapter, connState: ConnectionState): Promise<void> {
-    if (this.closesConnection || this.tasks.length)
+    if (this.close || this.tasks.length)
       await connState.outbound?.waitForControl();
     for (const task of this.tasks) {
       try {
@@ -551,9 +565,7 @@ class AfterResponseWork {
         console.error("[WS Relay] After-response task failed:", error);
       }
     }
-    if (this.closesConnection) {
-      ws.close(4004, "Security client revoked");
-    }
+    if (this.close) ws.close(this.close.code, this.close.reason);
   }
 }
 
@@ -565,10 +577,12 @@ function srpTransportContext(
   remoteSessionService:
     | Pick<RemoteSessionService, "getResumeSessionFailure">
     | undefined,
+  relayConnections: RelayConnectionRegistry | undefined,
 ): AuthenticatedSrpTransportContext | null {
   if (
     !hasEstablishedSrpTransport(connState) ||
     !connState.username ||
+    !connState.srpPrincipal ||
     !connState.sessionId ||
     !connState.transportNonce ||
     !connState.authenticationMethod
@@ -578,6 +592,7 @@ function srpTransportContext(
   return {
     kind: "srp",
     username: connState.username,
+    principal: connState.srpPrincipal,
     sessionId: ownerSessionId,
     transportNonce: connState.transportNonce,
     authenticationMethod: connState.authenticationMethod,
@@ -591,7 +606,12 @@ function srpTransportContext(
       ws.isOpen?.() === true,
     ...(connState.peerAddress ? { peerAddress: connState.peerAddress } : {}),
     closeConnection: () => ws.close(4004, "Security client revoked"),
-    closeAfterResponse: () => afterResponse.closeConnection(),
+    closeAfterResponse: (reason) => {
+      afterResponse.closeConnection(reason);
+      connState.closesAfterResponse = true;
+      relayConnections?.release(connState.connectionId);
+      connState.untrackOwnerSocket?.();
+    },
     deferAfterResponse: (task) => afterResponse.defer(task),
   };
 }
@@ -607,6 +627,7 @@ export async function handleRequest(
   baseUrl: string,
   connState: ConnectionState,
   remoteSessionService?: Pick<RemoteSessionService, "getResumeSessionFailure">,
+  relayConnections?: RelayConnectionRegistry,
 ): Promise<void> {
   const responseFrameMode: RequestResponseFrameMode =
     hasEstablishedSrpTransport(connState)
@@ -632,7 +653,13 @@ export async function handleRequest(
     const response = await responsePolicy.dispatchRelay(
       request,
       internalFetchRequest(request, url, connState, signal),
-      srpTransportContext(connState, ws, afterResponse, remoteSessionService),
+      srpTransportContext(
+        connState,
+        ws,
+        afterResponse,
+        remoteSessionService,
+        relayConnections,
+      ),
       app,
       connState,
       encrypted && !!send.sendResponseChunk,
@@ -751,10 +778,13 @@ export async function handleMessage(
     limitedUsers,
   } = deps;
   // Every decision below about whose authority this socket carries.
-  const limitedUser = limitedIdentityForConnection(
-    connState,
-    remoteAccessService?.getUsername() ?? null,
-  );
+  const identity = connectionIdentity(connState, remoteAccessService);
+  if (!identity) {
+    // The request that replaced the password still has to be answered.
+    if (!connState.closesAfterResponse) ws.close(4001, "Credentials changed");
+    return;
+  }
+  const { limitedUser } = identity;
   const attachmentStagingService =
     sharedAttachmentStagingService?.forUser(limitedUser);
   const srpRequiredPolicy = isPolicySrpRequired(connState.connectionPolicy);
@@ -848,6 +878,7 @@ export async function handleMessage(
           baseUrl,
           connState,
           remoteSessionService,
+          deps.relayConnections,
         );
       },
       onRequestCancel: ({ id }) => {
@@ -1053,6 +1084,7 @@ export async function handleMessage(
       parsed,
       parsed.A,
       remoteSessionService,
+      remoteAccessService,
       securityClientService,
     );
     return;

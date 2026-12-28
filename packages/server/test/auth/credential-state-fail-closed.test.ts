@@ -82,6 +82,32 @@ describe("credential state that cannot be read", () => {
       "a relay with no username",
       { version: 1, enabled: true, credentials, relay: { url: "wss://r/ws" } },
     ],
+    // Rewriting a newer server's file would lose what it added.
+    [
+      "a newer version",
+      { version: 2, enabled: true, credentials, accounts: ["alice"] },
+    ],
+    ["an invalid username", { version: 1, enabled: true, username: "Al ice" }],
+    [
+      "an invalid relay username",
+      {
+        version: 1,
+        enabled: true,
+        relay: { url: "wss://r/ws", username: "../alice" },
+      },
+    ],
+    [
+      "an invalid relay URL",
+      {
+        version: 1,
+        enabled: true,
+        relay: { url: "ftp://r/ws", username: "alice" },
+      },
+    ],
+    [
+      "an invalid saved relay URL",
+      { version: 1, enabled: true, savedRelayUrl: "wss://user:pass@r/ws" },
+    ],
   ])(
     "remote-access.json: refuses to start from %s",
     async (_label, content) => {

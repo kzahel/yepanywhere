@@ -38,6 +38,22 @@ export type Principal = SuperuserPrincipal | LimitedPrincipal;
 
 export const SUPERUSER: SuperuserPrincipal = { kind: "superuser" };
 
+/**
+ * Whose login an SRP proof established. It is recorded when the proof succeeds
+ * and never derived from the username again: names can change hands while a
+ * socket or saved login lives on. An owner login is tied to the salt of the
+ * password it proved, since every new password gets a new salt.
+ */
+export type SrpPrincipal =
+  | { kind: "owner"; credentialSalt: string }
+  | { kind: "limited" };
+
+/** The identity an SRP connection or saved SRP login acts as. */
+export interface SrpLogin {
+  username: string;
+  principal: SrpPrincipal;
+}
+
 /** Hono context variable key carrying the resolved principal. */
 export const PRINCIPAL_VARIABLE = "yaPrincipal";
 

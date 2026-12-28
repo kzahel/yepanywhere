@@ -63,6 +63,8 @@ function connect(
   const key = new Uint8Array(32).fill(7);
   if (mode === "relay") {
     state.sessionKey = key;
+    state.username = "alice";
+    state.srpPrincipal = { kind: "limited" };
     state.requiresEncryptedMessages = true;
     state.connectionMode = "srp";
   }
