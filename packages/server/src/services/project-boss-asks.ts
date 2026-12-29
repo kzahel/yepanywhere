@@ -212,7 +212,7 @@ export class SessionTurns {
     if (this.invalidatedDones.get(sessionId) === requestId) return false;
     this.invalidatedDones.delete(sessionId);
     const summary = oneLine(latest.summary);
-    const text = `${latest.scope === "all" ? "Task" : "Step"} complete — ${summary}`;
+    const text = `${latest.scope === "all" ? "Task" : "Step"} complete${summary && ` — ${summary}`}`;
     if (known && known.requestId === requestId && known.summary === summary)
       return false;
     this.dones.delete(sessionId);

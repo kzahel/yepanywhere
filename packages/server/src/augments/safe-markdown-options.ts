@@ -42,6 +42,8 @@ export interface SafeMarkdownRenderOptions
    * which share one page and would collide.
    */
   documentAnchors?: DocumentAnchorOptions;
+  /** The text ends a message, which closes a `[YA-DONE]` block left open. */
+  endsMessage?: boolean;
   /**
    * Project context for turning assistant inline-code filename references into
    * project-file viewer links. Public shares supply it too, with `publicShare`

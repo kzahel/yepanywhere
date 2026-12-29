@@ -253,7 +253,7 @@ async function renderMarkdownToHtmlUncached(
               precedingHeadingSlugs: [...precedingHeadingSlugs],
             },
           }
-        : options;
+        : { ...options, endsMessage: i === allBlocks.length - 1 };
       const augment = await generator.processBlock(block, i, blockOptions);
       if (augment.degraded) unretainedReason ??= "degraded_highlight";
       htmlParts.push(augment.html);

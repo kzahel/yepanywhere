@@ -14,19 +14,22 @@ const LABELS = {
   all: { text: "All done", title: "All the requested work is done." },
 };
 
-/** The line closing the block opened on `first`, or undefined. */
-function closingLine(
+/** The last line of the block opened on `first`, or undefined. */
+function lastLine(
   lineAt: (line: number) => string,
   first: number,
   endLine: number,
+  endsMessage: boolean,
 ): number | undefined {
   for (let line = first + 1; line < endLine; line++) {
     const text = lineAt(line).trim();
     if (text === "[/YA-DONE]") return line;
-    // The first block was never closed.
+    // Another block starts, so the first was never closed.
     if (text.startsWith(YA_DONE_MARKER)) return undefined;
   }
-  return undefined;
+  // Mid-paragraph it may only be mentioned.
+  const startsParagraph = first === 0 || !lineAt(first - 1).trim();
+  return endsMessage && startsParagraph ? endLine - 1 : undefined;
 }
 
 function tokenizeDoneBlock(
@@ -34,12 +37,13 @@ function tokenizeDoneBlock(
   startLine: number,
   endLine: number,
   silent: boolean,
+  endsMessage: boolean,
 ): boolean {
   if (state.level !== 0) return false;
   const lineAt = (line: number) =>
     state.src.slice(state.bMarks[line], state.eMarks[line]);
   if (!lineAt(startLine).trimStart().startsWith(YA_DONE_MARKER)) return false;
-  const last = closingLine(lineAt, startLine, endLine);
+  const last = lastLine(lineAt, startLine, endLine, endsMessage);
   if (last === undefined) return false;
   const source = state.src.slice(state.bMarks[startLine], state.eMarks[last]);
   const [done] = parseYaDoneBlocks(source, Number.POSITIVE_INFINITY);
@@ -67,9 +71,12 @@ export function installDoneBlocks(
   markdown.block.ruler.before(
     "paragraph",
     "ya_done",
-    (...args) =>
+    (state, startLine, endLine, silent) => {
+      const { documentAnchors, endsMessage = false } = options();
       // A file's own text signals nothing.
-      !options().documentAnchors && tokenizeDoneBlock(...args),
+      if (documentAnchors) return false;
+      return tokenizeDoneBlock(state, startLine, endLine, silent, endsMessage);
+    },
     { alt: ["paragraph"] },
   );
   markdown.renderer.rules.ya_done_open = (tokens, index) => {

@@ -291,6 +291,15 @@ it.each(Object.entries(providers))(
       doneAt: at,
     });
 
+    // The marker alone, closed by the end of the message.
+    await say("assistant", "No defects found.\n\n[YA-DONE scope=all]");
+    expect((await provider.read(root))?.latestDone).toMatchObject({
+      scope: "all",
+      summary: "",
+      messageId: provider.messageId(3),
+      age: 0,
+    });
+
     // Automatic boss wake does not age latestDone.
     await say(
       "user",

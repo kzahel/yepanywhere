@@ -41,13 +41,27 @@ describe("parseYaDoneBlocks", () => {
     ).toEqual([{ scope: "all", summary: "Real outcome" }]);
   });
 
+  it("lets the message end close a block and the summary be missing", () => {
+    for (const [text, summary] of [
+      ["Finished.\n\n[YA-DONE scope=all]", ""],
+      ["[YA-DONE scope=all]\n\n", ""],
+      [block("all", ""), ""],
+      ["[YA-DONE scope=all]\nSummary: Checks\ngreen.\n", "Checks green."],
+    ] as const)
+      expect(parseYaDoneBlocks(text), text).toEqual([
+        { scope: "all", summary },
+      ]);
+  });
+
   it("drops malformed or unclosed blocks without swallowing later ones", () => {
     for (const text of [
       block("done", "Summary: Invalid scope"),
       block("all", "No summary label"),
-      block("all", "Summary:   "),
       "[YA-DONE]\nSummary: Missing scope\n[/YA-DONE]",
-      "[YA-DONE scope=all]\nSummary: Still streaming",
+      "[YA-DONE scope=all]\nSummary: Shown\n\nThen more prose.",
+      "[YA-DONE scope=all]\nmarks the end.",
+      "Workers finish with\n[YA-DONE scope=all]",
+      "[YA-DONE scope=all]\n\nis how it ends.",
       "[YA-DONE scope=all] Summary: One line [/YA-DONE]",
     ])
       expect(parseYaDoneBlocks(text), text).toEqual([]);

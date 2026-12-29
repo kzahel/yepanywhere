@@ -1201,7 +1201,7 @@ export class ProjectBossService {
     );
     const doneBySession = new Map(dones.map((done) => [done.sessionId, done]));
     const formatDone = (done: PendingDone) =>
-      `${done.scope === "all" ? "Task" : "Step"} complete ${ago(done.since)} — ${done.summary}`;
+      `${done.scope === "all" ? "Task" : "Step"} complete ${ago(done.since)}${done.summary && ` — ${done.summary}`}`;
     const entries: Array<{ sessionId: string; event?: string }> = [
       ...asks.map(({ sessionId, text, since }) => ({
         sessionId,

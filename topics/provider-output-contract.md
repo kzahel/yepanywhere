@@ -192,7 +192,9 @@ suppressed because they duplicate full response items.
 Server Markdown shows each complete top-level `[YA-DONE]` block as a row: a
 check in an open ring and "Done" for `scope=step`, a check in a solid disc and
 "All done" for `scope=all`. The label's tooltip explains the scope. The
-summary is ordinary inline Markdown. Examples in code fences, lists and
+summary is ordinary inline Markdown. The end of the message also closes a
+block that starts a paragraph, and the summary may be missing, so a last
+paragraph of `[YA-DONE scope=all]` is enough, here and for boss wakes. Examples in code fences, lists and
 quotes stay as written, as do Markdown files open in the viewer and a block
 that has not finished streaming. The message remains one text block, so
 copying it and its source view keep the original markers.

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { renderMarkdownFilePreview } from "../../src/augments/markdown-file-preview.js";
+import { renderMarkdownToHtml } from "../../src/augments/markdown-augments.js";
 import { renderSafeMarkdown } from "../../src/augments/safe-markdown.js";
 
 const done = (scope: string, summary: string) =>
@@ -45,4 +46,20 @@ it("leaves a viewed Markdown file as written", async () => {
   );
   expect(preview).toContain("[YA-DONE");
   expect(preview).not.toContain("ya-done");
+});
+
+it("closes an open block at the end of the message only", async () => {
+  const bare = "[YA-DONE scope=all]";
+  expect(await renderMarkdownToHtml(`Finished.\n\n${bare}`)).toMatch(
+    /<p>Finished\.<\/p>\n<span class="ya-done ya-done--all">/,
+  );
+  expect(
+    await renderMarkdownToHtml(`Finished.\n\n${bare}\nSummary: Green.`),
+  ).toMatch(/>All done<\/span> Green\.</);
+  expect(await renderMarkdownToHtml(`Finish with\n${bare}`)).not.toContain(
+    "ya-done",
+  );
+  expect(await renderMarkdownToHtml(`${bare}\n\nends a report.`)).toContain(
+    `<p>${bare}</p>`,
+  );
 });

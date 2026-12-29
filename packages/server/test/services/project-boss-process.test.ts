@@ -170,9 +170,15 @@ async function bossEndsTurn() {
   await quiet(0);
 }
 
-it.each(["antigravity", "codex", "claude"] as const)(
-  "wakes a live %s boss after a late completion despite a cold-start ban",
-  async (name) => {
+const FULL = "[YA-DONE scope=all]\nSummary: Verified build-boot.\n[/YA-DONE]";
+it.each([
+  ["antigravity", "a summary", FULL, " — Verified build-boot."],
+  ["codex", "a summary", FULL, " — Verified build-boot."],
+  ["claude", "a summary", FULL, " — Verified build-boot."],
+  ["claude", "only the marker", "No defects.\n\n[YA-DONE scope=all]", ""],
+] as const)(
+  "wakes a live %s boss after a late completion with %s despite a cold-start ban",
+  async (name, _form, content, told) => {
     await startBoss(name);
     await bossEndsTurn();
     await metadata.updateMetadata("boss", { autoResumeDisabled: true });
@@ -189,7 +195,7 @@ it.each(["antigravity", "codex", "claude"] as const)(
       type: "PLANNER_RESPONSE",
       status: "DONE",
       created_at: new Date().toISOString(),
-      content: "[YA-DONE scope=all]\nSummary: Verified build-boot.\n[/YA-DONE]",
+      content,
     };
     await writeFile(
       join(logs, "transcript_full.jsonl"),
@@ -208,8 +214,8 @@ it.each(["antigravity", "codex", "claude"] as const)(
     expect(boss.state.type).toBe("idle");
     await quiet(1);
     expect(boss.state.type).toBe("in-turn");
-    expect(splitProjectBossNote(await read()).note).toContain(
-      "Verified build-boot.",
+    expect(splitProjectBossNote(await read()).note).toMatch(
+      new RegExp(`Task complete just now${told}$`, "m"),
     );
     expect(humanTurns).toBe(0);
     expect(metadata.getMetadata("boss")?.autoResumeDisabled).toBe(true);

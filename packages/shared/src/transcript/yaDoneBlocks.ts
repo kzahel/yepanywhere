@@ -7,13 +7,16 @@
  *   Summary: Migrated schema and verified offline tests.
  *   [/YA-DONE]
  *
- * Only a complete block on lines of its own counts. Code fences, inline code
- * and quotes are talk about the format, not completion signals.
+ * The end of the message also closes a block that starts a paragraph, and the
+ * summary may be missing, so a last paragraph of `[YA-DONE scope=all]` counts.
+ * The marker must be on a line of its own. Code fences, inline code and quotes are talk about the format,
+ * not completion signals.
  */
 export type YaDoneScope = "all" | "step";
 
 export interface YaDoneBlock {
   scope: YaDoneScope;
+  /** Empty when the agent gave none. */
   summary: string;
 }
 
@@ -33,7 +36,7 @@ const OPEN = /^ {0,3}\[YA-DONE[ \t]+scope=(all|step)[ \t]*\][ \t]*$/;
 const CLOSE = /^ {0,3}\[\/YA-DONE\][ \t]*$/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
-/** The one-line summary inside a block, or undefined when empty. */
+/** The one-line summary inside a block, or undefined when it holds other text. */
 function parseBody(
   lines: readonly string[],
   maxSummary: number,
@@ -49,15 +52,15 @@ function parseBody(
       parts.push(line);
     }
   }
-  const summary = parts
-    .join(" ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, maxSummary);
-  return summary || undefined;
+  if (!inSummary && lines.some((line) => line.trim())) return undefined;
+  return parts.join(" ").replace(/\s+/g, " ").trim().slice(0, maxSummary);
 }
 
-/** The complete `[YA-DONE]` blocks in one message's text, in order. */
+/** Whether text resumes after a blank line, as prose after a block would. */
+const hasLaterParagraph = (lines: readonly string[]): boolean =>
+  /\S[^\S\n]*\n\s*\n\s*\S/.test(lines.join("\n"));
+
+/** The `[YA-DONE]` blocks in one message's whole text, in order. */
 export function parseYaDoneBlocks(
   text: string,
   maxSummary = MAX_DONE_SUMMARY,
@@ -82,7 +85,7 @@ export function parseYaDoneBlocks(
     const scope = fence ? undefined : OPEN.exec(line)?.[1];
     if (!scope) continue;
     let end = index + 1;
-    // Another opening line or a fence means this one was never closed.
+    // Another opening line or a fence before the close voids this one.
     while (
       end < lines.length &&
       !CLOSE.test(lines[end]!) &&
@@ -90,9 +93,15 @@ export function parseYaDoneBlocks(
       !FENCE.test(lines[end]!)
     )
       end++;
-    if (end === lines.length || !CLOSE.test(lines[end]!)) continue;
+    if (end < lines.length && !CLOSE.test(lines[end]!)) continue;
+    if (
+      end === lines.length &&
+      (lines[index - 1]?.trim() || hasLaterParagraph(lines.slice(index)))
+    )
+      continue;
     const summary = parseBody(lines.slice(index + 1, end), maxSummary);
-    if (summary) blocks.push({ scope: scope as YaDoneScope, summary });
+    if (summary !== undefined)
+      blocks.push({ scope: scope as YaDoneScope, summary });
     index = end;
   }
   return blocks;
