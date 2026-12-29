@@ -47,6 +47,7 @@ export function claudeHostToolOptions(
     host.getDisallowedTools(launch.model, launch.gatewayRoute),
     sandbox,
     launch.bootInstructions,
+    launch.withoutMcpServers,
   );
 }
 

@@ -19,6 +19,7 @@ export type ClaudeBootLaunch = Pick<
   | "globalInstructions"
   | "bootInstructions"
   | "sessionSandbox"
+  | "withoutMcpServers"
 >;
 
 /**
@@ -82,13 +83,15 @@ function claudeSettingsDelivery(
 
 /**
  * Settings and tool limits for every confined Claude query, including resumes
- * and helper forks. A sandboxed query also loses connectors and MCP servers.
+ * and helper forks. A sandboxed query also loses connectors and MCP servers, by
+ * deny rules as well as the strict config that `withoutMcpServers` applies.
  */
 export function claudeSessionToolOptions(
   flagSettings: Settings | undefined,
   disallowedTools: string[] | undefined,
   sandbox: SessionSandboxRuntime | undefined,
   boot?: BootInstructionsLaunch,
+  withoutMcpServers = false,
 ): Pick<
   Options,
   | "settings"
@@ -104,6 +107,7 @@ export function claudeSessionToolOptions(
       settings,
       ...delivery,
       ...(disallowedTools ? { disallowedTools } : {}),
+      ...(withoutMcpServers ? { strictMcpConfig: true } : {}),
     };
   }
   return {

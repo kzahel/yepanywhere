@@ -231,7 +231,11 @@ export async function generateClaudeForkSummary(
         permissionMode: "default",
         pathToClaudeCodeExecutable: resolveLocalClaudeCodeExecutable(),
         env: summaryEnv,
-        ...claudeHostToolOptions(host, { model }, sessionSandbox),
+        ...claudeHostToolOptions(
+          host,
+          { model, withoutMcpServers: true },
+          sessionSandbox,
+        ),
         model: host.modelForClaudeCode(model),
         resume: request.generatorSessionId,
         maxTurns: 1,
@@ -341,6 +345,7 @@ export interface ClaudePromptCacheRefreshOptions {
   effort?: StartSessionOptions["effort"];
   globalInstructions?: string;
   bootInstructions?: StartSessionOptions["bootInstructions"];
+  withoutMcpServers?: boolean;
   pathToClaudeCodeExecutable?: string;
   env: Record<string, string | undefined>;
   sessionSandbox?: SessionSandboxRuntime;

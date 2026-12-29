@@ -449,6 +449,8 @@ export interface StartSessionOptions {
    * absent loads them unchanged (topics/session-boot-instructions.md).
    */
   bootInstructions?: BootInstructionsLaunch;
+  /** Claude only: start without configured MCP servers or connectors. */
+  withoutMcpServers?: boolean;
   /** Explicit provider-owned generation controls; omission means all off. */
   sessionOptions?: ProviderSessionOptions;
   /** Called after a provider applies this mode at a policy boundary. */

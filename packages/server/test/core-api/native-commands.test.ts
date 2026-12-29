@@ -274,6 +274,7 @@ it.each(["superuser", "peer"] as const)(
         effort: "high",
         permissionMode: "bypassPermissions",
         globalInstructions: "Fixture guidance",
+        withoutMcpServers: true,
         bootInstructions: {
           source: { text: "Fixture boot" },
           apiClient: "learn-harness",
@@ -600,6 +601,7 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
               poolId: "pool",
               poolName: "Work-claude",
               policy: "weekly-pace",
+              claudeAiConnectors: true,
             },
           }
         : undefined,
@@ -657,6 +659,10 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
       state: "accepted",
       sessionId: "child",
     });
+    // The caller's claude.ai connectors stay with the caller.
+    expect(startSession.mock.calls[0]![3]).not.toHaveProperty(
+      "routerClaudeAiConnectors",
+    );
     // A fresh pick from the caller's pool with its policy and model.
     expect(startSession.mock.calls[0]![3]).toMatchObject({
       providerName: "claude",

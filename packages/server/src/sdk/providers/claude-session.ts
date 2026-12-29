@@ -307,6 +307,15 @@ class ClaudeSession {
     };
   }
 
+  /**
+   * An explicit request for claude.ai connectors in a routed session outranks
+   * the launch default; the strict config would drop them too.
+   */
+  private withoutMcpServers(): boolean {
+    const { withoutMcpServers, routerLaunch } = this.options;
+    return Boolean(withoutMcpServers && !routerLaunch?.claudeAiConnectors);
+  }
+
   /** Create the SDK query with our message generator. */
   private openQuery(): Query {
     const { host, options, sessionSandbox, claudeEnv, sessionOptions } = this;
@@ -343,7 +352,11 @@ class ClaudeSession {
           effort: options.effort,
           pathToClaudeCodeExecutable: this.pathToClaudeCodeExecutable,
           env: claudeEnv,
-          ...claudeHostToolOptions(host, options, sessionSandbox),
+          ...claudeHostToolOptions(
+            host,
+            { ...options, withoutMcpServers: this.withoutMcpServers() },
+            sessionSandbox,
+          ),
           ...(options.routerLaunch
             ? {
                 settings: claudeRouterSettings(
@@ -476,6 +489,7 @@ class ClaudeSession {
       effort: options.effort,
       globalInstructions: options.globalInstructions,
       bootInstructions: options.bootInstructions,
+      withoutMcpServers: this.withoutMcpServers(),
       pathToClaudeCodeExecutable: this.pathToClaudeCodeExecutable,
       env: this.claudeEnv,
       sessionSandbox: this.sessionSandbox,

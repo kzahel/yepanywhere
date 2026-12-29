@@ -772,6 +772,17 @@ Optional `apiClient` names the calling program, and optional
 skills for Claude and Codex; both are fixed for the session's life. Their
 contract is [session boot instructions](session-boot-instructions.md).
 
+A Claude session created through v0, schedules included, starts with no MCP
+servers and no claude.ai connectors (2026-12-29): YA passes
+`--strict-mcp-config`. The same holds for any session whose saved
+`creationProvenance.surface` is `api`, meaning an agent or script created it
+rather than a YA client, and for YA's own helper queries. It is decided at every
+launch, so resumes match. The caller's `routerClaudeAiConnectors` choice is not
+inherited. An explicit `routerClaudeAiConnectors: true` in the create request
+keeps connectors and MCP servers; direct sessions have no such opt-in. Codex and
+other providers keep their own MCP configuration. Sessions started in the web or
+desktop client, a project boss included, are unchanged.
+
 Optional `labels` and `inboxVisibility` are saved with the session before
 provider launch. Labels are strings trimmed and lowercased, must match
 `^[a-z0-9][a-z0-9._-]{0,31}$`, and are deduplicated in first-occurrence order

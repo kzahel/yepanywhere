@@ -66,6 +66,7 @@ import {
   RetryableSessionLaunchError,
   settleProviderStart,
 } from "./session-worker-launches.js";
+import { sessionMcpAccess } from "./session-mcp-access.js";
 import { newSessionSandboxOptions } from "./settled-session-launch.js";
 import type { SupervisorOptions } from "./supervisor-options.js";
 import { listedProjectId } from "../metadata/session-working-project.js";
@@ -332,6 +333,10 @@ export class ProviderSessionLauncher {
       const startOptions: StartSessionOptions = {
         admissionTier,
         ...instructions,
+        ...sessionMcpAccess(
+          this.host.sessionMetadataService,
+          resumeSessionId ?? plan.managedIdentity?.sessionId,
+        ),
         ...this.providerStartOptions(plan, api),
         ...this.providerCallbacks(plan, processHolder),
       };

@@ -97,7 +97,11 @@ function launchRouterSelection(
       routerAllowCredits: request.routerAllowCredits,
       routerSessionSize: request.routerSessionSize,
     };
-  return routed ? routerSelectionFromBinding(routed) : {};
+  if (!routed) return {};
+  // The caller's account carries over; its owner's connectors do not.
+  const { routerClaudeAiConnectors: _, ...selection } =
+    routerSelectionFromBinding(routed);
+  return selection;
 }
 
 /** Uses incumbent native ownership. Monitoring is shared per process, not caller. */

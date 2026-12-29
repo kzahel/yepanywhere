@@ -568,6 +568,8 @@ export class ClaudeProvider implements AgentProvider {
       this.getSettings(model),
       this.getDisallowedTools(model),
       undefined,
+      undefined,
+      true,
     );
   }
 

@@ -156,7 +156,11 @@ describe("Claude sandboxed launch", { timeout: 20_000 }, () => {
   async function launchSystemPrompt(
     options: Pick<
       Parameters<ClaudeProvider["startSession"]>[0],
-      "cwd" | "globalInstructions" | "sessionSandbox" | "routerLaunch"
+      | "cwd"
+      | "globalInstructions"
+      | "sessionSandbox"
+      | "routerLaunch"
+      | "withoutMcpServers"
     >,
   ): Promise<unknown> {
     let systemPrompt: unknown;
@@ -208,6 +212,23 @@ describe("Claude sandboxed launch", { timeout: 20_000 }, () => {
     expect(
       query.mock.lastCall?.[0].options.settings?.disableClaudeAiConnectors,
     ).toBeUndefined();
+  });
+
+  it("starts an agent-created session without MCP servers unless it asked for connectors", async () => {
+    await launchSystemPrompt({ cwd: scratch, withoutMcpServers: true });
+    expect(query.mock.lastCall?.[0].options.strictMcpConfig).toBe(true);
+    await launchSystemPrompt({
+      cwd: scratch,
+      withoutMcpServers: true,
+      routerLaunch: {
+        bindingId: "binding",
+        accountId: "account",
+        baseUrl: "http://127.0.0.1:8417/claude",
+        token: "synthetic-router-token",
+        claudeAiConnectors: true,
+      },
+    });
+    expect(query.mock.lastCall?.[0].options.strictMcpConfig).toBeUndefined();
   });
 
   it("pins routed auth in both flag settings and child environment without changing native homes", async () => {

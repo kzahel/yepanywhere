@@ -524,7 +524,9 @@ settings set `disableClaudeAiConnectors`, and Claude Code also skips them
 whenever the routed auth token takes precedence over the claude.ai login. A
 Claude session can opt in; see
 [claude.ai connectors](#claudeai-connectors-in-routed-claude-sessions).
-User-scope MCP servers in the native `~/.claude.json` load either way.
+User-scope MCP servers in the native `~/.claude.json` load either way, except in
+[API-created sessions](http-api-v0.md), which load no MCP servers unless their
+own create request turned connectors on.
 
 ### claude.ai connectors in routed Claude sessions
 
