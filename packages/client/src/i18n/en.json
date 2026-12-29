@@ -2078,7 +2078,7 @@
   "projectBossSessionsNone": "This project has no other sessions",
   "projectBossSessionsFailed": "Could not load sessions",
   "projectBossNote": "Yep Anywhere told the boss",
-  "projectBossPreamble": "Boss instructions",
+  "projectBossDetails": "Boss instructions and file paths",
   "projectBossTaskComplete": "Task complete",
   "projectBossStepComplete": "Step complete",
   "projectBossSettingsTitle": "Project boss",

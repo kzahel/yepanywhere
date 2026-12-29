@@ -14,7 +14,8 @@ export function splitBossSessions(note: string) {
     title: string;
     facts: string;
     event?: string;
-    lines: { text: string; update: boolean }[];
+    /** `path` lines name files for the boss to read. */
+    lines: { text: string; update: boolean; path: boolean }[];
   }[] = [];
   const intro: string[] = [];
   for (const line of note.split("\n")) {
@@ -41,7 +42,8 @@ export function splitBossSessions(note: string) {
       /^ {2}(?:async ask:|(?:Task|Step) complete |done \((?:all|step)\)|\[YA-(?:ASK|DONE)\])/.test(
         line,
       );
-    session.lines.push({ text: line, update });
+    const path = /^ {2}(?:conversation|transcript): /.test(line);
+    session.lines.push({ text: line, update, path });
   }
   return { trailing: intro.join("\n"), sessions };
 }

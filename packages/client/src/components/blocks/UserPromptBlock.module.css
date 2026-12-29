@@ -198,21 +198,35 @@
   font-size: var(--font-size-xs);
 }
 
-.bossNote > summary {
-  width: fit-content;
-  max-width: 100%;
-  cursor: pointer;
+.bossNoteRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
 }
 
-.bossNote > summary:has(.bossCompletion) {
-  width: auto;
+.bossNoteToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  min-height: 24px;
+  font-size: inherit;
+}
+
+.bossNoteArrow {
+  flex: none;
+  font-size: 0.75em;
+}
+
+.bossNoteToggle[aria-expanded="true"] > .bossNoteArrow {
+  transform: rotate(90deg);
 }
 
 .bossCompletion {
   display: inline-flex;
-  vertical-align: middle;
   gap: var(--space-1);
-  max-width: calc(100% - 2em);
+  min-width: 0;
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-full);
   background: var(--bg-tertiary);
@@ -226,31 +240,22 @@
 }
 
 .bossNoteText {
-  margin-top: var(--space-1);
   padding-left: var(--space-2);
   border-left: 2px solid var(--border-subtle);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.bossPreamble > summary {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: fit-content;
-  min-width: 32px;
-  min-height: 24px;
-  font-size: var(--font-size-sm);
-  padding: 0 var(--space-2);
-  cursor: pointer;
-  list-style: none;
-  border-radius: var(--radius-full);
-  background: var(--bg-tertiary);
+.bossDetailsToggle {
+  flex: none;
 }
 
 .bossSession {
-  margin-block-start: var(--space-2);
   line-height: 1.35;
+}
+
+.bossSession + .bossSession {
+  margin-block-start: var(--space-2);
 }
 
 .bossSession > strong,

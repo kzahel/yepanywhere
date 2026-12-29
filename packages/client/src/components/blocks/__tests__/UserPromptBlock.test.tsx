@@ -34,7 +34,7 @@ describe("UserPromptBlock", () => {
     vi.unstubAllGlobals();
   });
 
-  it("folds only the instructions and shows events from combined boss digests", () => {
+  it("shows events and folds only instructions and paths from combined boss digests", () => {
     const intro = "News of the sessions under you.\nKeep  this spacing.";
     const content = `<ya-boss>
 ${intro}
@@ -51,7 +51,6 @@ News of the sessions under you.`;
         <UserPromptBlock content={content} />
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByText("Yep Anywhere told the boss"));
     expect(screen.getByText("Build (release)").tagName).toBe("STRONG");
     const event = screen.getByText("Task complete now — Passed (all)");
     expect(event.className).toBeTruthy();
@@ -62,18 +61,33 @@ News of the sessions under you.`;
     ]) {
       expect(screen.getByText(text).className).toBe(event.className);
     }
+    const toggle = screen.getByLabelText("Boss instructions and file paths");
+    expect(toggle.title).toBe(intro);
+    expect(screen.queryByText("conversation: /tmp/a")).toBeNull();
+    const note = toggle.closest("[data-boss-note]")!;
+    expect(note.textContent).not.toContain(intro);
+    fireEvent.click(toggle);
+    expect(note.textContent).toContain(intro);
     expect(screen.getByText("conversation: /tmp/a").className).not.toBe(
       event.className,
     );
-    const toggle = screen.getByLabelText("Boss instructions");
-    expect(toggle.title).toBe(intro);
-    const details = toggle.closest("details")!;
-    expect(details.open).toBe(false);
-    fireEvent.click(toggle);
-    expect(details.open).toBe(true);
-    expect(details.textContent).toContain(intro);
-    fireEvent.click(toggle);
-    expect(details.open).toBe(false);
+    fireEvent.click(screen.getByText("Yep Anywhere told the boss"));
+    expect(screen.queryByText("Build (release)")).toBeNull();
+    expect(
+      screen.queryByLabelText("Boss instructions and file paths"),
+    ).toBeNull();
+  });
+
+  it("folds a boss's first instructions when they list no sessions", () => {
+    const rules = "You are the boss.\n\n- Rule one.\n- Rule two.\n\n(none yet)";
+    render(
+      <I18nProvider>
+        <UserPromptBlock content={`<ya-boss>\n${rules}\n</ya-boss>\n\nOK`} />
+      </I18nProvider>,
+    );
+    expect(screen.queryByText(/Rule one/)).toBeNull();
+    fireEvent.click(screen.getByLabelText("Boss instructions and file paths"));
+    expect(screen.getByText(/Rule one/)).toBeDefined();
   });
 
   it("separates news from a roster delivered in the same turn", () => {
@@ -92,11 +106,8 @@ OK`;
         <UserPromptBlock content={content} />
       </I18nProvider>,
     );
-    expect(
-      screen
-        .getAllByLabelText("Boss instructions")
-        .map((button) => button.title),
-    ).toEqual(["Roster", "News"]);
+    const toggle = screen.getByLabelText("Boss instructions and file paths");
+    expect(toggle.title).toBe("Roster\n\nNews");
     expect(screen.getByText("Session marked Done.")).toBeDefined();
   });
 
@@ -109,7 +120,9 @@ OK`;
       </I18nProvider>,
     );
     expect(screen.getByText("Coordination ended.")).toBeDefined();
-    expect(screen.queryByLabelText("Boss instructions")).toBeNull();
+    expect(
+      screen.queryByLabelText("Boss instructions and file paths"),
+    ).toBeNull();
   });
 
   it("renders Codex input_image blocks as uploaded file metadata", () => {

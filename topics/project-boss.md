@@ -128,9 +128,9 @@ receipt says was used.
 **Delivery:**
 
 - What the boss is owed is stored, and goes ahead of the session's **next user
-  message**, in a `<ya-boss>` block the transcript folds under that message.
-  A message the user starts with that same block is folded too. Opposite changes
-  made before then cancel out.
+  message**, in a `<ya-boss>` block the transcript shows as a note under that
+  message. A message the user starts with that same block is shown the same way.
+  Opposite changes made before then cancel out.
 - **Adding a session asks something of the boss, so YA does not wait for the
   user to write** (graehl, 2026-12-25). After 20 seconds without another
   addition (`JOINED_QUIET_MS`) it sends the boss one short message that carries
@@ -158,10 +158,12 @@ receipt says was used.
 
   Any wake brings everything waiting, because each message costs a turn that
   rereads the boss's context. "At once" is 5 seconds, so that what happens
-  together goes together. The transcript shows the message as the folded note
-  alone, with no user message. A single task or step report folds to a
-  worker name and status. Expand it to read the summary. Where the note lists
-  sessions, expand `…` to read the instructions that preceded the list.
+  together goes together. The transcript shows the message as the note alone,
+  with no user message. The note starts open (graehl, 2026-12-29), because a
+  reply such as "No action needed" makes the reader want its cause. It lists
+  each session with its latest news. `…` on the note's title row shows the
+  instructions and file paths meant for the boss. A collapsed single task or
+  step report shows the worker's name and status.
 - **YA's own message waits for the boss to be at rest.** It is not queued behind
   a working boss, so a message the user has queued is read first and brings the
   news. It is an automatic turn, not a word from the user: it does not end a

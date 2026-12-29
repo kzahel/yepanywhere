@@ -546,7 +546,10 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
       page.getByText("What is in flight?", { exact: true }),
     ).toHaveCount(1);
     await capture(page, "boss");
-    await notes.last().click();
+    const details = page.getByRole("button", {
+      name: "Boss instructions and file paths",
+    });
+    await details.last().click();
     await capture(page, "boss-note");
     // The echo carries YA's note, but the text is still the draft just sent.
     await expect(bossRow.getByText("Draft")).toHaveCount(0);

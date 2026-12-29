@@ -131,53 +131,90 @@ function OpenedFilesMetadata({ files }: { files: string[] }) {
   );
 }
 
-/** What Yep Anywhere told a boss session with this turn, folded. */
+/**
+ * What Yep Anywhere told a boss session with this turn. It starts open, so a
+ * reply such as "No action needed" has its cause above it; the instructions
+ * and file paths meant for the boss wait behind the row's `…`.
+ */
 function BossNote({ note }: { note?: string }) {
   const { t } = useI18n();
+  const [open, setOpen] = useState(true);
+  const [showDetails, setShowDetails] = useState(false);
   if (!note) return null;
-  const completion = bossCompletion(note);
+  const completion = open ? undefined : bossCompletion(note);
   const { trailing, sessions } = splitBossSessions(note);
+  // One line is news, such as "- and 3 more"; more is standing instructions.
+  const trailingIsDetail = trailing.trim().includes("\n");
+  const instructions = [
+    ...sessions.map(({ preamble }) => preamble),
+    trailingIsDetail ? trailing : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  const hasDetails =
+    Boolean(instructions) ||
+    sessions.some(({ lines }) => lines.some(({ path }) => path));
   return (
-    <details className={styles.bossNote} data-boss-note>
-      <summary>
-        {completion ? (
-          <span className={styles.bossCompletion}>
-            <span>{completion.title}</span> ·{" "}
-            {t(
-              completion.step
-                ? "projectBossStepComplete"
-                : "projectBossTaskComplete",
-            )}
+    <div className={styles.bossNote} data-boss-note>
+      <div className={styles.bossNoteRow}>
+        <ButtonBase
+          className={styles.bossNoteToggle}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          <span className={styles.bossNoteArrow} aria-hidden="true">
+            ▶
           </span>
-        ) : (
-          t("projectBossNote")
+          {completion ? (
+            <span className={styles.bossCompletion}>
+              <span>{completion.title}</span> ·{" "}
+              {t(
+                completion.step
+                  ? "projectBossStepComplete"
+                  : "projectBossTaskComplete",
+              )}
+            </span>
+          ) : (
+            <span>{t("projectBossNote")}</span>
+          )}
+        </ButtonBase>
+        {open && hasDetails && (
+          <Button
+            variant="secondary"
+            size="dense"
+            className={styles.bossDetailsToggle}
+            aria-expanded={showDetails}
+            aria-label={t("projectBossDetails")}
+            title={instructions || t("projectBossDetails")}
+            onClick={() => setShowDetails(!showDetails)}
+          >
+            …
+          </Button>
         )}
-      </summary>
-      <div className={styles.bossNoteText}>
-        {sessions.map(({ preamble, title, facts, event, lines }, index) => (
-          <div key={index}>
-            {preamble && (
-              <details className={styles.bossPreamble}>
-                <summary title={preamble} aria-label={t("projectBossPreamble")}>
-                  …
-                </summary>
-                {preamble}
-              </details>
-            )}
-            <div className={styles.bossSession}>
+      </div>
+      {open && (
+        <div className={styles.bossNoteText}>
+          {sessions.map(({ preamble, title, facts, event, lines }, index) => (
+            <div key={index} className={styles.bossSession}>
+              {showDetails && preamble && <div>{preamble}</div>}
               <strong>{title}</strong> {facts}
               {event && <div className={styles.bossEvent}>{event}</div>}
-              {lines.map(({ text, update }, i) => (
-                <div key={i} className={update ? styles.bossEvent : undefined}>
-                  {text}
-                </div>
-              ))}
+              {lines.map(({ text, update, path }, i) =>
+                path && !showDetails ? null : (
+                  <div
+                    key={i}
+                    className={update ? styles.bossEvent : undefined}
+                  >
+                    {text}
+                  </div>
+                ),
+              )}
             </div>
-          </div>
-        ))}
-        {trailing}
-      </div>
-    </details>
+          ))}
+          {(showDetails || !trailingIsDetail) && trailing}
+        </div>
+      )}
+    </div>
   );
 }
 
