@@ -1,0 +1,84 @@
+.page {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 24px 32px;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+.variant h2 {
+  margin: 0 0 12px;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+/* Same indent, glyph column and gap as the recap, so the text edges align. */
+.done {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  max-width: min(760px, 100%);
+  margin: 8px 0 12px 24px;
+  padding: 2px 15px;
+}
+
+.done[data-boxed] {
+  padding: 10px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-secondary) 82%, transparent);
+}
+
+.mark {
+  width: 16px;
+  height: calc(1.55 * var(--output-prose-font-size));
+  justify-self: center;
+  overflow: visible;
+}
+
+.disc {
+  fill: none;
+  stroke: var(--success-color);
+  stroke-width: 1.25;
+}
+
+.check {
+  fill: none;
+  stroke: var(--success-color);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mark[data-scope="all"] .disc {
+  fill: var(--success-color);
+}
+
+.mark[data-scope="all"] .check {
+  stroke: var(--accent-contrast);
+}
+
+.body {
+  min-width: 0;
+  color: var(--text-secondary);
+  font-family: var(--output-prose-font-family);
+  font-size: var(--output-prose-font-size);
+  line-height: 1.55;
+}
+
+.label {
+  margin-right: 4px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.label[data-scope="all"] {
+  color: var(--success-color);
+}
+
+.summary {
+  font-style: italic;
+}
