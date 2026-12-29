@@ -5686,6 +5686,8 @@
   "localAccessAgentApiWindows": "Windows",
   "localAccessAgentApiCommandGuideTitle": "Introduce the ya-v0 command",
   "localAccessAgentApiCommandGuideDescription": "The discovery instructions point agents to the ya-v0 command and its --help, which take fewer tokens than HTTP requests. Turn off to describe the HTTP API instead. Applies to new launches.",
+  "localAccessAgentSessionsWithoutMcpTitle": "Keep MCP servers out of agent-created sessions",
+  "localAccessAgentSessionsWithoutMcpDescription": "Claude sessions started by agents, scripts or schedules get none of your MCP servers or claude.ai connectors, such as mail and files. Sessions you start yourself keep them. A change applies the next time a session starts or resumes.",
   "localAccessAgentApiManagementTitle": "Agent session commands",
   "localAccessAgentApiManagementDescription": "Allow native session commands through HTTP v0. New eligible launches with API discovery enabled receive a separate management grant; existing read-only launches stay read-only. Switching off revokes current agent API access. No remote host access is granted.",
   "launchModelNamesTitle": "Short model names",

@@ -772,16 +772,8 @@ Optional `apiClient` names the calling program, and optional
 skills for Claude and Codex; both are fixed for the session's life. Their
 contract is [session boot instructions](session-boot-instructions.md).
 
-A Claude session created through v0, schedules included, starts with no MCP
-servers and no claude.ai connectors (2026-12-29): YA passes
-`--strict-mcp-config`. The same holds for any session whose saved
-`creationProvenance.surface` is `api`, meaning an agent or script created it
-rather than a YA client, and for YA's own helper queries. It is decided at every
-launch, so resumes match. The caller's `routerClaudeAiConnectors` choice is not
-inherited. An explicit `routerClaudeAiConnectors: true` in the create request
-keeps connectors and MCP servers; direct sessions have no such opt-in. Codex and
-other providers keep their own MCP configuration. Sessions started in the web or
-desktop client, a project boss included, are unchanged.
+Claude sessions created here normally start
+[without MCP servers](#mcp-servers-in-agent-created-sessions).
 
 Optional `labels` and `inboxVisibility` are saved with the session before
 provider launch. Labels are strings trimmed and lowercased, must match
@@ -911,6 +903,33 @@ reference/request schema; the full reference remains available without it.
 Request bodies are limited to 256 KiB before command dispatch. When an early
 network rejection closes an upload, clients may observe a transport error;
 no oversized request may reserve or launch work.
+
+### MCP servers in agent-created sessions
+
+The server setting `agentSessionsWithoutMcp` (Settings → Local Access, **Keep MCP
+servers out of agent-created sessions**) defaults to true (2026-12-29). While on,
+a Claude session whose saved `creationProvenance.surface` is `api`, meaning an
+agent, script or schedule created it rather than a YA client, launches with
+`--strict-mcp-config`: no configured MCP servers and no claude.ai connectors.
+The setting is read at every launch, so a change reaches a running session at its
+next resume.
+
+- `routerClaudeAiConnectors` has no effect on such a session while the setting is
+  on, whether requested, inherited from the caller or copied from saved defaults.
+- YA's archived recap, retitle and fork-summary sessions count as agent-created.
+- Prompt-cache keepalive matches the session it keeps warm, or it would miss the
+  cache; it runs one turn with every tool denied.
+- Sessions started in the web or desktop client, a project boss included, keep
+  their MCP servers. Codex and other providers keep their own configuration
+  ([sketch](../gaps/sketches/agent-sessions-without-mcp-other-providers.md)).
+- YA's own helper queries never load MCP servers, whatever the setting.
+- Turned off, agent-created sessions load what the operator configured.
+- Clients show the control only when the settings response carries the field;
+  older servers neither send it nor withhold MCP servers.
+
+On is the default because connectors hand unattended sessions the operator's mail
+and files without anyone choosing it. This is a maintainer-approved exception to
+[vanilla defaults](vanilla-defaults.md#known-exceptions).
 
 ### Run in a Git worktree
 

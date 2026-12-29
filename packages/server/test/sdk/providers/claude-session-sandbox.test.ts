@@ -214,7 +214,7 @@ describe("Claude sandboxed launch", { timeout: 20_000 }, () => {
     ).toBeUndefined();
   });
 
-  it("starts an agent-created session without MCP servers unless it asked for connectors", async () => {
+  it("starts an agent-created session without MCP servers even when its router binding carries connectors", async () => {
     await launchSystemPrompt({ cwd: scratch, withoutMcpServers: true });
     expect(query.mock.lastCall?.[0].options.strictMcpConfig).toBe(true);
     await launchSystemPrompt({
@@ -228,7 +228,7 @@ describe("Claude sandboxed launch", { timeout: 20_000 }, () => {
         claudeAiConnectors: true,
       },
     });
-    expect(query.mock.lastCall?.[0].options.strictMcpConfig).toBeUndefined();
+    expect(query.mock.lastCall?.[0].options.strictMcpConfig).toBe(true);
   });
 
   it("pins routed auth in both flag settings and child environment without changing native homes", async () => {

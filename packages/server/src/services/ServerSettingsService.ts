@@ -94,6 +94,7 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
   agentApiCommandGuideEnabled: true,
   agentApiManagementEnabled: false,
   agentApiSchedulingEnabled: true,
+  agentSessionsWithoutMcp: true,
   publicSharesEnabled: false,
   limitedUsersEnabled: false,
   limitedUserInstructions: defaultLimitedUserInstructions(),
@@ -412,6 +413,9 @@ function normalizeLoadedSettings(
     typeof settings.sourceReviewSubmissionsEnabled === "boolean"
       ? settings.sourceReviewSubmissionsEnabled
       : DEFAULT_SERVER_SETTINGS.sourceReviewSubmissionsEnabled;
+  // Only an explicit choice turns this protection off.
+  normalized.agentSessionsWithoutMcp =
+    settings.agentSessionsWithoutMcp !== false;
   normalized.providerHostAutoRollover =
     settings.providerHostAutoRollover === true;
   normalized.liveWorktreeMonitoringEnabled =

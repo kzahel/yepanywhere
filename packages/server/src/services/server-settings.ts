@@ -85,6 +85,11 @@ export interface ServerSettings {
    * is also on, so the default true leaves scheduling off until management is.
    */
   agentApiSchedulingEnabled: boolean;
+  /**
+   * Start Claude sessions an agent or script creates without MCP servers and
+   * claude.ai connectors. Default true.
+   */
+  agentSessionsWithoutMcp: boolean;
   /** Whether users may create public read-only share links */
   publicSharesEnabled: boolean;
   /**

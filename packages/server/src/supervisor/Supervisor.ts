@@ -470,6 +470,7 @@ export class Supervisor {
       eventBus: this.eventBus,
       agentAuthRouter: this.agentAuthRouter,
       getAgentApiAccess: options.getAgentApiAccess,
+      agentSessionsWithoutMcp: options.agentSessionsWithoutMcp,
       getClaudeSteerBackgroundBashSettings:
         options.getClaudeSteerBackgroundBashSettings,
       getLimitedUserInstructions: this.getLimitedUserInstructions,

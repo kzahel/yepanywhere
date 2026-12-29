@@ -136,6 +136,12 @@ test("agent API discovery previews its bootstrap and acknowledges typing during 
     await expect(details).toContainText("AGENT_YA_V0_CLI");
     await details.scrollIntoViewIfNeeded();
     await recordUiCapture(page, "agent-api-desktop-preview");
+    const withoutMcp = page.getByRole("switch", {
+      name: "Keep MCP servers out of agent-created sessions",
+    });
+    await expect(withoutMcp).toBeChecked();
+    await withoutMcp.locator("..").scrollIntoViewIfNeeded();
+    await recordUiCapture(page, "agent-session-mcp-desktop");
     await page.setViewportSize({ width: 375, height: 812 });
     // Crossing this breakpoint remounts the pane. Wait for the phone detail
     // layout before reading/toggling the new native details element.
@@ -151,6 +157,8 @@ test("agent API discovery previews its bootstrap and acknowledges typing during 
     await recordUiCapture(page, "agent-api-phone");
     await managementControl.scrollIntoViewIfNeeded();
     await recordUiCapture(page, "agent-session-commands-phone");
+    await withoutMcp.locator("..").scrollIntoViewIfNeeded();
+    await recordUiCapture(page, "agent-session-mcp-phone");
     if (!(await details.evaluate((node) => (node as HTMLDetailsElement).open)))
       await preview.click();
     await expect(details).toHaveAttribute("open", "");

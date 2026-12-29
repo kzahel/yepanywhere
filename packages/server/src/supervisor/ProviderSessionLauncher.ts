@@ -98,6 +98,7 @@ export interface SupervisorLaunchHost
   extends Pick<
     SupervisorOptions,
     | "agentAuthRouter"
+    | "agentSessionsWithoutMcp"
     | "eventBus"
     | "getAgentApiAccess"
     | "getClaudeSteerBackgroundBashSettings"
@@ -336,6 +337,7 @@ export class ProviderSessionLauncher {
         ...sessionMcpAccess(
           this.host.sessionMetadataService,
           resumeSessionId ?? plan.managedIdentity?.sessionId,
+          this.host.agentSessionsWithoutMcp?.(),
         ),
         ...this.providerStartOptions(plan, api),
         ...this.providerCallbacks(plan, processHolder),

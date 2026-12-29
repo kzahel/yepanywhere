@@ -263,6 +263,8 @@ export function createAppSupervisor(
     readInstructionHistory,
     getCacheMissBillingSettings: () =>
       options.serverSettingsService?.getSetting("cacheMissBilling"),
+    agentSessionsWithoutMcp: () =>
+      options.serverSettingsService?.getSetting("agentSessionsWithoutMcp"),
     getClaudeSteerBackgroundBashSettings: () =>
       options.serverSettingsService?.getSetting("claudeSteerBackgroundBash"),
   });

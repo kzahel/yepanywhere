@@ -389,6 +389,7 @@ describe("Settings Routes", () => {
       [{ wakeTurnsEnabled: true }],
       [{ codexReloadSafeSessions: true }],
       [{ hostProcessObservabilityEnabled: false }],
+      [{ agentSessionsWithoutMcp: false }],
       [{ providerHostAutoRollover: true }],
       [{ liveWorktreeMonitoringEnabled: true }],
       [{ clientLogCollectionRequested: true }],

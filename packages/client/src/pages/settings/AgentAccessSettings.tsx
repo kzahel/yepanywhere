@@ -134,6 +134,31 @@ export function AgentApiSettings({
   );
 }
 
+/** Hidden on servers that do not report the setting. */
+export function AgentSessionMcpSetting({
+  serverSettings,
+  updateServerSetting,
+}: Props) {
+  const { t } = useI18n();
+  if (serverSettings?.agentSessionsWithoutMcp === undefined) return null;
+  return (
+    <SettingsItem
+      shared
+      label={t("localAccessAgentSessionsWithoutMcpTitle")}
+      description={t("localAccessAgentSessionsWithoutMcpDescription")}
+      doc="topics/http-api-v0.md#mcp-servers-in-agent-created-sessions"
+    >
+      <Switch
+        checked={serverSettings.agentSessionsWithoutMcp}
+        onCheckedChange={(checked) =>
+          updateServerSetting("agentSessionsWithoutMcp", checked)
+        }
+        aria-label={t("localAccessAgentSessionsWithoutMcpTitle")}
+      />
+    </SettingsItem>
+  );
+}
+
 /**
  * Only meaningful once local requests need a password: without one, any local
  * process can already call the API.

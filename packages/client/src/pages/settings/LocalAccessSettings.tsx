@@ -6,6 +6,7 @@ import {
 } from "@yep-anywhere/shared";
 import {
   AgentApiSettings,
+  AgentSessionMcpSetting,
   AgentServerAccessSetting,
   ApprovalAuditSetting,
 } from "./AgentAccessSettings";
@@ -908,6 +909,11 @@ export function LocalAccessSettings() {
                 versionInfo,
                 SERVER_CAPABILITIES.projectBoss,
               )}
+              serverSettings={serverSettings}
+              updateServerSetting={updateServerSetting}
+            />
+
+            <AgentSessionMcpSetting
               serverSettings={serverSettings}
               updateServerSetting={updateServerSetting}
             />

@@ -58,6 +58,8 @@ export interface ServerSettings {
   agentApiEnabled?: boolean;
   /** Absent before the agent-api-command-guide capability. */
   agentApiCommandGuideEnabled?: boolean;
+  /** Absent from servers that cannot withhold MCP servers. */
+  agentSessionsWithoutMcp?: boolean;
   agentApiManagementEnabled?: boolean;
   /** Whether users may create public read-only share links */
   publicSharesEnabled?: boolean;

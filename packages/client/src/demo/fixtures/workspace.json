@@ -165,6 +165,7 @@
         "agentApiCommandGuideEnabled": true,
         "agentApiManagementEnabled": false,
         "agentApiSchedulingEnabled": true,
+        "agentSessionsWithoutMcp": true,
         "publicSharesEnabled": false,
         "limitedUsersEnabled": false,
         "limitedUserInstructions": {

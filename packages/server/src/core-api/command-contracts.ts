@@ -146,7 +146,12 @@ export const createSessionRequest = z
       .describe(
         "Router policy id from selection. Requires routerPoolId; manual requires routerAccountId.",
       ),
-    routerClaudeAiConnectors: z.boolean().optional(),
+    routerClaudeAiConnectors: z
+      .boolean()
+      .optional()
+      .describe(
+        "Claude with an explicit router selection only: keep the server's claude.ai connectors. No effect while the server's agentSessionsWithoutMcp setting is on, its default.",
+      ),
     routerAllowCredits: z
       .boolean()
       .optional()

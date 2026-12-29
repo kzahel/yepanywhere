@@ -136,6 +136,8 @@ export interface SupervisorOptions extends InstructionLaunchDeps {
   getClaudeSteerBackgroundBashSettings?: () =>
     | ClaudeSteerBackgroundBashSettings
     | undefined;
+  /** Whether agent-created sessions start without MCP; absent means yes. */
+  agentSessionsWithoutMcp?: () => boolean | undefined;
   /** Maximum time to wait for a graceful provider interrupt before hard abort. */
   interruptTimeoutMs?: number;
   /** Optional private router connection for manually pinned native sessions. */

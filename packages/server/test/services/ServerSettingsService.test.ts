@@ -31,6 +31,18 @@ describe("ServerSettingsService", () => {
     await fs.rm(testDir, { recursive: true, force: true });
   });
 
+  it("withholds MCP from agent-created sessions until explicitly turned off", async () => {
+    const load = async () => {
+      const service = new ServerSettingsService({ dataDir: testDir });
+      await service.initialize();
+      return service;
+    };
+    const service = await load();
+    expect(service.getSetting("agentSessionsWithoutMcp")).toBe(true);
+    await service.updateSettings({ agentSessionsWithoutMcp: false });
+    expect((await load()).getSetting("agentSessionsWithoutMcp")).toBe(false);
+  });
+
   it("requires a boolean opt-in to persist automatic provider host rollover", async () => {
     const load = async () => {
       const service = new ServerSettingsService({ dataDir: testDir });

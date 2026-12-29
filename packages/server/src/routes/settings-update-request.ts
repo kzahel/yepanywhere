@@ -452,6 +452,7 @@ const SETTINGS_FIELD_READERS: readonly SettingsFieldReader[] = [
   lenientBoolean("agentApiSchedulingEnabled"),
   lenientBoolean("publicSharesEnabled"),
   lenientBoolean("limitedUsersEnabled"),
+  strictBoolean("agentSessionsWithoutMcp"),
   strictBoolean("providerHostAutoRollover"),
   strictBoolean("liveWorktreeMonitoringEnabled"),
   strictBoolean("sourceReviewSubmissionsEnabled"),

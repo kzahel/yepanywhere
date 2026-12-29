@@ -258,7 +258,8 @@ bootstrapped before this feature existed. The SDK receives strict MCP config
 with an empty server map, `disableClaudeAiConnectors: true`, an empty server
 allowlist, a remote-server deny rule, and `mcp__*` disallowed tools. Ordinary
 unsandboxed sessions retain their provider configuration, except
-[API-created Claude sessions](http-api-v0.md), which load no MCP servers. This restriction is
+[agent-created Claude sessions](http-api-v0.md#mcp-servers-in-agent-created-sessions),
+which by default load no MCP servers. This restriction is
 independent of the editable instructions below.
 
 ### Limited-user instructions

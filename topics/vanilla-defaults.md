@@ -96,6 +96,13 @@ Maintainer has authorized the exact exception.
 
 ## Known Exceptions
 
+**Agent-created sessions without MCP servers** defaults on, authorized by the
+maintainer on 2026-12-29 as the safer choice for everyone. Claude sessions that
+agents, scripts or schedules create do not receive the operator's MCP servers or
+claude.ai connectors; a shared setting restores them, and sessions a person starts
+are unchanged. See
+[HTTP API v0](http-api-v0.md#mcp-servers-in-agent-created-sessions).
+
 **The unified above-composer Subagents rail** is always on, authorized by the
 maintainer on 2026-12-18 after mockup approval. Sessions with native provider
 children or v0-created sessions show their active and finished work in one
