@@ -11,6 +11,7 @@ import { stripQueuedTurnMarkers } from "./queuedTurnMarkers";
 export function splitBossSessions(note: string) {
   const sessions: {
     preamble: string;
+    sessionId: string;
     title: string;
     facts: string;
     event?: string;
@@ -19,13 +20,16 @@ export function splitBossSessions(note: string) {
   }[] = [];
   const intro: string[] = [];
   for (const line of note.split("\n")) {
-    const match = /^- (.+?) (\(session [^()]+\))(?:: (.*))?$/.exec(line);
+    const match = /^- (.+?) (\(session ([^(),\s]+)[^()]*\))(?:: (.*))?$/.exec(
+      line,
+    );
     if (match) {
       sessions.push({
         preamble: (sessions.length ? intro.slice(1) : intro).join("\n"),
         title: match[1]!,
         facts: match[2]!,
-        event: match[3],
+        sessionId: match[3]!,
+        event: match[4],
         lines: [],
       });
       intro.length = 0;
@@ -53,15 +57,14 @@ export function splitBossSessions(note: string) {
 export function bossCompletion(note: string) {
   const rows = note.split("\n").filter((line) => line.startsWith("- "));
   if (rows.length !== 1 || /^ {2}(?!conversation: )/m.test(note)) return;
+  const [session] = splitBossSessions(note).sessions;
   const match =
-    /^- (.{1,120}) \(session [^\n]+\): (Task complete|Step complete|done \(all\)|done \(step\)) [^—]*— /.exec(
-      rows[0]!,
+    /^(?:Task complete|(Step complete)|done \(all\)|(done \(step\))) [^—]*— /.exec(
+      session?.event ?? "",
     );
-  if (!match) return;
-  return {
-    title: match[1]!,
-    step: match[2] === "Step complete" || match[2] === "done (step)",
-  };
+  if (!session || !match || session.title.length > 120) return;
+  const { title, sessionId } = session;
+  return { title, sessionId, step: Boolean(match[1] ?? match[2]) };
 }
 
 /**

@@ -570,17 +570,23 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
     const clientToken = collectionGeneration.clientToken;
     if (c.req.query("summaryMode") === "retained" && deps.retainedCollections) {
       const query = retainedSessionQuery(deps.retainedCollections, deps);
+      const sessionIds = c.req
+        .query("ids")
+        ?.split(",")
+        .filter(Boolean)
+        .slice(0, MAX_LIMIT);
       recordSessionListPhases(c, { legacyFallback: false });
       const { result, phases } = await measureRetainedQuery(() =>
         query.page(
           {
+            sessionIds,
             filterProjectId,
             searchQuery,
             afterCursor,
             includeArchived,
             starredOnly,
             categorizedOnly,
-            limit,
+            limit: sessionIds?.length || limit,
             accessibleProjectIds,
           },
           deps.providerChildRelationships,

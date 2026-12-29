@@ -10,7 +10,12 @@ import { stripQueuedTurnMarkers } from "../queuedTurnMarkers";
 it("summarizes one worker completion without hiding other news", () => {
   const task =
     "- Parser (v2) (session a, claude, idle): Task complete just now — Passed";
-  expect(bossCompletion(task)).toEqual({ title: "Parser (v2)", step: false });
+  const parser = { title: "Parser (v2)", sessionId: "a", step: false };
+  expect(bossCompletion(task)).toEqual(parser);
+  // A worker may quote another's completion.
+  expect(
+    bossCompletion(`${task}; - UI (session b): Task complete 2m — Done`),
+  ).toEqual(parser);
   expect(
     bossCompletion(task.replace("Task complete", "done (step)"))?.step,
   ).toBe(true);

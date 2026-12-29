@@ -1,14 +1,14 @@
-import type { GlobalSessionItem } from "../api/globalSessionItem";
+import type { ListedSessionItem } from "../lib/sessionCollectionRecords";
 
 /**
  * Live sessions must remain visible even when another row shares their title.
  * Activity affects badges and duplicate protection, never sidebar chronology.
  */
-function isActiveSession(session: GlobalSessionItem): boolean {
+function isActiveSession(session: ListedSessionItem): boolean {
   return session.activity === "in-turn" || session.activity === "waiting-input";
 }
 
-function duplicateGroupingTitle(session: GlobalSessionItem): string {
+function duplicateGroupingTitle(session: ListedSessionItem): string {
   return (
     session.customTitle ??
     session.fullTitle ??
@@ -18,18 +18,18 @@ function duplicateGroupingTitle(session: GlobalSessionItem): string {
   );
 }
 
-function duplicateGroupingKey(session: GlobalSessionItem): string | null {
+function duplicateGroupingKey(session: ListedSessionItem): string | null {
   const title = duplicateGroupingTitle(session).trim();
   if (!title) return null;
   const normalizedTitle = title.replace(/\s+/g, " ").toLowerCase();
   return `${session.provider || "unknown"}|${session.projectId}|${normalizedTitle}`;
 }
 
-function updatedAtMs(session: GlobalSessionItem): number {
+function updatedAtMs(session: ListedSessionItem): number {
   return new Date(session.updatedAt).getTime();
 }
 
-function duplicateRepresentativeRank(session: GlobalSessionItem): number {
+function duplicateRepresentativeRank(session: ListedSessionItem): number {
   if (session.isArchived) return 0;
   if (session.isStarred) return 3;
   if (session.ownership?.owner === "external") return 2;
@@ -37,8 +37,8 @@ function duplicateRepresentativeRank(session: GlobalSessionItem): number {
 }
 
 function compareDuplicateRepresentative(
-  a: GlobalSessionItem,
-  b: GlobalSessionItem,
+  a: ListedSessionItem,
+  b: ListedSessionItem,
 ): number {
   const rankDiff =
     duplicateRepresentativeRank(b) - duplicateRepresentativeRank(a);
@@ -53,7 +53,7 @@ function compareDuplicateRepresentative(
  * hides unrelated exact-title idle rows when a user-facing representative is
  * also visible in this section.
  */
-export function groupSidebarDuplicateSessions<T extends GlobalSessionItem>(
+export function groupSidebarDuplicateSessions<T extends ListedSessionItem>(
   sessions: readonly T[],
   currentSessionId: string | undefined,
   projectQueuedSessionIds: ReadonlySet<string>,
@@ -68,7 +68,7 @@ export function groupSidebarDuplicateSessions<T extends GlobalSessionItem>(
   }
 
   const visibleIds = new Set<string>();
-  const hidden: GlobalSessionItem[] = [];
+  const hidden: ListedSessionItem[] = [];
   for (const s of sessions) {
     const key = duplicateGroupingKey(s);
     const group = key ? groups.get(key) : undefined;

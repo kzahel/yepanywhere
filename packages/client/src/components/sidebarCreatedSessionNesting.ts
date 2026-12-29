@@ -5,9 +5,12 @@ import type {
   InboxRowDetails,
   SessionCollectionRecord,
 } from "../lib/clientSummaryCollections";
-import { sessionCollectionRecordToGlobalSessionItem } from "../lib/sessionCollectionRecords";
+import {
+  type ListedSessionItem,
+  sessionCollectionRecordToListedItem,
+} from "../lib/sessionCollectionRecords";
 
-export interface SidebarNestableSession extends GlobalSessionItem {
+export interface SidebarNestableSession extends ListedSessionItem {
   activityInferredFromInboxTier?: boolean;
   providerPhase?: SessionProviderPhase;
 }
@@ -43,7 +46,7 @@ function sessionCollectionRecordsToSidebarSessionItems(
 ): SidebarNestableSession[] {
   const sessions: SidebarNestableSession[] = [];
   for (const record of records) {
-    const session = sessionCollectionRecordToGlobalSessionItem(record);
+    const session = sessionCollectionRecordToListedItem(record);
     if (!session) continue;
     const providerPhase = inboxRowDetails?.get(record.id)?.providerPhase;
     sessions.push({

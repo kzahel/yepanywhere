@@ -24,6 +24,7 @@
     "0.16.0": "2026-12-28"
   },
   "sourceIntroductions": {
+    "session-rows-by-id": "2026-12-29",
     "agent-api-command-guide": "2026-12-27",
     "deleted-worktree-handoff": "2026-12-27",
     "fleet-inbox": "2026-12-26",

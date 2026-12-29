@@ -231,12 +231,12 @@ describe("sidebar named sections", () => {
     expect(ungrouped.older.map(({ id }) => id)).toEqual(["bob-old"]);
   });
 
-  it("files a boss above Starred, with its unstarred sessions inside", () => {
+  it("files a boss above Starred, with all its sessions inside", () => {
     const rows: SessionCollectionRecord[] = [
       { id: "boss", isStarred: true, sidebarCategory: "Work", observedAt: 0 },
       { id: "worker", isStarred: true, observedAt: 0 },
       { id: "filed", sidebarCategory: "Work", observedAt: 0 },
-      // Its boss is archived, so nothing shows it.
+      // Its boss is past the age limit, which the roster does not go by.
       { id: "left", sidebarCategory: "Work", observedAt: 0 },
     ];
     const starred = rows.filter(({ isStarred }) => isStarred);
@@ -244,30 +244,32 @@ describe("sidebar named sections", () => {
     const old: SessionCollectionRecord = {
       id: "old-member",
       projectBossRole: "member",
+      isArchived: true,
       observedAt: 0,
     };
     // This boss is older than every loaded page of sessions.
     const distant = { id: "old-boss", sidebarCategory: "Work", observedAt: 0 };
-    const archived = { id: "gone", isArchived: true, observedAt: 0 };
+    const aged = { id: "aged", isArchived: true, observedAt: 0 };
     const { result } = renderHook(() =>
       useSidebarSessionOrder(
         rows,
         starred,
-        [distant, archived],
+        [distant, aged],
         false,
         new Map([
           ["boss", "boss"],
           ["old-boss", "old-boss"],
-          ["gone", "gone"],
+          ["aged", "aged"],
           ["worker", "boss"],
           ["filed", "boss"],
           ["old-member", "boss"],
-          ["left", "gone"],
+          ["left", "aged"],
         ]),
-        [...rows, distant, archived, old],
+        [...rows, distant, aged, old],
       ),
     );
     expect(result.current.bosses.map((row) => row.id)).toEqual([
+      "aged",
       "boss",
       "old-boss",
     ]);
@@ -277,10 +279,11 @@ describe("sidebar named sections", () => {
         name,
         rows.map(({ id }) => id),
       ]),
-    ).toEqual([["boss", ["filed", "old-member"]]]);
-    expect(
-      result.current.categories.flatMap(({ rows }) => rows.map(({ id }) => id)),
-    ).toEqual(["left"]);
+    ).toEqual([
+      ["aged", ["left"]],
+      ["boss", ["filed", "old-member", "worker"]],
+    ]);
+    expect(result.current.categories).toEqual([]);
   });
 });
 
@@ -289,7 +292,10 @@ it("files bosses in place, with their sessions still inside, when asked", () => 
   const row = (id: string, extra: Partial<SessionCollectionRecord> = {}) =>
     ({ id, observedAt: 0, createdAt: at, ...extra }) as SessionCollectionRecord;
   const boss = row("boss");
-  const old = row("old-boss", { createdAt: "2020-01-01T00:00:00Z" });
+  const old = row("old-boss", {
+    createdAt: "2020-01-01T00:00:00Z",
+    isArchived: true,
+  });
   const starred = row("star-boss", { isStarred: true });
   const worker = row("worker");
   const bossOf = new Map([

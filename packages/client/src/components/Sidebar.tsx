@@ -45,7 +45,6 @@ import {
   API_CLIENT_SECTION_PREFIX,
   isSidebarGroupExpanded,
 } from "./sidebarSectionExpansion";
-import { sessionCollectionRecordToGlobalSessionItem } from "../lib/sessionCollectionRecords";
 import { getSessionDisplayTitle } from "../utils";
 import {
   BOSS_MEMBERS_PREFIX,
@@ -194,21 +193,6 @@ export function Sidebar({
     // The all-hosts Recent list has no folders, so there a boss keeps its section.
     sidebarNestCreatedSessionsEnabled && !multiHost.mergedRecent,
   );
-
-  // A boss, and what is under it, is listed however far back its row is.
-  const bossRowMissing =
-    bossRecords.filter(sessionCollectionRecordToGlobalSessionItem).length <
-    bossOf.size;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: New records without the row ask for the page after them.
-  useEffect(() => {
-    if (bossRowMissing && hasMoreCategorizedSessions)
-      void loadMoreCategorizedSessions();
-  }, [
-    bossRowMissing,
-    hasMoreCategorizedSessions,
-    loadMoreCategorizedSessions,
-    categorizedSessionRecords,
-  ]);
 
   const hasNewSessionDraft = useNewSessionDraft();
 

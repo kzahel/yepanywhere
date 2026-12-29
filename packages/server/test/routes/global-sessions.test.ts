@@ -903,6 +903,28 @@ describe("Global Sessions Routes", () => {
       expect(page.sessions.map((s) => s.id)).toEqual(["older"]);
     });
 
+    it("reads named rows however old, within the reader's projects", async () => {
+      const rows = [
+        createCatalogRow("newest", "proj1", minutesAgo(1)),
+        createCatalogRow("old", "proj1", minutesAgo(60 * 24 * 90)),
+        createCatalogRow("oldest", "proj2", minutesAgo(60 * 24 * 120)),
+      ];
+      const deps = {
+        retainedCollections: await retainedCollections(rows),
+        // Hides both old rows from every list.
+        sessionAutoArchiveDays: 30,
+      };
+      const query = "?summaryMode=retained&limit=1&ids=oldest,old,unknown";
+      const named = await makeRequest(query, deps);
+      expect(named.sessions.map((s) => [s.id, s.isArchived])).toEqual([
+        ["old", true],
+        ["oldest", true],
+      ]);
+      expect(named.hasMore).toBe(false);
+      const limited = await makeLimitedRequest(query, deps);
+      expect(limited.sessions.map(({ id }) => id)).toEqual(["old"]);
+    });
+
     it("keeps boss roles from limited users", async () => {
       const rows = [createCatalogRow("worker", "proj1", minutesAgo(1))];
       metadataMap.set("worker", {

@@ -551,6 +551,31 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     });
     await details.last().click();
     await capture(page, "boss-note");
+    // The note names a session as a link, which a middle click opens apart.
+    const named = page
+      .locator("[data-boss-note]")
+      .last()
+      .getByRole("link", { name: QUERY });
+    const popup = page.context().waitForEvent("page");
+    await named.click({ button: "middle" });
+    const opened = await popup;
+    await opened.waitForURL(new RegExp(`/sessions/${ids[QUERY]}$`));
+    await opened.close();
+    await named.click();
+    await page.waitForURL(new RegExp(`/sessions/${ids[QUERY]}$`));
+    await page.goBack();
+    // A starred member is in Starred and in the folder; a right-click on its
+    // star takes it out of Starred without opening it.
+    await request("PUT", `/sessions/${ids[QUERY]}/metadata`, { starred: true });
+    await expect(held(QUERY)).toHaveCount(2);
+    await capture(page, "starred-member", drawer);
+    const bossUrl = page.url();
+    await held(QUERY)
+      .first()
+      .locator("[data-session-star-icon]")
+      .click({ button: "right" });
+    await expect(held(QUERY)).toHaveCount(1);
+    expect(page.url()).toBe(bossUrl);
     // The echo carries YA's note, but the text is still the draft just sent.
     await expect(bossRow.getByText("Draft")).toHaveCount(0);
     await page.getByRole("button", { name: "Edit latest message" }).click();

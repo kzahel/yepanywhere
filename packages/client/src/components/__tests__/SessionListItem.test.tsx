@@ -1745,6 +1745,62 @@ describe("SessionListItem links", () => {
     }
   });
 
+  it("unstars from a right-click on the star, without opening or copying", async () => {
+    const write = vi
+      .spyOn(api, "updateSessionMetadata")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue({ updated: true } as never);
+    const copy = vi.fn();
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: copy },
+    });
+    const row = (isStarred: boolean) => (
+      <I18nProvider>
+        <MemoryRouter>
+          <LocationProbe />
+          <ul>
+            <SessionListItem
+              sessionId="session-1"
+              projectId="project-1"
+              title="Build logs"
+              isStarred={isStarred}
+              mode="compact"
+            />
+          </ul>
+        </MemoryRouter>
+      </I18nProvider>
+    );
+    const star = () => screen.queryByTitle("Starred (right-click to unstar)");
+    try {
+      const { rerender } = render(row(true));
+      // The star goes at once, and returns when the write fails.
+      fireEvent.contextMenu(star()!);
+      expect(star()).toBeNull();
+      await waitFor(() => expect(star()).not.toBeNull());
+
+      expect(fireEvent.contextMenu(star()!)).toBe(false);
+      expect(star()).toBeNull();
+      await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+      expect(write).toHaveBeenLastCalledWith("session-1", { starred: false });
+      expect(copy).not.toHaveBeenCalled();
+      expect(screen.getByLabelText("location").textContent).toBe("/");
+
+      // A star given elsewhere later shows on the same row.
+      rerender(row(false));
+      rerender(row(true));
+      expect(star()).not.toBeNull();
+
+      // A long press belongs to the row, even without a pointer type on it.
+      fireEvent.pointerDown(star()!, { pointerType: "touch" });
+      fireEvent.contextMenu(star()!);
+      expect(star()).not.toBeNull();
+      expect(write).toHaveBeenCalledTimes(2);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
   it("right-click clears the mail flag in place, restores it on failure, and shows a newer delivery", async () => {
     const turn = (messageId: string) => ({
       messageId,

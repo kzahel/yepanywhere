@@ -1024,6 +1024,7 @@ function SessionListItemRow({
     visibleTitle,
     tooltipAttributes: titleTooltipAttributes,
     isStarred,
+    onUnstar: actions.toggleStar,
     isNewSession,
     btwBadge: isBtwAside
       ? {

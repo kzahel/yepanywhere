@@ -43,7 +43,11 @@ while a project has a [boss](project-boss.md)), Starred, then the row of the
 boss it is under, then its manual category, then (for the superuser) the limited
 user who started it, then Last 24 Hours or Older by the chronology above. A
 starred session therefore stays in Starred even when filed under a category, and
-a starred boss stays in Boss sessions. Empty sections are not shown.
+a starred boss stays in Boss sessions. A starred session under a boss is the one
+listed twice: in Starred and in the boss's row. Empty sections are not shown.
+Right-clicking a row's star unstars it without opening the session; the star
+goes at once and returns if the write fails. Touch long press opens the row's
+menu as elsewhere on the row.
 Rows are never indented under a header, so every section keeps the same left
 edge. The sessions in a boss's row are the exception.
 

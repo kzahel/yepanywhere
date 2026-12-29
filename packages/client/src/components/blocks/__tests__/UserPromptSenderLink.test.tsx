@@ -1,4 +1,10 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  fireEvent,
+} from "@testing-library/react";
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import type { Message } from "@yep-anywhere/shared/transcript/message";
 import { MemoryRouter } from "react-router-dom";
@@ -179,4 +185,56 @@ it.each([
   Object.assign(state, overrides);
   expect(renderPrompt(extra)).toBeNull();
   expect(screen.getByText("Please review")).toBeDefined();
+});
+
+it("links the sessions a boss note names, open or folded, but not in a share", () => {
+  const prompt = (
+    <UserPromptBlock
+      content={`<ya-boss>
+News
+- Build (release) (session worker, claude, idle): Task complete now — Passed
+</ya-boss>
+
+News of the sessions under you.`}
+    />
+  );
+  const { unmount } = render(
+    <MemoryRouter>
+      <I18nProvider>
+        <SessionMetadataProvider
+          projectId="boss-project"
+          projectPath={null}
+          sessionId="boss"
+        >
+          {prompt}
+        </SessionMetadataProvider>
+      </I18nProvider>
+    </MemoryRouter>,
+  );
+  const href = () =>
+    screen.getByRole("link", { name: "Build (release)" }).getAttribute("href");
+  expect(href()).toBe("/projects/boss-project/sessions/worker");
+  fireEvent.click(screen.getByText("Yep Anywhere told the boss"));
+  expect(screen.getByText("Task complete")).toBeDefined();
+  expect(href()).toBe("/projects/boss-project/sessions/worker");
+  unmount();
+
+  render(
+    <MemoryRouter>
+      <I18nProvider>
+        <PublicShareProvider
+          value={{
+            projectId: null,
+            relayUrl: "",
+            relayUsername: "",
+            secret: "share",
+          }}
+        >
+          {prompt}
+        </PublicShareProvider>
+      </I18nProvider>
+    </MemoryRouter>,
+  );
+  expect(screen.getByText("Build (release)")).toBeDefined();
+  expect(screen.queryByRole("link")).toBeNull();
 });

@@ -1,6 +1,7 @@
 import { condensedSessionDetail } from "./server-capabilities-condensed-detail.js";
 import { inboxHierarchy } from "./server-capabilities-inbox-hierarchy.js";
 import { projectBoss } from "./server-capabilities-project-boss.js";
+import { sessionRowsById } from "./server-capabilities-session-rows.js";
 import { sessionLabels } from "./server-capabilities-session-labels.js";
 import { deletedWorktreeHandoff } from "./server-capabilities-worktree-handoff.js";
 import { ANTIGRAVITY_ROUTER_SERVER_CAPABILITIES } from "./server-capabilities-router-antigravity.js";
@@ -738,6 +739,7 @@ export const SESSIONS_SERVER_CAPABILITIES = {
   sessionLabels,
   deletedWorktreeHandoff,
   projectBoss,
+  sessionRowsById,
   inboxHierarchy,
   sessionContentSearch: {
     id: CAPABILITY_ID_ALLOCATIONS.sessionContentSearch.id,

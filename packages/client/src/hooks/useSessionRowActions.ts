@@ -69,6 +69,9 @@ export function useSessionRowActions({
   const [localIsArchived, setLocalIsArchived] = useState<boolean | undefined>(
     undefined,
   );
+  // The row's data caught up, so later changes made elsewhere show again.
+  if (localIsStarred !== undefined && localIsStarred === !!isStarredProp)
+    setLocalIsStarred(undefined);
   const isStarred = localIsStarred ?? isStarredProp;
   const isArchived = localIsArchived ?? isArchivedProp;
 
@@ -86,6 +89,7 @@ export function useSessionRowActions({
     } catch (err) {
       console.error("Failed to update star status:", err);
       setLocalIsStarred(undefined); // Revert on error
+      showToast?.(t("sessionStarFailed"), "error");
     }
   };
 

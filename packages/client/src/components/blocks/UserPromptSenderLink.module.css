@@ -37,3 +37,17 @@
     margin-block-end: var(--space-1);
   }
 }
+
+/* Named inside a message: it keeps the weight and size of the text around it. */
+.namedSession {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--text-dimmed);
+  text-underline-offset: 0.2em;
+}
+
+.namedSession:hover,
+.namedSession:focus-visible {
+  color: var(--link-color);
+  text-decoration-color: currentColor;
+}

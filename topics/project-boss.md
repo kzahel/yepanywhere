@@ -161,9 +161,10 @@ receipt says was used.
   together goes together. The transcript shows the message as the note alone,
   with no user message. The note starts open (graehl, 2026-12-29), because a
   reply such as "No action needed" makes the reader want its cause. It lists
-  each session with its latest news. `…` on the note's title row shows the
-  instructions and file paths meant for the boss. A collapsed single task or
-  step report shows the worker's name and status.
+  each session with its latest news. Its title links to it, open or collapsed,
+  as any link: a middle click opens a new tab. `…` on the note's title row
+  shows the instructions and file paths meant for the boss. A collapsed single
+  task or step report shows the worker's name and status.
 - **YA's own message waits for the boss to be at rest.** It is not queued behind
   a working boss, so a message the user has queued is read first and brings the
   news. It is an automatic turn, not a word from the user: it does not end a
@@ -259,12 +260,17 @@ reported its commands; a session's first message goes out before that, so there
   sidebar's [chronology](sidebar-session-ordering.md). A folder starts closed,
   showing how many sessions it holds, or that some are working or need the user;
   this browser remembers which are open. Opening a session inside opens it.
-  - A starred session stays in Starred.
+  - The folder lists every session under the boss, starred or not. A starred
+    one is also in Starred. A line down the folder's side shows what it holds.
   - A session that leaves the boss, or whose boss ends or is archived, returns to
     its usual section, an old one once the list has loaded that far.
-  - What the folder holds is the roster, however old a session is. The server
-    records a session the boss creates as a member when it starts, and adds
-    members to the [categorized feed](session-collection-queries.md#sidebar-snapshots).
+  - What the folder holds is the roster, however old a session is, and it is
+    complete as soon as the roster is known. A session whose row has not arrived
+    is listed by the roster's title and link, without badges or a menu. One
+    [read by id](session-collection-queries.md#rows-by-id) brings the rows; no
+    list is paged to find them. A server without `session-rows-by-id` (0.16.0)
+    brings an old session's row only when the reader scrolls that far.
+  - The server records a session the boss creates as a member when it starts.
   - The all-hosts Recent list is not divided into sections, so it still shows
     every recent session.
 

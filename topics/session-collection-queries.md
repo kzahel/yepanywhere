@@ -284,6 +284,20 @@ hydration, serialization and total route time. See
 First projection construction/restoration and exceptional tie-key selection can
 still depend on population size; this endpoint does not claim page-sized startup.
 
+## Rows by id
+
+`GET /api/sessions?summaryMode=retained&ids=a,b` answers with those sessions'
+rows, up to 500, by primary-key seeks. Project grants apply; `limit` does not.
+Archived rows are included and say so. Unknown ids are left out. The client asks
+for at most 200 at a time, since Node refuses a request whose headers pass
+16 KB, reads again when an incomplete catalog fills in, and asks only a
+server with `session-rows-by-id`, because older ones ignore `ids` and answer
+with the newest page. The sidebar uses it for [a boss's
+folder](project-boss.md#where-the-user-does-it), once per roster and again on
+reconnect. Before 2026-12-29 it paged the categorized feed until every member
+had turned up, which on a server with thousands of API-created sessions kept
+requesting pages for as long as the sidebar was open.
+
 ## Restart restoration
 
 A completed query checkpoints its derived rows, native/public source links,

@@ -1027,7 +1027,12 @@ export class RetainedSessionQuery {
     relationships?: RetainedItemsDeps["providerChildRelationships"],
     includeCreators = false,
   ) {
-    const rows = this.sql.select({ ...query, limit: query.limit + 1 });
+    const rows = this.sql.select({
+      ...query,
+      // A session asked for by id is answered for, archived or not.
+      includeArchived: query.sessionIds !== undefined || query.includeArchived,
+      limit: query.limit + 1,
+    });
     const projects = new Map(this.names);
     for (const row of this.sql.itemProjects()) {
       projects.set(row.project_id, JSON.parse(row.name_json) as string);

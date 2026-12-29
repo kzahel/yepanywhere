@@ -35,6 +35,7 @@ import {
   applySessionCollectionIdRemapped,
   applySessionCollectionMetadataChanged,
   applySessionCollectionProcessStateChanged,
+  applySessionCollectionRows,
   applySessionCollectionSeen,
   applySessionCollectionStatusChanged,
   applySessionCollectionTitleSnapshot,
@@ -540,6 +541,17 @@ export function reportGlobalSessionsCollectionSnapshot(
 ): void {
   updateStoreSnapshot(getClientSummaryStoreForSource(sourceKey), (current) =>
     applyGlobalSessionsCollectionSnapshot(current, input, requestStartedAt),
+  );
+}
+
+/** Rows read by id, which join no list. */
+export function reportSessionCollectionRows(
+  sourceKey: ClientSummarySourceKey,
+  input: Pick<GlobalSessionsCollectionSnapshot, "sessions" | "catalog">,
+  requestStartedAt: number,
+): void {
+  updateStoreSnapshot(getClientSummaryStoreForSource(sourceKey), (current) =>
+    applySessionCollectionRows(current, input, requestStartedAt),
   );
 }
 

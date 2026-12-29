@@ -451,9 +451,11 @@ export function SessionChildrenOutline({
                   {t("sessionUnreadLabel")}
                 </span>
               )}
-              <span className={styles.providerCue}>
-                <SessionProviderCue provider={child.provider} />
-              </span>
+              {child.provider && (
+                <span className={styles.providerCue}>
+                  <SessionProviderCue provider={child.provider} />
+                </span>
+              )}
             </Link>
           </li>
         );

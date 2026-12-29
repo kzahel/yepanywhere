@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  sessionRowsById: {
+    id: 184,
+    direction: "server",
+    name: "session-rows-by-id",
+    introducedIn: "0.16.1",
+  },
   remoteAccessDirectOnly: {
     id: 183,
     direction: "server",

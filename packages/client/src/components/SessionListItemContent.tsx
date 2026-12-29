@@ -19,7 +19,7 @@ import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { ProviderBadge } from "./ProviderBadge";
 import { SessionAppBadge } from "./SessionAppBadge";
 import styles from "./SessionListItem.module.css";
-import { SessionStarIcon } from "./SessionListItemAccessories";
+import { SessionRowStar } from "./SessionListItemAccessories";
 import {
   SessionProviderPhaseMark,
   SessionProviderPhasePill,
@@ -94,6 +94,8 @@ interface SessionRowTitleProps {
   visibleTitle: string;
   tooltipAttributes: SessionRowTitleTooltip;
   isStarred: boolean | undefined;
+  /** Undefined where the row may not change its star. */
+  onUnstar: (() => void) | undefined;
   isNewSession: boolean;
   /** Set on /btw asides only. */
   btwBadge: SessionBtwBadgeProps | null;
@@ -107,6 +109,7 @@ export function SessionCardTitle({
   visibleTitle,
   tooltipAttributes,
   isStarred,
+  onUnstar,
   isNewSession,
   btwBadge,
   clearloop,
@@ -131,7 +134,7 @@ export function SessionCardTitle({
       data-session-list-item__title
       {...tooltipAttributes}
     >
-      {isStarred && <SessionStarIcon filled size={12} />}
+      {isStarred && <SessionRowStar size={12} onUnstar={onUnstar} />}
       {showThinking && (
         <SessionProviderPhaseMark
           phase={isNewSession ? undefined : providerPhase?.phase}
@@ -156,6 +159,7 @@ export function SessionCompactTitleRow({
   visibleTitle,
   tooltipAttributes,
   isStarred,
+  onUnstar,
   isNewSession,
   btwBadge,
   clearloop,
@@ -168,7 +172,7 @@ export function SessionCompactTitleRow({
       className={styles.sessionListItemTitleRow}
       data-session-list-item__title-row
     >
-      {isStarred && <SessionStarIcon filled />}
+      {isStarred && <SessionRowStar onUnstar={onUnstar} />}
       <span
         className={styles.sessionListItemTitleText}
         data-session-list-item__title-text

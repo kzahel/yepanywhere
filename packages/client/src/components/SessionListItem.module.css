@@ -210,6 +210,13 @@
   background: var(--bg-hover);
   font-weight: 500;
 }
+/* The padding, taken back by the margin, makes the small star easy to hit. */
+.sessionStarTarget {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin: -8px -4px -8px -8px;
+  padding: 8px 4px 8px 8px;
+}
 .sessionStarIcon {
   flex-shrink: 0;
   color: var(--warning-color);
@@ -538,8 +545,11 @@
 
 /* The rows a boss session holds. Their titles start just past the boss's,
    which its disclosure chevron has already moved in. */
+/* The line runs down from the disclosure arrow, so rows as tall and bold as
+   their parent still read as held by it. */
 .folder {
-  margin: 0;
-  padding: 0 0 0 1.75rem;
+  margin: 0 0 var(--space-1) calc(0.75rem - 1px);
+  padding: 0 0 0 1rem;
+  border-inline-start: 2px solid var(--border-color);
   list-style: none;
 }

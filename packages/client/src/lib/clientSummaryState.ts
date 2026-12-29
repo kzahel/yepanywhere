@@ -683,14 +683,29 @@ export function applyGlobalSessionsCollectionSnapshot(
   snapshot: GlobalSessionsCollectionSnapshot,
   requestStartedAt = Date.now(),
 ): ClientSummaryState {
+  return upsertQuery(
+    applySessionCollectionRows(state, snapshot, requestStartedAt),
+    snapshot,
+    requestStartedAt,
+  );
+}
+
+/** Rows the server listed, whichever list (or none) they belong to. */
+export function applySessionCollectionRows(
+  state: ClientSummaryState,
+  snapshot: Pick<
+    GlobalSessionsCollectionSnapshot,
+    "sessions" | "catalog" | "mode"
+  >,
+  requestStartedAt: number,
+): ClientSummaryState {
+  if (!snapshot.sessions.length) return state;
   const observation = createSessionCollectionObservation(
     requestStartedAt,
     snapshot.catalog ? "partial-snapshot" : "full-snapshot",
     // Only a live creation is prepended; its row is not one the server listed.
     snapshot.mode === "prepend" ? "session-created" : "global-sessions",
   );
-  if (!snapshot.sessions.length)
-    return upsertQuery(state, snapshot, requestStartedAt);
   // One entity-map copy per snapshot: copying per row made a catalog-sized
   // snapshot quadratic, a main-thread stall that delayed typed input. Rows
   // still read the working map, so a repeated id merges as it did row by row.
@@ -700,7 +715,7 @@ export function applyGlobalSessionsCollectionSnapshot(
     const record = snapshotRecord(next, row, observation);
     sessionCollectionEntities.set(entities, record);
   }
-  return upsertQuery(next, snapshot, requestStartedAt);
+  return next;
 }
 
 export function applyProjectsCollectionSnapshot(

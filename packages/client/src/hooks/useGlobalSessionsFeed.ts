@@ -837,6 +837,8 @@ export function useGlobalSessionsFeed(
         searchQuery ||
         // Under a boss now, and perhaps too old for any list loaded so far.
         (categorized && event.projectBoss?.role === "member") ||
+        // A new star leaves the other sections at once, so list it here soon.
+        (starred && event.starred === true) ||
         (projectId &&
           event.projectId !== undefined &&
           event.projectId !== projectId)
@@ -844,7 +846,14 @@ export function useGlobalSessionsFeed(
         debouncedRefetch();
       }
     },
-    [categorized, debouncedRefetch, projectId, searchQuery, sourceSummary],
+    [
+      categorized,
+      debouncedRefetch,
+      projectId,
+      searchQuery,
+      sourceSummary,
+      starred,
+    ],
   );
 
   useFileActivity({

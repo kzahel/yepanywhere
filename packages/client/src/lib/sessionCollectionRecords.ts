@@ -5,11 +5,22 @@ import {
   type SessionCollectionRecord,
 } from "./clientSummaryCollections";
 
+/** A row to list before its provider is known. */
+export type ListedSessionItem = Omit<GlobalSessionItem, "provider"> &
+  Partial<Pick<GlobalSessionItem, "provider">>;
+
 export function sessionCollectionRecordToGlobalSessionItem(
   record: SessionCollectionRecord,
 ): GlobalSessionItem | null {
+  const item = sessionCollectionRecordToListedItem(record);
+  return item?.provider ? { ...item, provider: item.provider } : null;
+}
+
+export function sessionCollectionRecordToListedItem(
+  record: SessionCollectionRecord,
+): ListedSessionItem | null {
   const updatedAt = record.updatedAt ?? record.createdAt;
-  if (!record.provider || !record.projectId || !updatedAt) {
+  if (!record.projectId || !updatedAt) {
     return null;
   }
 

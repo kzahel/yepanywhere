@@ -32,7 +32,7 @@ import { Popover } from "../ui/Popover";
 import { ForkTurnMenu } from "./ForkTurnMenu";
 import { useUserPromptActionPacking } from "./useUserPromptActionPacking";
 import { UserPromptLinkedText } from "./UserPromptLinkedText";
-import { UserPromptSenderLink } from "./UserPromptSenderLink";
+import { NamedSessionLink, UserPromptSenderLink } from "./UserPromptSenderLink";
 
 const MAX_LINES = 12;
 const MAX_CHARS = MAX_LINES * 100;
@@ -165,19 +165,24 @@ function BossNote({ note }: { note?: string }) {
           <span className={styles.bossNoteArrow} aria-hidden="true">
             ▶
           </span>
-          {completion ? (
-            <span className={styles.bossCompletion}>
-              <span>{completion.title}</span> ·{" "}
-              {t(
-                completion.step
+          <span>
+            {t(
+              !completion
+                ? "projectBossNote"
+                : completion.step
                   ? "projectBossStepComplete"
                   : "projectBossTaskComplete",
-              )}
-            </span>
-          ) : (
-            <span>{t("projectBossNote")}</span>
-          )}
+            )}
+          </span>
         </ButtonBase>
+        {completion && (
+          <span className={styles.bossCompletion}>
+            <NamedSessionLink
+              sessionId={completion.sessionId}
+              title={completion.title}
+            />
+          </span>
+        )}
         {open && hasDetails && (
           <Button
             variant="secondary"
@@ -194,23 +199,29 @@ function BossNote({ note }: { note?: string }) {
       </div>
       {open && (
         <div className={styles.bossNoteText}>
-          {sessions.map(({ preamble, title, facts, event, lines }, index) => (
-            <div key={index} className={styles.bossSession}>
-              {showDetails && preamble && <div>{preamble}</div>}
-              <strong>{title}</strong> {facts}
-              {event && <div className={styles.bossEvent}>{event}</div>}
-              {lines.map(({ text, update, path }, i) =>
-                path && !showDetails ? null : (
-                  <div
-                    key={i}
-                    className={update ? styles.bossEvent : undefined}
-                  >
-                    {text}
-                  </div>
-                ),
-              )}
-            </div>
-          ))}
+          {sessions.map((session, index) => {
+            const { preamble, sessionId, title, facts, event, lines } = session;
+            return (
+              <div key={index} className={styles.bossSession}>
+                {showDetails && preamble && <div>{preamble}</div>}
+                <strong>
+                  <NamedSessionLink sessionId={sessionId} title={title} />
+                </strong>{" "}
+                {facts}
+                {event && <div className={styles.bossEvent}>{event}</div>}
+                {lines.map(({ text, update, path }, i) =>
+                  path && !showDetails ? null : (
+                    <div
+                      key={i}
+                      className={update ? styles.bossEvent : undefined}
+                    >
+                      {text}
+                    </div>
+                  ),
+                )}
+              </div>
+            );
+          })}
           {(showDetails || !trailingIsDetail) && trailing}
         </div>
       )}
