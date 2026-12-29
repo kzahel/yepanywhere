@@ -81,6 +81,7 @@ export const MARKDOWN_SANITIZE_OPTIONS = {
     ol: ["start"],
     span: [
       "class",
+      "title",
       "data-media-path",
       "data-media-type",
       "data-expanded",

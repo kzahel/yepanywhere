@@ -20,6 +20,7 @@ import { installCodexDirectives } from "./codex-directives.js";
 import { installMarkdownCitations } from "./markdown-citations.js";
 import { isWindowsDriveAbsolutePath } from "./markdown-destination-path.js";
 import { HeadingSlugger, headingSlugBaseAt } from "./markdown-heading-slugs.js";
+import { installDoneBlocks } from "./done-blocks.js";
 import { escapeHtml } from "./markdown-html-escaping.js";
 import {
   resolveLocalMarkdownHref,
@@ -519,6 +520,7 @@ installCodexDirectives(markdownRenderer, {
   options: () => activeRenderOptions,
   renderLocalFileLink,
 });
+installDoneBlocks(markdownRenderer, () => activeRenderOptions);
 installMarkdownCitations(markdownRenderer, () => activeRenderOptions);
 
 markdownRenderer.use(markdownItKatex, {

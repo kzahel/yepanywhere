@@ -1183,3 +1183,47 @@
 .ya-directive-badge--p3 {
   color: var(--text-secondary);
 }
+
+/* A [YA-DONE] block. Indent, mark column and gap match the recap row. */
+.ya-done {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 10px;
+  max-width: min(760px, 100%);
+  margin: 8px 0 12px 24px;
+  padding: 2px 15px;
+  color: var(--text-secondary);
+  font-style: italic;
+  line-height: calc(1.55em + var(--output-prose-line-height-offset));
+}
+
+.ya-done::before {
+  width: 16px;
+  height: 1lh;
+  justify-self: center;
+  background: var(--success-color);
+  content: "";
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='6.75' stroke='%23000' stroke-width='1.25'/%3E%3Cpath d='M5 8.3 7.2 10.5 11.2 5.9' stroke='%23000' stroke-width='1.6'/%3E%3C/svg%3E")
+    center / 16px no-repeat;
+}
+
+.ya-done--all::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cmask id='m'%3E%3Cpath d='M0 0h16v16H0z' fill='%23fff'/%3E%3Cpath d='M5 8.3 7.2 10.5 11.2 5.9' stroke='%23000' stroke-width='1.8'/%3E%3C/mask%3E%3Ccircle cx='8' cy='8' r='7.4' fill='%23000' mask='url(%23m)'/%3E%3C/svg%3E");
+}
+
+.ya-done__body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ya-done__label {
+  margin-inline-end: 4px;
+  color: var(--text-muted);
+  font-style: normal;
+  font-weight: 600;
+}
+
+.ya-done--all .ya-done__label {
+  color: var(--success-color);
+}

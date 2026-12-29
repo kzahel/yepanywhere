@@ -1,5 +1,11 @@
 [
   {
+    "pattern": "^ya-done(--(all|step)|__(body|label))?$",
+    "source": "packages/server/src/augments/done-blocks.ts",
+    "reason": "Server Markdown emits [YA-DONE] completion rows.",
+    "generated": true
+  },
+  {
     "pattern": "^ya-directive-(chip(--git)?|followup|card(__head|__location|__body)?|badge(--p[0-3])?)$",
     "source": "packages/server/src/augments/codex-directives.ts",
     "reason": "Server Markdown emits Codex directive chips, follow-up labels, and review cards.",

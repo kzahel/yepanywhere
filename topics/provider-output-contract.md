@@ -187,6 +187,17 @@ Persisted normalization reads the canonical `item_completed` record whose
 Ordinary completed agent items and legacy `agent_message` events remain
 suppressed because they duplicate full response items.
 
+#### Completion blocks
+
+Server Markdown shows each complete top-level `[YA-DONE]` block as a row: a
+check in an open ring and "Done" for `scope=step`, a check in a solid disc and
+"All done" for `scope=all`. The label's tooltip explains the scope. The
+summary is ordinary inline Markdown. Examples in code fences, lists and
+quotes stay as written, as do Markdown files open in the viewer and a block
+that has not finished streaming. The message remains one text block, so
+copying it and its source view keep the original markers.
+`augments/done-blocks.ts` owns the markup and `generated.css` its appearance.
+
 #### Answering and discovering questions
 
 The web client renders structured async questions as answerable transcript

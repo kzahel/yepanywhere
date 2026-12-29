@@ -34,7 +34,10 @@ const CLOSE = /^ {0,3}\[\/YA-DONE\][ \t]*$/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
 /** The one-line summary inside a block, or undefined when empty. */
-function parseBody(lines: readonly string[]): string | undefined {
+function parseBody(
+  lines: readonly string[],
+  maxSummary: number,
+): string | undefined {
   const parts: string[] = [];
   let inSummary = false;
   for (const line of lines) {
@@ -50,12 +53,15 @@ function parseBody(lines: readonly string[]): string | undefined {
     .join(" ")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, MAX_DONE_SUMMARY);
+    .slice(0, maxSummary);
   return summary || undefined;
 }
 
 /** The complete `[YA-DONE]` blocks in one message's text, in order. */
-export function parseYaDoneBlocks(text: string): YaDoneBlock[] {
+export function parseYaDoneBlocks(
+  text: string,
+  maxSummary = MAX_DONE_SUMMARY,
+): YaDoneBlock[] {
   const blocks: YaDoneBlock[] = [];
   if (!text.includes(YA_DONE_MARKER)) return blocks;
   const lines = text.split(/\r?\n/);
@@ -85,7 +91,7 @@ export function parseYaDoneBlocks(text: string): YaDoneBlock[] {
     )
       end++;
     if (end === lines.length || !CLOSE.test(lines[end]!)) continue;
-    const summary = parseBody(lines.slice(index + 1, end));
+    const summary = parseBody(lines.slice(index + 1, end), maxSummary);
     if (summary) blocks.push({ scope: scope as YaDoneScope, summary });
     index = end;
   }
