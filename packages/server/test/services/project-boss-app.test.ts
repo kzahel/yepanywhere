@@ -60,6 +60,7 @@ beforeEach(async () => {
     username: "archer",
     password: "correct-horse-battery",
     projectRoot: join(testDir, "archer"),
+    newSessionProjects: [projectId],
   });
   const serverSettingsService = new ServerSettingsService({ dataDir });
   await serverSettingsService.initialize();
@@ -130,25 +131,23 @@ function send(cookie: string, method: string, path: string, body?: unknown) {
   });
 }
 
-async function accept(message: string): Promise<string> {
-  const response = await send(
-    superuser,
-    "POST",
-    `/projects/${projectId}/session-creations`,
-    {
-      requestId: randomUUID(),
-      message,
-      provider: "claude",
-      clientTimestamp: Date.now(),
-    },
-  );
+const create = (message: string, extra: object = {}, cookie = superuser) =>
+  send(cookie, "POST", `/projects/${projectId}/session-creations`, {
+    requestId: randomUUID(),
+    message,
+    provider: "claude",
+    clientTimestamp: Date.now(),
+    ...extra,
+  });
+
+async function accepted(response: Response): Promise<string> {
   const raw = await response.text();
   expect(response.status, raw).toBe(202);
   return (JSON.parse(raw) as { sessionId: string }).sessionId;
 }
 
 async function start(message: string): Promise<string> {
-  const sessionId = await accept(message);
+  const sessionId = await accepted(await create(message));
   await vi.waitFor(() =>
     expect(received.some((r) => r.sessionId === sessionId)).toBe(true),
   );
@@ -208,7 +207,7 @@ it("starts a running session as boss from its menu, and ends it", async () => {
   );
 });
 
-it("takes in a session whose process has not started yet", async () => {
+it("starts a session under a boss in one request", async () => {
   const boss = await start("hello");
   await send(superuser, "PUT", `/sessions/${boss}/project-boss`, {
     role: "boss",
@@ -217,29 +216,36 @@ it("takes in a session whose process has not started yet", async () => {
   startGate = new Promise((resolve) => {
     open = resolve;
   });
-  const worker = await accept("Check the notes");
-  const joined = await send(
-    superuser,
-    "PUT",
-    `/sessions/${worker}/project-boss`,
-    { role: "member", projectId },
-  );
-  expect(joined.status).toBe(200);
-  expect(((await joined.json()) as ProjectBossRoster).members).toMatchObject([
-    { sessionId: worker, projectId },
-  ]);
+  const members = async () =>
+    (
+      (await (
+        await send(superuser, "GET", "/project-bosses")
+      ).json()) as ProjectBossRoster
+    ).members.map(({ sessionId }) => sessionId);
+  const request = { requestId: randomUUID(), bossProjectId: projectId };
+  const body = { ...request, clientTimestamp: 1 };
+  const worker = await accepted(await create("Check the notes", body));
+  // On the roster before its process has started.
+  expect(await members()).toEqual([worker]);
+  expect(await accepted(await create("Check the notes", body))).toBe(worker);
   open();
   await vi.waitFor(() =>
     expect(received.some((r) => r.sessionId === worker)).toBe(true),
   );
-  expect(
-    (
-      await send(superuser, "PUT", `/sessions/${randomUUID()}/project-boss`, {
-        role: "member",
-        projectId,
-      })
-    ).ok,
-  ).toBe(false);
+  expect(await members()).toEqual([worker]);
+
+  const under = { bossProjectId: projectId };
+  expect((await create("Never started", under, limited)).status).toBe(403);
+  expect((await create("Never started", { bossProjectId: "?" })).status).toBe(
+    400,
+  );
+  await turnOff();
+  const refused = await create("Never started", under);
+  expect(refused.status).toBe(400);
+  expect(await refused.json()).toMatchObject({
+    reason: "creation-not-accepted",
+  });
+  expect(received.some((r) => r.text.includes("Never started"))).toBe(false);
 });
 
 it("is refused to limited users, and while turned off", async () => {

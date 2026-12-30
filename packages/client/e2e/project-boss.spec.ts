@@ -700,6 +700,32 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     await expect(
       page.getByText("Write the new session's first prompt"),
     ).toBeVisible();
+    // What is typed right after the press is the next draft, not this one.
+    await composer.pressSequentially("Check the changelog names");
+    await add.click({ button: "right" });
+    await page.keyboard.type("Then the next");
+    await expect
+      .poll(async () => JSON.stringify(await request("GET", "/project-bosses")))
+      .toContain("Check the changelog names");
+    await expect(composer).toHaveValue("Then the next");
+    const startFresh = page.getByRole("button", { name: "Start fresh" });
+    await expect(startFresh).toHaveCount(0);
+
+    // A command is refused and stays; a failed start gives back its own text.
+    await composer.fill("/clear");
+    await add.click({ button: "right" });
+    await expect(composer).toHaveValue("/clear");
+    await composer.fill("");
+    await page.route("**/session-creations**", (route) =>
+      route.request().method() === "POST" ? route.abort() : route.fallback(),
+    );
+    await composer.pressSequentially("This never arrives");
+    await add.click({ button: "right" });
+    await expect(startFresh).toBeVisible();
+    await expect(composer).toHaveValue("This never arrives");
+    await page.unroute("**/session-creations**");
+    await startFresh.click();
+    await composer.fill("");
 
     await page
       .locator("header")

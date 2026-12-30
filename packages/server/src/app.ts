@@ -988,6 +988,7 @@ export function createApp(options: AppOptions): AppResult {
   mountSessionControlRoutes(app, options, {
     scanner,
     supervisor,
+    projectBosses,
     sessionReadLifetime,
     bangCommandService,
     getSessionListSummary,

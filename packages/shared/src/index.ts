@@ -279,6 +279,7 @@ export {
 export {
   EFFORT_LEVEL_ORDER,
   effortOfThinkingOption,
+  canonicalThinkingOption,
   isThinkingOption,
   getModelEffortLevels,
   nativeModelEffort,

@@ -32,6 +32,14 @@ export function effortOfThinkingOption(
   return option.startsWith("on:") ? option.slice(3) : option;
 }
 
+/** The one spelling of an option that older clients write as a bare level. */
+export function canonicalThinkingOption(
+  option: ThinkingOption,
+): ThinkingOption {
+  const effort = effortOfThinkingOption(option);
+  return effort === undefined ? option : `on:${effort as EffortLevel}`;
+}
+
 export type TurnEffort = "fast" | "slow" | "fastest" | "slowest";
 
 export function isTurnEffort(value: unknown): value is TurnEffort {

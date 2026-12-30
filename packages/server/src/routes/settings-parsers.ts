@@ -39,6 +39,7 @@ import {
   type SpeechSmartTurnClientDefault,
   type ThinkingMode,
   type ToolbarControlPresence,
+  canonicalThinkingOption,
   isThinkingOption,
   normalizeHostIdentityIcon,
   asRecord,
@@ -426,7 +427,7 @@ function parseProjectBossPresets(raw: unknown): ProjectBossPreset[] | null {
     const preset = {
       provider,
       ...(model ? { model } : {}),
-      ...(thinking ? { thinking } : {}),
+      ...(thinking ? { thinking: canonicalThinkingOption(thinking) } : {}),
     };
     presets.set(JSON.stringify(preset), preset);
   }

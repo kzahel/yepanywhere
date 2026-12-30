@@ -21,9 +21,11 @@ import type { Message } from "../supervisor/types.js";
 import type { UserUsageService } from "../auth/UserUsageService.js";
 import type { EventBus } from "../watcher/index.js";
 import type { SessionReaderFactory } from "../sessions/types.js";
+import type { SessionCreationRouteDeps } from "./session-creation-routes.js";
 
 /** Server owners and options the session routes are built from. */
 export interface SessionsDeps {
+  projectBosses?: SessionCreationRouteDeps["projectBosses"];
   providerChildRelationships?: ProviderChildRelationshipService;
   harnessRelationships?: Pick<
     NestedHarnessRelationshipService,

@@ -45,6 +45,7 @@ import {
 } from "../auth/limitedLaunchPolicy.js";
 import type { ProjectMetadataService } from "../metadata/ProjectMetadataService.js";
 import type { UserUsageService } from "../auth/UserUsageService.js";
+import type { ProjectBossService } from "../services/ProjectBossService.js";
 
 /** What the session-creation routes read from the sessions route deps. */
 export interface SessionCreationRouteDeps extends CompactModelSettingsDeps {
@@ -52,6 +53,7 @@ export interface SessionCreationRouteDeps extends CompactModelSettingsDeps {
   scanner: ProjectScanner;
   projectMetadataService?: Pick<ProjectMetadataService, "getProjectOwner">;
   userUsageService?: UserUsageService;
+  projectBosses?: Pick<ProjectBossService, "accepting" | "addCreated">;
 }
 
 /** The sessions route factory's closures the session-creation routes call. */
@@ -109,6 +111,21 @@ export function registerSessionCreationRoutes(
 
     const acceptance = creationAcceptance(c, body, projectId);
     if (acceptance instanceof Response) return acceptance;
+    const { bossProjectId } = body;
+    if (bossProjectId !== undefined) {
+      if (principalFor(c).kind === "limited")
+        return c.json({ error: "Project boss sessions are not allowed" }, 403);
+      if (!isUrlProjectId(bossProjectId))
+        return c.json({ error: "Invalid boss project ID format" }, 400);
+      if (!deps.projectBosses?.accepting)
+        return c.json(
+          {
+            error: "Project boss sessions are turned off",
+            reason: "creation-not-accepted",
+          },
+          400,
+        );
+    }
     const selected = await deps.scanner.getOrCreateProject(projectId);
     if (!selected)
       return c.json({ error: "Project not found or path does not exist" }, 404);
@@ -258,6 +275,10 @@ export function registerSessionCreationRoutes(
     void operation.then(acceptance.finished, acceptance.failed);
     const saved = await acceptance.promise.catch(acceptance.refused);
     if (saved instanceof Response) return saved;
+    // Here rather than by a second request, which the client could fail to send
+    // after this one has started the session.
+    if (bossProjectId !== undefined)
+      await deps.projectBosses?.addCreated(saved.sessionId, bossProjectId);
     void deps.userUsageService?.recordSession(actingUsername(c));
     if (body.intent !== "prepare")
       void deps.userUsageService?.recordTurn(

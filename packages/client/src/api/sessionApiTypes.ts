@@ -26,6 +26,8 @@ export interface PaginationInfo {
 export type DeferredQueueMessage = SessionQueuedMessageSummary;
 
 export interface SessionOptions {
+  /** The project whose boss the session starts under. */
+  bossProjectId?: string;
   /** The router for a routed launch; omitted to use the server default. */
   routerId?: string;
   routerAccountId?: string;

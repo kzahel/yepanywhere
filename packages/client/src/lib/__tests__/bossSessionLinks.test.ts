@@ -74,6 +74,18 @@ describe("annotateBossSessionLinksHtml", () => {
     );
   });
 
+  it("reads words across markup and entities as they are shown", () => {
+    const count = (html: string) =>
+      annotateBossSessionLinksHtml(html, links).split("data-boss-session-link")
+        .length - 1;
+    expect(count("<p>/tmp/<code>d67e1bc5</code>/out.log</p>")).toBe(0);
+    expect(count("<p>x<b>d67e1bc5</b></p>")).toBe(0);
+    expect(count("<p>&#100;67e1bc5</p>")).toBe(1);
+    expect(count("<p>see <b>d67e1bc5</b>: ok</p>")).toBe(1);
+    expect(count("<ul><li>a</li><li>d67e1bc5</li><li>b</li></ul>")).toBe(1);
+    expect(count("<p>d67e1bc5, 8c2c00be, d67e1bc5</p>")).toBe(3);
+  });
+
   it("returns the same text when there is nothing to link", () => {
     const html = "<p>c4bac05a5 <br> x</p>";
     expect(annotateBossSessionLinksHtml(html, links)).toBe(html);

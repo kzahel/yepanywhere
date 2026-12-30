@@ -179,16 +179,20 @@ export function planComposerDelivery(
   }
 
   let text = rawText.trimEnd();
+  // A command for this session is no prompt for one that starts under it.
+  const elsewhere =
+    route.kind === "project-queue" && !!route.newSessionTarget?.underBoss;
   if (
     context.doneAvailable &&
     text.trim() === "/done" &&
     context.attachmentCount === 0 &&
     context.uploadCount === 0
   ) {
-    return { kind: "done" };
+    return { kind: elsewhere ? "ignore" : "done" };
   }
   if (context.bangAvailable) {
     const bang = resolveComposerBangDraft(text);
+    if (bang.kind === "bang" && elsewhere) return { kind: "ignore" };
     if (bang.kind === "bang") return { kind: "bang", command: bang.command };
     // The bang commands topic: a bare `!!` is a silent no-op.
     if (bang.kind === "empty") return { kind: "ignore" };

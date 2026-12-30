@@ -33,6 +33,8 @@ export function permissionModeError(mode: unknown): string | undefined {
  * runs; `hasSessionMessageContent` settles `message`.
  */
 export interface StartSessionBody {
+  /** The project whose boss the session goes under. Superuser only. */
+  bossProjectId?: string;
   intent?: "prepare";
   requestId?: string;
   stagedAttachments?: StagedAttachmentRef[];

@@ -13,17 +13,12 @@ import {
 } from "react";
 import { useNavigate } from "react-router-dom";
 import { useToastContext } from "../contexts/ToastContext";
-import {
-  getAvailableProviders,
-  primeProviderCache,
-  useProviders,
-} from "../hooks/useProviders";
+import { getAvailableProviders, useProviders } from "../hooks/useProviders";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useServerSettings } from "../hooks/useServerSettings";
 import { useTextTooltipAttributes } from "../hooks/useTooltipAppearance";
 import { useVersion } from "../hooks/useVersion";
 import { useI18n } from "../i18n";
-import { useClientSummarySourceKey } from "../lib/clientSummarySourceKey";
 import { projectBossLaunchOptions } from "../lib/projectBossLaunch";
 import {
   lastBossPreset,
@@ -32,7 +27,6 @@ import {
   presetKey,
   presetText,
 } from "../lib/projectBossPresets";
-import { addToProjectBoss } from "../lib/projectBossQuery";
 import { sessionPagePath } from "../lib/sessionPagePath";
 import styles from "./BossPresetButton.module.css";
 import edgeStyles from "./ComposerEdge.module.css";
@@ -61,7 +55,6 @@ export function BossPresetButton({
   const { showToast } = useToastContext();
   const navigate = useNavigate();
   const basePath = useRemoteBasePath();
-  const sourceKey = useClientSummarySourceKey();
   const { settings, updateSettings } = useServerSettings();
   const { version } = useVersion();
   const { providers } = useProviders();
@@ -87,21 +80,16 @@ export function BossPresetButton({
   )
     return null;
 
-  const start = async (preset: ProjectBossPreset) => {
+  // At once: whatever is typed after this press belongs to the next draft.
+  const start = (preset: ProjectBossPreset) => {
     const text = presetText(preset, providers, t);
-    let catalog = providers;
-    try {
-      catalog = await primeProviderCache(sourceKey);
-    } catch {
-      // What is on screen decides; the launch reports anything worse.
-    }
     const options = projectBossLaunchOptions({
       launch: {
         ...launchFromPreset(preset),
         permissionMode: settings.projectBoss?.workers?.permissionMode,
       },
       defaults: settings.newSessionDefaults,
-      providers: catalog,
+      providers,
       version,
     });
     if (!options) {
@@ -114,30 +102,17 @@ export function BossPresetButton({
       model: options.model,
       delivery: "now",
       underBoss: {
-        options,
-        onStarted: async (sessionId) => {
-          const open = {
-            label: t("projectBossPresetOpen"),
-            onClick: () =>
-              void navigate(sessionPagePath(basePath, projectId, sessionId)),
-          };
-          try {
-            await addToProjectBoss(sourceKey, sessionId, projectId);
-            showToast(
-              t("projectBossPresetStarted", { preset: text }),
-              "success",
-              open,
-            );
-          } catch (error) {
-            showToast(
-              t("projectBossPresetNotAdded", {
-                message: error instanceof Error ? error.message : String(error),
-              }),
-              "error",
-              open,
-            );
-          }
-        },
+        options: { ...options, bossProjectId: projectId },
+        onStarted: (sessionId) =>
+          showToast(
+            t("projectBossPresetStarted", { preset: text }),
+            "success",
+            {
+              label: t("projectBossPresetOpen"),
+              onClick: () =>
+                void navigate(sessionPagePath(basePath, projectId, sessionId)),
+            },
+          ),
       },
     });
     if (sent) lastBossPreset.set(presetKey(preset));
@@ -171,7 +146,7 @@ export function BossPresetButton({
           event.preventDefault();
           if (last) {
             menu.close();
-            void start(last);
+            start(last);
           } else menu.setOpen(true);
         }}
       >
@@ -199,7 +174,7 @@ export function BossPresetButton({
           <MenuItem
             key={presetKey(preset)}
             shortcut={preset === last ? t("projectBossPresetLast") : undefined}
-            onSelect={() => void start(preset)}
+            onSelect={() => start(preset)}
           >
             {presetText(preset, providers, t)}
           </MenuItem>
@@ -227,7 +202,7 @@ export function BossPresetButton({
             }
           }
           save={save}
-          start={(preset) => void start(preset)}
+          start={(preset) => start(preset)}
           onClose={() => setDefining(false)}
         />
       )}

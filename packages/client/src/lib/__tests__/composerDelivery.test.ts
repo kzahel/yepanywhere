@@ -286,6 +286,24 @@ describe("planComposerDelivery", () => {
     });
   });
 
+  it("takes no command for this session as a prompt for one under it", () => {
+    const underBoss: ComposerDeliveryRoute = {
+      kind: "project-queue",
+      newSession: true,
+      newSessionTarget: {
+        underBoss: { options: {}, onStarted: () => {} },
+      } as never,
+    };
+    for (const text of ["/done", "!!pwd", "!!"])
+      expect(planComposerDelivery(underBoss, text, context)).toEqual({
+        kind: "ignore",
+      });
+    expect(planComposerDelivery(underBoss, "Do it", context)).toMatchObject({
+      kind: "deliver",
+      text: "Do it",
+    });
+  });
+
   it("catches /done on every route but the forks, without attachments", () => {
     for (const route of [send, queue, projectQueue]) {
       expect(planComposerDelivery(route, " /done ", context)).toEqual({

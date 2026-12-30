@@ -70,48 +70,56 @@ export function matchBossSessionLinks(
   return matches;
 }
 
+/** Elements that do not end the word they start or stop in. */
+const INLINE =
+  "a, abbr, b, code, del, em, i, ins, kbd, mark, s, small, span, strong, sub, sup, u";
+const NOT_PROSE = "a, pre, button, script, style, textarea, .katex";
+
 /** Links session ids in a rendered fragment, inline code included. */
 export function annotateBossSessionLinksHtml(
   html: string,
   links: BossSessionLinks | null,
 ): string {
-  if (
-    !links ||
-    typeof document === "undefined" ||
-    !matchBossSessionLinks(html.replace(/<[^>]*>/g, " "), links).length
-  )
+  if (!links || typeof document === "undefined" || !/[\w-]{8}|&#/.test(html))
     return html;
   const template = document.createElement("template");
   template.innerHTML = html;
   const walker = document.createTreeWalker(
     template.content,
-    NodeFilter.SHOW_TEXT,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
   );
-  const nodes: Text[] = [];
+  // Read as the reader does, so that markup inside a path or a longer word
+  // does not make a part of it look like a word of its own.
+  const nodes: { node: Text; start: number }[] = [];
+  let read = "";
   while (walker.nextNode()) {
-    const node = walker.currentNode as Text;
-    if (
-      !node.parentElement?.closest(
-        "a, pre, button, script, style, textarea, .katex",
-      )
-    )
-      nodes.push(node);
+    const node = walker.currentNode;
+    if (node instanceof Element) {
+      if (!node.matches(INLINE)) read += "\n";
+      continue;
+    }
+    nodes.push({ node: node as Text, start: read.length });
+    read += (node as Text).data;
   }
   let changed = false;
-  for (const node of nodes) {
-    for (const { index, text, link } of matchBossSessionLinks(
-      node.data,
-      links,
-    ).reverse()) {
-      node.splitText(index + text.length);
-      const mention = node.splitText(index);
-      const anchor = document.createElement("a");
-      anchor.setAttribute("href", link.href);
-      anchor.setAttribute(BOSS_SESSION_LINK_ATTRIBUTE, link.sessionId);
-      anchor.textContent = mention.data;
-      mention.replaceWith(anchor);
-      changed = true;
-    }
+  for (const { index, text, link } of matchBossSessionLinks(
+    read,
+    links,
+  ).reverse()) {
+    const at = nodes.find(
+      ({ node, start }) =>
+        start <= index && index + text.length <= start + node.data.length,
+    );
+    if (!at || at.node.parentElement?.closest(NOT_PROSE)) continue;
+    // Later matches are done, so this node still starts where it did.
+    at.node.splitText(index - at.start + text.length);
+    const mention = at.node.splitText(index - at.start);
+    const anchor = document.createElement("a");
+    anchor.setAttribute("href", link.href);
+    anchor.setAttribute(BOSS_SESSION_LINK_ATTRIBUTE, link.sessionId);
+    anchor.textContent = mention.data;
+    mention.replaceWith(anchor);
+    changed = true;
   }
   return changed ? template.innerHTML : html;
 }

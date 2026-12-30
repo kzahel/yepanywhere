@@ -69,6 +69,7 @@ interface SessionControlMountDeps
   > {
   scanner: ProjectScanner;
   supervisor: Supervisor;
+  projectBosses: SessionsDeps["projectBosses"];
   sessionReadLifetime: AbortController;
   bangCommandService: BangCommandService | null;
   getSessionListSummary: ReturnType<
@@ -103,6 +104,7 @@ export function mountSessionControlRoutes(
   {
     scanner,
     supervisor,
+    projectBosses,
     sessionReadLifetime,
     bangCommandService,
     getSessionListSummary,
@@ -169,6 +171,7 @@ export function mountSessionControlRoutes(
   app.route(
     "/api",
     createSessionsRoutes({
+      projectBosses,
       providerChildRelationships,
       harnessRelationships,
       getLimitedUserGrants: getActiveLimitedGrants,

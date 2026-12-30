@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   height of its own.
 
 ### Fixed
+- A queued command that Yep Anywhere refused no longer reappears in front of a
+  later message that failed to send.
 - A message steered through the v0 API no longer arrives ahead of messages the
   same sender had already queued.
 - Two quick steers to Codex arrive in the order sent, and one sent while Codex

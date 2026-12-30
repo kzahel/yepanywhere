@@ -275,12 +275,14 @@ reported its commands; a session's first message goes out before that, so there
   - The permission mode comes from **Sessions a boss starts**. Under a sandboxed
     boss the session gets the same sandbox.
   - An unavailable provider or model is refused, and nothing is substituted. An
-    empty draft starts nothing. When a start fails, the draft stays.
-  - The session joins the roster as soon as its creation is accepted, before its
-    process has started.
+    empty draft starts nothing, nor does a command meant for the boss itself,
+    such as `/done`. When a start fails, the draft stays.
+  - The request that creates the session also names the boss's project
+    (`bossProjectId`), so the session is on the roster once its creation is
+    accepted, even if the reply is lost and before its process has started.
   - Presets are `projectBoss.presets` in the server's settings, shared by every
-    browser. A server without `project-boss-presets` (0.16.1) does not store
-    them, and there the **+** is not shown.
+    browser. A server without `project-boss-presets` (0.16.1) knows neither
+    them nor `bossProjectId`, and there the **+** is not shown.
 - **Session ids in the boss's prose are links** (graehl, 2026-12-30): eight or
   more characters found in the id of exactly one session on its roster. Other
   hashes, ids of sessions not on the roster, code blocks, and pieces of paths or

@@ -83,8 +83,6 @@ export interface ProjectBossServiceDeps {
   /** Sessions this one created through the API on this server. */
   createdSessions(sessionId: string): string[];
   describe(sessionId: string): Promise<BossSessionFacts | undefined>;
-  /** Whether this server has accepted the session's creation. */
-  creationAccepted(sessionId: string): boolean;
   /** Brings the listed conversation copies up to date, in the background. */
   refreshConversations(sessionIds: readonly string[]): void;
   /** Live state in words, or undefined while the session has no process. */
@@ -245,17 +243,10 @@ export class ProjectBossService {
 
   /** The session's facts, once it is known that its part may change. */
   private async changeable(sessionId: string): Promise<BossSessionFacts> {
-    const facts = await this.changeableIfKnown(sessionId);
-    if (!facts) throw new ProjectBossError(404, "Session not found");
-    return facts;
-  }
-
-  private async changeableIfKnown(
-    sessionId: string,
-  ): Promise<BossSessionFacts | undefined> {
     this.assertEnabled();
     const facts = await this.describe(sessionId);
     this.assertEnabled();
+    if (!facts) throw new ProjectBossError(404, "Session not found");
     if (this.deps.metadata.getMetadata(sessionId)?.isArchived)
       throw new ProjectBossError(409, "This session is archived");
     return facts;
@@ -498,13 +489,29 @@ export class ProjectBossService {
 
   /** Puts a session under a project's boss, or under its next one. */
   async addMember(sessionId: string, projectId: UrlProjectId): Promise<void> {
-    // A session can join as soon as its creation is accepted, which is before
-    // its process registers and anything else can describe it.
-    if (
-      !(await this.changeableIfKnown(sessionId)) &&
-      !this.deps.creationAccepted(sessionId)
-    )
-      throw new ProjectBossError(404, "Session not found");
+    await this.changeable(sessionId);
+    await this.join(sessionId, projectId);
+  }
+
+  /**
+   * Puts a session under a project's boss as its creation is accepted, before
+   * a process or transcript can describe it.
+   */
+  async addCreated(sessionId: string, projectId: UrlProjectId): Promise<void> {
+    if (!this.enabled || this.deps.metadata.getMetadata(sessionId)?.projectBoss)
+      return;
+    await this.join(sessionId, projectId);
+  }
+
+  /** Whether new sessions can be put under a boss now. */
+  get accepting(): boolean {
+    return this.enabled;
+  }
+
+  private async join(
+    sessionId: string,
+    projectId: UrlProjectId,
+  ): Promise<void> {
     // From here every change is made before the next request is handled.
     const { bosses, members } = this.relations();
     if ([...bosses.values()].includes(sessionId))

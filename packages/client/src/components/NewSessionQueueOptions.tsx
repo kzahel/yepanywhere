@@ -40,8 +40,7 @@ export interface ChosenNewSessionQueueTarget extends NewSessionQueueTarget {
   /** Start it under the composer's boss session, and stay on that page. */
   underBoss?: {
     options: SessionOptions;
-    /** Reports its own failures; the session has started by then. */
-    onStarted: (sessionId: string) => Promise<void>;
+    onStarted: (sessionId: string) => void;
   };
 }
 

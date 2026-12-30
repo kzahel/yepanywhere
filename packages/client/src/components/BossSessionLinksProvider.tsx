@@ -122,10 +122,9 @@ export function BossSessionLinksProvider({
           at.element.textContent ?? "",
         );
         setHovered(null);
-        requestAnimationFrame(() => {
-          controls.focus?.({ preventScroll: true });
-          controls.setSelectionRange?.(caret, caret);
-        });
+        // Now, not after a frame: the next key may come first.
+        controls.focus?.({ preventScroll: true });
+        controls.setSelectionRange?.(caret, caret);
         return true;
       },
       onPointerOver(event: ReactPointerEvent) {

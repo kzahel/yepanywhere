@@ -201,8 +201,6 @@ export function createProjectBossService(
       return children.filter((id) => parents.get(id) === sessionId);
     },
     describe,
-    creationAccepted: (sessionId) =>
-      ![undefined, "deleted"].includes(creationState(sessionId)),
     refreshConversations: (ids) => deps.conversationFiles().refreshSoon(ids),
     promptCacheExpiresAt: (id) => deps.supervisor().promptCacheExpiresAt(id),
     lastContentTime: (id) =>

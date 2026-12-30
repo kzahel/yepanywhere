@@ -2180,6 +2180,7 @@ describe("Settings Routes", () => {
         {
           presets: [
             { provider: "claude", model: "opus", thinking: "on:high", x: 1 },
+            { provider: "claude", model: "opus", thinking: "high" },
             { provider: "codex" },
             { provider: "codex" },
           ],

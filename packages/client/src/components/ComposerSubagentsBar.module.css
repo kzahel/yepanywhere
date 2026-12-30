@@ -51,6 +51,9 @@
 
   .edgeSummary .short {
     display: inline;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
@@ -63,6 +66,12 @@
     padding: 0;
     clip-path: inset(50%);
     overflow: hidden;
+  }
+}
+
+@media (width <= 360px) {
+  .shortName {
+    display: none;
   }
 }
 

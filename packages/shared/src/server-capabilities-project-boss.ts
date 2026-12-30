@@ -50,15 +50,20 @@ export const projectBossPresets = {
   introducedIn: "0.16.1",
   advertisement: { kind: "version-implied" },
   description:
-    "Store the provider, model and effort choices the boss composer's + button offers for a new session under the boss.",
+    "Store the provider, model and effort choices the boss composer's + button offers, and start a session under a boss in one request.",
   clientFallback: "Hide the + button and send no presets.",
   serverContract: {
-    routes: ["GET /api/settings", "PUT /api/settings"],
-    requestFields: ["projectBoss.presets"],
+    routes: [
+      "GET /api/settings",
+      "PUT /api/settings",
+      "POST /api/projects/:projectId/session-creations",
+    ],
+    requestFields: ["projectBoss.presets", "bossProjectId"],
     responseFields: ["projectBoss.presets"],
   },
   lifecycle: {
     kind: "permanent",
-    reason: "Older servers drop the field, so a saved preset would vanish.",
+    reason:
+      "Older servers drop the fields, so a saved preset would vanish and a session would start outside the boss's roster.",
   },
 } as const satisfies ServerCapabilityDefinition;

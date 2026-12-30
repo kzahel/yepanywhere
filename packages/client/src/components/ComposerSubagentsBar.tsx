@@ -161,7 +161,7 @@ function SubagentsDisclosure({
       </span>
       {isBoss && (
         <span className={styles.short} aria-hidden="true">
-          {t("projectBossRailShort")}{" "}
+          <span className={styles.shortName}>{t("projectBossRailShort")} </span>
           {total > 0 &&
             t("projectBossRailShortCount", {
               active: active.length,

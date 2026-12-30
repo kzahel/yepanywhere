@@ -176,6 +176,15 @@ function leftCreationView(
   return plan.canonicalCreation && !deps.ownsCreationView(creationView);
 }
 
+/** Gives back text that was never sent. */
+function returnDraft(deps: SessionComposerProjectQueueDeps, text: string) {
+  const controls = deps.draftControlsRef.current;
+  // Ends the submission that clearing the composer began. Left open, its text
+  // would join whichever draft is next restored after a failure.
+  controls?.restoreFromStorage();
+  controls?.setDraft(text);
+}
+
 /** Decides the submission, or restores the draft and says why it cannot go. */
 function beginProjectQueueSubmission(
   deps: SessionComposerProjectQueueDeps,
@@ -198,7 +207,7 @@ function beginProjectQueueSubmission(
     t,
   });
   if (command.kind === "refuse") {
-    draftControlsRef.current?.setDraft(text);
+    returnDraft(deps, text);
     showToast(command.message, "error");
     return null;
   }
@@ -247,7 +256,7 @@ function beginProjectQueueSubmission(
         })
       : { settings: {} };
   if ("refuse" in derived) {
-    draftControlsRef.current?.setDraft(text);
+    returnDraft(deps, text);
     showToast(t(derived.refuse), "error");
     return null;
   }
@@ -426,6 +435,25 @@ function settleAcceptedCreation(
   return true;
 }
 
+/**
+ * After a session under the boss was accepted. The user stays on the boss's
+ * page and may be writing the next prompt already, so only what was sent goes.
+ */
+function settleCreationUnderBoss(
+  deps: SessionComposerProjectQueueDeps,
+  submission: ProjectQueueSubmission,
+  requestId: string | undefined,
+): void {
+  const { acceptedInput, submittedFileIds } = submission;
+  acceptedInput?.confirm();
+  if (requestId !== undefined)
+    settleSessionCreation(deps.creationKey, requestId);
+  if (leftCreationView(deps, submission)) return;
+  deps.setComposerAttachments((current) =>
+    current.filter((file) => !submittedFileIds.includes(file.id)),
+  );
+}
+
 /** Starts the new session at once and opens it, unless it is for a boss. */
 async function startNewSessionNow(
   deps: SessionComposerProjectQueueDeps,
@@ -435,11 +463,12 @@ async function startNewSessionNow(
   const { currentAttachments, plan, prepared } = submission;
   if (leftCreationView(deps, submission)) return;
   const started = await requestNewSession(deps, submission);
+  const requestId = "requestId" in started ? started.requestId : undefined;
   const underBoss = submission.newSessionTarget?.underBoss;
-  // Before the page's own upkeep, which stops once the user has left it.
-  await underBoss?.onStarted(started.sessionId);
-  if (plan.canonicalCreation) {
-    const requestId = "requestId" in started ? started.requestId : undefined;
+  if (underBoss) {
+    settleCreationUnderBoss(deps, submission, requestId);
+    underBoss.onStarted(started.sessionId);
+  } else if (plan.canonicalCreation) {
     if (!settleAcceptedCreation(deps, submission, requestId)) return;
   } else deps.draftControlsRef.current?.confirmInputClear();
   revokeAttachmentPreviewUrls(currentAttachments);

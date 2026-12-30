@@ -3,7 +3,7 @@ import type {
   ProjectBossPreset,
   ProviderInfo,
 } from "@yep-anywhere/shared";
-import { displayModelId } from "@yep-anywhere/shared";
+import { canonicalThinkingOption, displayModelId } from "@yep-anywhere/shared";
 import type { TranslationFn } from "../i18n";
 import { getEffortLevelLabel } from "./effortLevels";
 import { createLocalStorageValue } from "./localStorageValue";
@@ -18,7 +18,11 @@ export const lastBossPreset = createLocalStorageValue<string>(
 );
 
 export const presetKey = ({ provider, model, thinking }: ProjectBossPreset) =>
-  JSON.stringify([provider, model ?? "", thinking ?? ""]);
+  JSON.stringify([
+    provider,
+    model ?? "",
+    thinking ? canonicalThinkingOption(thinking) : "",
+  ]);
 
 export function launchFromPreset({
   provider,
