@@ -550,6 +550,43 @@ content running in WKWebView. The release must not add the broader
 unsigned-executable-memory, executable-page-protection, or
 disable-library-validation exceptions.
 
+## Device Bridge Loopback IPC
+
+The device bridge sidecar can view and control attached devices, so its
+loopback port is a privileged endpoint. Any web page the user visits can send
+requests to loopback ports, directly or through DNS rebinding, so binding to
+`127.0.0.1` admits nobody by itself. In `--ipc` mode, on every HTTP route and
+the WebSocket upgrade, the bridge:
+
+- refuses any request with an `Origin` header, whatever its value, with 403;
+- refuses any `Host` other than `127.0.0.1` or `localhost` with the exact bound
+  port, with 403; and
+- requires `Authorization: Bearer <token>`, or answers 401.
+
+The server generates a new random 32-byte token for each bridge process and
+writes it as one line to the bridge's stdin. The token never appears in
+arguments, the environment, a URL or a log. The bridge exits before listening
+unless it is started with `--ipc-token-stdin` and reads a valid token of at
+least 32 characters.
+
+The bridge declares `"auth": true` in its stdout handshake. The server stops a
+bridge that rejects the token flag or does not declare it, and the error asks
+the user to update the binary; there is no unauthenticated fallback. Installed
+versions are read with `--version`, which opens no port. A managed bridge too
+old to have that flag is reported as needing an update.
+
+Bridge releases before 0.3.0 cannot authenticate. Downloading or updating the
+bridge refuses such a release before it stops a running bridge or writes
+anything.
+
+The server's HTTP and WebSocket requests connect directly to the bridge even
+when Node is configured to use `HTTP_PROXY`, so the token never reaches a proxy.
+
+This excludes web pages and other OS accounts. It does not exclude programs
+running as the server account, which already hold its authority. The bridge's
+standalone developer mode (no `--ipc`) is outside this contract; the server
+never uses it.
+
 ## Public Read-Only Shares
 
 Public shares are the deliberate exception to ordinary authenticated operator

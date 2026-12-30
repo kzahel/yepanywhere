@@ -10,7 +10,8 @@ import (
 )
 
 var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true }, // localhost only
+	// Defense in depth behind RequireAuth: only browsers send Origin.
+	CheckOrigin: func(r *http.Request) bool { return !hasOrigin(r) },
 }
 
 // Handler manages the WebSocket IPC connection from the Yep server.

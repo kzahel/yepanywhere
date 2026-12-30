@@ -26,6 +26,8 @@ var webFS embed.FS
 
 var bridgeVersion = "dev"
 
+var ipcTokenTimeout = 5 * time.Second
+
 func main() {
 	addr := flag.String("addr", ":8080", "HTTP listen address (standalone mode)")
 	emuAddr := flag.String("emu", "localhost:8554", "Emulator gRPC address (standalone mode)")
@@ -33,9 +35,19 @@ func main() {
 	fps := flag.Int("fps", 30, "Target frame rate for encoder rate control")
 	ipcMode := flag.Bool("ipc", false, "IPC mode: random port, stdout handshake, WebSocket protocol")
 	adbPath := flag.String("adb-path", "adb", "Path to adb binary")
+	ipcTokenStdin := flag.Bool("ipc-token-stdin", false, "Read the IPC bearer token as one line from stdin (required with -ipc)")
+	showVersion := flag.Bool("version", false, "Print the version and exit")
 	flag.Parse()
 
+	if *showVersion {
+		fmt.Println(bridgeVersion)
+		return
+	}
+
 	if *ipcMode {
+		if !*ipcTokenStdin {
+			log.Fatal("-ipc requires -ipc-token-stdin")
+		}
 		runIPC(*adbPath)
 	} else {
 		runStandalone(*addr, *emuAddr, *maxWidth, *fps)
@@ -118,10 +130,23 @@ func monitorParent() {
 	}()
 }
 
-// runIPC runs in IPC mode: picks a random port, prints handshake to stdout,
-// serves REST endpoints and WebSocket for Yep server communication.
+// runIPC runs in IPC mode: reads the bearer token from stdin, picks a random
+// port, prints handshake to stdout, serves REST endpoints and WebSocket for Yep
+// server communication. Without a valid token it exits before listening.
 func runIPC(adbPath string) {
 	monitorParent()
+
+	deadline := time.AfterFunc(ipcTokenTimeout, func() {
+		log.Fatalf("No IPC token on stdin within %s", ipcTokenTimeout)
+	})
+	token, err := ipc.ReadToken(os.Stdin)
+	if !deadline.Stop() {
+		// Timeout callback already fired and is exiting; never proceed to bind.
+		select {}
+	}
+	if err != nil {
+		log.Fatalf("Invalid IPC token on stdin: %v", err)
+	}
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -200,18 +225,16 @@ func runIPC(adbPath string) {
 	// WebSocket IPC endpoint.
 	mux.HandleFunc("/ws", handler.ServeWS)
 
-	// Print handshake to stdout (Yep server reads this).
+	// Print handshake to stdout (Yep server reads this, and refuses a bridge
+	// that does not declare auth).
 	handshake, _ := json.Marshal(map[string]interface{}{
 		"port":    port,
 		"version": bridgeVersion,
+		"auth":    true,
 	})
 	fmt.Fprintln(os.Stdout, string(handshake))
 
-	server := &http.Server{
-		Handler:     mux,
-		ReadTimeout: 30 * time.Second,
-		IdleTimeout: 120 * time.Second,
-	}
+	server := ipc.NewServer(mux, token, port)
 
 	log.Printf("IPC mode: listening on 127.0.0.1:%d", port)
 	if err := server.Serve(listener); err != nil {
