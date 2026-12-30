@@ -3,9 +3,17 @@
     "count": 1,
     "reason": "Expandable commentary timeline bullet encodes activity and expands a rich transcript body; not a standalone action chip."
   },
+  "components/BossPresetButton.tsx": {
+    "count": 1,
+    "reason": "24px control on the composer's top edge; matches the composer's collapse handle beside it rather than a labelled action."
+  },
   "components/ClearloopRemainingBadge.tsx": {
     "count": 1,
     "reason": "Live countdown/cancel affordance shares patient queue state and timing colors; countdown/watch states remain deferred from step 2."
+  },
+  "components/ComposerSubagentsBar.tsx": {
+    "count": 1,
+    "reason": "Roster disclosure on the composer's top edge combines state and live counts, and matches the composer's collapse handle beside it."
   },
   "components/ConversationActivity.tsx": {
     "count": 1,

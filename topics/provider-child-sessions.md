@@ -506,6 +506,7 @@ bar above the same composer collapse handle.
 A [project boss](project-boss.md) shows its current workers in **Boss of**
 and native children separately in **Subagents**. Creator records provide
 worker details but cannot put an archived or removed worker back on the roster.
+Collapsed, **Boss of** sits on the composer's top edge and takes no height.
 
 Active rows put approvals and questions first, then sort by newest activity.
 A v0 child counts as active while its server-owned process is generating,

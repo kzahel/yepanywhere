@@ -29,6 +29,7 @@ export const TYPOGRAPHY_SETTINGS_KEYS = [
 // Installation, host, hardware, bandwidth and local cache settings stay here.
 export const NON_PORTABLE_BROWSER_SETTINGS_KEYS = [
   UI_KEYS.projectAppAutoReload,
+  UI_KEYS.projectBossLastPreset,
   UI_KEYS.searchConcurrency,
   UI_KEYS.sessionActiveWindowTrim,
   UI_KEYS.sessionDomLinger,

@@ -1,5 +1,9 @@
 import type { UrlProjectId } from "./projectId.js";
-import type { NewSessionDefaults } from "./types.js";
+import type {
+  NewSessionDefaults,
+  ProviderName,
+  ThinkingOption,
+} from "./types.js";
 
 /**
  * One session that coordinates a project's other sessions.
@@ -67,6 +71,16 @@ export const PROJECT_BOSS_PROMPT_KEYS = [
 ] as const;
 export type ProjectBossPromptKey = (typeof PROJECT_BOSS_PROMPT_KEYS)[number];
 
+/** What the boss composer's + button can start a session under it with. */
+export interface ProjectBossPreset {
+  provider: ProviderName;
+  /** Absent uses what new sessions of this provider start with, as below. */
+  model?: string;
+  thinking?: ThinkingOption;
+}
+
+export const MAX_PROJECT_BOSS_PRESETS = 30;
+
 export interface ProjectBossSettings {
   enabled: boolean;
   /** Edited prompts; an absent key uses the default text. */
@@ -77,6 +91,8 @@ export interface ProjectBossSettings {
   launch?: NewSessionDefaults;
   /** What a session the boss starts gets where the boss names no choice. */
   workers?: NewSessionDefaults;
+  /** Oldest first; no two are the same. */
+  presets?: ProjectBossPreset[];
   /**
    * What the boss starts its messages to other sessions with, kept trimmed.
    * Absent uses the default; empty lets it write as the user.

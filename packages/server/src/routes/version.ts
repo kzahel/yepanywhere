@@ -578,6 +578,7 @@ const BASE_CAPABILITIES: string[] = [
   SERVER_CAPABILITIES.artifactFiles.name,
   SERVER_CAPABILITIES.artifactGrantCheck.name,
   SERVER_CAPABILITIES.projectBoss.name,
+  SERVER_CAPABILITIES.projectBossPresets.name,
   SERVER_CAPABILITIES.sessionRowsById.name,
   SERVER_CAPABILITIES.steerQueuedMessages.name,
   PROJECT_FILE_COMPLETION_CAPABILITY,

@@ -325,6 +325,19 @@ function newSessionOptions(
   submission: ProjectQueueSubmission,
 ) {
   const { plan, prepared } = submission;
+  const preset = submission.newSessionTarget?.underBoss?.options;
+  if (preset) {
+    const { sandboxLevel } = submission.derivedSettings;
+    return {
+      ...preset,
+      ...(prepared.thinking ? { thinking: prepared.thinking } : {}),
+      ...submission.derivedSettings,
+      // A confined session cannot run a side session for its recap.
+      ...(sandboxLevel && preset.recapMode === "side-session"
+        ? { recapMode: "off" as const }
+        : {}),
+    };
+  }
   return {
     mode: deps.permissionMode,
     model: plan.newSessionModel,
@@ -413,7 +426,7 @@ function settleAcceptedCreation(
   return true;
 }
 
-/** Starts the new session at once and opens it. */
+/** Starts the new session at once and opens it, unless it is for a boss. */
 async function startNewSessionNow(
   deps: SessionComposerProjectQueueDeps,
   submission: ProjectQueueSubmission,
@@ -422,6 +435,9 @@ async function startNewSessionNow(
   const { currentAttachments, plan, prepared } = submission;
   if (leftCreationView(deps, submission)) return;
   const started = await requestNewSession(deps, submission);
+  const underBoss = submission.newSessionTarget?.underBoss;
+  // Before the page's own upkeep, which stops once the user has left it.
+  await underBoss?.onStarted(started.sessionId);
   if (plan.canonicalCreation) {
     const requestId = "requestId" in started ? started.requestId : undefined;
     if (!settleAcceptedCreation(deps, submission, requestId)) return;
@@ -429,6 +445,7 @@ async function startNewSessionNow(
   revokeAttachmentPreviewUrls(currentAttachments);
   endCorrection();
   deps.clearQuoteAnchors();
+  if (underBoss) return;
   void deps.navigate(
     `${deps.basePath}/projects/${started.projectId}/sessions/${started.sessionId}`,
     {

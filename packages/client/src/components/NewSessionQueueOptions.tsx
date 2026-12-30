@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { SessionOptions } from "../api/sessionApiTypes";
 import { useProjects } from "../hooks/useProjects";
 import { getLaunchableProviders, useProviders } from "../hooks/useProviders";
 import { useServerSettings } from "../hooks/useServerSettings";
@@ -36,7 +37,18 @@ export interface NewSessionQueueTarget {
 export interface ChosenNewSessionQueueTarget extends NewSessionQueueTarget {
   projectName?: string;
   delivery?: "now";
+  /** Start it under the composer's boss session, and stay on that page. */
+  underBoss?: {
+    options: SessionOptions;
+    /** Reports its own failures; the session has started by then. */
+    onStarted: (sessionId: string) => Promise<void>;
+  };
 }
+
+/** Sends the composer's draft to a new session; false when it did not. */
+export type NewSessionDelivery = (
+  target: ChosenNewSessionQueueTarget,
+) => boolean;
 
 /**
  * Composer-adjacent new session options; the draft stays in its editing host.

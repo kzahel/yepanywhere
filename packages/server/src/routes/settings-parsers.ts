@@ -20,9 +20,11 @@ import {
   DEFAULT_PROJECT_BOSS_PROMPTS,
   DEFAULT_PROJECT_BOSS_SETTINGS,
   MAX_PROJECT_BOSS_MESSAGE_PREFIX_LENGTH,
+  MAX_PROJECT_BOSS_PRESETS,
   MAX_PROJECT_BOSS_PROMPT_LENGTH,
   MAX_PROJECT_BOSS_WAIT_MINUTES,
   PROJECT_BOSS_PROMPT_KEYS,
+  type ProjectBossPreset,
   type ProjectBossSettings,
   PROMPT_CACHE_KEEPALIVE_MODES,
   PROMPT_SUGGESTION_MODES,
@@ -37,6 +39,7 @@ import {
   type SpeechSmartTurnClientDefault,
   type ThinkingMode,
   type ToolbarControlPresence,
+  isThinkingOption,
   normalizeHostIdentityIcon,
   asRecord,
 } from "@yep-anywhere/shared";
@@ -406,6 +409,30 @@ export function parseHostIdentity(
  * - `undefined` when the setting should be cleared
  * - an object when valid defaults should be saved
  */
+function parseProjectBossPresets(raw: unknown): ProjectBossPreset[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_PROJECT_BOSS_PRESETS) return null;
+  const presets = new Map<string, ProjectBossPreset>();
+  for (const value of raw) {
+    const input = asRecord(value);
+    const provider = input?.provider as ProviderName;
+    const model = parseOptionalString(input?.model, 256);
+    const thinking = input?.thinking ?? undefined;
+    if (
+      !ALL_PROVIDERS.includes(provider) ||
+      model === null ||
+      (thinking !== undefined && !isThinkingOption(thinking))
+    )
+      return null;
+    const preset = {
+      provider,
+      ...(model ? { model } : {}),
+      ...(thinking ? { thinking } : {}),
+    };
+    presets.set(JSON.stringify(preset), preset);
+  }
+  return [...presets.values()];
+}
+
 /** Undefined clears the setting; null means the value is invalid. */
 /**
  * A write names only what it changes, so saves of different choices that
@@ -455,6 +482,10 @@ export function parseProjectBossSettings(
     if (choices === null) return null;
     if (choices) parsed[key] = choices;
   }
+
+  const presets = parseProjectBossPresets(input.presets ?? []);
+  if (!presets) return null;
+  if (presets.length) parsed.presets = presets;
 
   const prefix = input.messagePrefix ?? DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX;
   if (

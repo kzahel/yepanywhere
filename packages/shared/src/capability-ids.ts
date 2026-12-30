@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  projectBossPresets: {
+    id: 186,
+    direction: "server",
+    name: "project-boss-presets",
+    introducedIn: "0.16.1",
+  },
   steerQueuedMessages: {
     id: 185,
     direction: "server",

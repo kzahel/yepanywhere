@@ -261,6 +261,33 @@ reported its commands; a session's first message goes out before that, so there
   A row says **Pending** ahead of the session's own status until the boss has
   read about it. The roster reports that as `members[].pending`; an older server
   omits it and the row shows only the status.
+  Collapsed, the rail takes no height: **Boss of** and its counts sit on the
+  composer's top edge, left of the control that collapses the composer
+  (graehl, 2026-12-30). On a narrow screen it reads **Boss** with active over
+  total. Expanded, the list opens in the page above the composer. The **×**
+  that hides Done workers is beside the **Done** group in the list.
+- **+ beside Boss of** starts a session under the boss, in the boss's project,
+  with the composer's draft and attachments as its first message (graehl,
+  2026-12-30). Its menu lists saved presets, named only by their provider, model
+  and effort; **…** defines or removes one. A right-click uses the last preset
+  chosen in this browser. The boss stays open, and a notice links to the new
+  session.
+  - The permission mode comes from **Sessions a boss starts**. Under a sandboxed
+    boss the session gets the same sandbox.
+  - An unavailable provider or model is refused, and nothing is substituted. An
+    empty draft starts nothing. When a start fails, the draft stays.
+  - The session joins the roster as soon as its creation is accepted, before its
+    process has started.
+  - Presets are `projectBoss.presets` in the server's settings, shared by every
+    browser. A server without `project-boss-presets` (0.16.1) does not store
+    them, and there the **+** is not shown.
+- **Session ids in the boss's prose are links** (graehl, 2026-12-30): eight or
+  more characters found in the id of exactly one session on its roster. Other
+  hashes, ids of sessions not on the roster, code blocks, and pieces of paths or
+  addresses stay text. Hovering shows the sidebar's session card. A click opens
+  the session, and a middle click opens it in a new tab. A right-click puts the
+  reference at the composer's caret, with a space where it would touch other
+  text; Shift+right-click and a long press keep the browser's menu.
 - **Asking the boss.** The boss can put a session under itself or let it go
   (`ya-v0 adopt`, `ya-v0 release`), and the rail, folder and header show it as
   they do the user's own change (graehl, 2026-12-25). Its prompt says to do this
@@ -311,4 +338,6 @@ reported its commands; a session's first message goes out before that, so there
   /api/sessions/:sessionId/project-boss`; the `project-boss` capability. The
   client asks nothing of a server without it.
 - Client: `useProjectBosses` is the one roster query; `useProjectBossActions`
-  makes the changes.
+  makes the changes. `BossPresetButton` sends through the composer's own
+  delivery. `lib/bossSessionLinks.ts` finds ids, and `BossSessionLinksProvider`
+  handles the links, for sessions that are bosses only.

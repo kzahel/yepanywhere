@@ -28,7 +28,10 @@ const TIDY = "Tidy the changelog";
 const desktop = { width: 1200, height: 600 };
 const phone = { width: 375, height: 812 };
 
-/** A model endpoint that answers every request and keeps what it was sent. */
+/**
+ * A model endpoint that keeps what it was sent and answers every request with
+ * the REPLY[…] its last message asks for, or a word.
+ */
 async function startModel() {
   const requests: string[] = [];
   const server = createServer(async (req, res) => {
@@ -40,6 +43,8 @@ async function startModel() {
       return;
     }
     requests.push(body);
+    const asked = JSON.stringify(JSON.parse(body).messages?.at(-1) ?? "");
+    const reply = /REPLY\[(.*?)\]/.exec(asked)?.[1] ?? "On it.";
     res.setHeader("Content-Type", "text/event-stream");
     const event = (type: string, fields: Record<string, unknown>) =>
       res.write(
@@ -63,7 +68,7 @@ async function startModel() {
     });
     event("content_block_delta", {
       index: 0,
-      delta: { type: "text_delta", text: "On it." },
+      delta: { type: "text_delta", text: reply },
     });
     event("content_block_stop", { index: 0 });
     event("message_delta", {
@@ -610,6 +615,92 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     await page.keyboard.press("Escape");
 
     await page.goto(sessionUrl(bossId));
+    // Collapsed, the roster takes no height of its own above the composer.
+    await expect(rail).toBeVisible();
+    const strip = page.locator("[data-on-edge]");
+    expect((await strip.boundingBox())!.height).toBe(0);
+    await capture(page, "rail");
+
+    // The boss's prose links ids of its sessions, not of others or commits.
+    const queryRef = ids[QUERY]!.slice(0, 8);
+    const notesRef = ids[NOTES]!.slice(0, 8);
+    await composer.pressSequentially(
+      `REPLY[${queryRef} is merged (c4bac05a5). ${notesRef}: started.]`,
+    );
+    await page.keyboard.press("Enter");
+    const mentions = page.locator("a[data-boss-session-link]");
+    await expect(mentions).toHaveText([queryRef]);
+    await mentions.first().hover();
+    const card = page.locator("[data-session-hovercard-id]");
+    await expect(card).toContainText(QUERY);
+    await capture(page, "mention", () => mentions.first().hover());
+    await composer.pressSequentially("Ask about it");
+    for (let i = 0; i < " about it".length; i++)
+      await page.keyboard.press("ArrowLeft");
+    await mentions.first().click({ button: "right" });
+    await expect(composer).toHaveValue(`Ask ${queryRef} about it`);
+    await expect(composer).toBeFocused();
+    await page.keyboard.type(" first");
+    await expect(composer).toHaveValue(`Ask ${queryRef} first about it`);
+    const apart = page.context().waitForEvent("page");
+    await mentions.first().click({ button: "middle" });
+    const visited = await apart;
+    await visited.waitForURL(new RegExp(`/sessions/${ids[QUERY]}$`));
+    await visited.close();
+    await mentions.first().click();
+    await page.waitForURL(new RegExp(`/sessions/${ids[QUERY]}$`));
+    await page.goBack();
+    await page.waitForURL(new RegExp(`/sessions/${bossId}$`));
+
+    // The + starts a session under this boss with the draft as its prompt.
+    const add = page.locator("[data-boss-preset-button]");
+    const start = async (text: string, how: () => Promise<void>) => {
+      await composer.fill("");
+      await composer.pressSequentially(text);
+      await how();
+      await expect(composer).toHaveValue("");
+      await expect
+        .poll(async () => {
+          const { members } = await request("GET", "/project-bosses");
+          return members.map(({ title }: { title?: string }) => title);
+        })
+        .toContain(text);
+      expect(page.url()).toBe(sessionUrl(bossId));
+    };
+    await start("Check the changelog links", async () => {
+      await add.click();
+      await page.getByRole("menuitem", { name: "New preset…" }).click();
+      const define = page.getByRole("dialog", { name: "New preset…" });
+      await define
+        .getByLabel("Model", { exact: true })
+        .selectOption({ value: "haiku" });
+      await capture(page, "preset-dialog");
+      await define.getByRole("button", { name: "Save and start" }).click();
+    });
+    await add.click();
+    await expect(page.getByRole("menuitem")).toHaveCount(2);
+    await capture(page, "preset-menu");
+    await page.keyboard.press("Escape");
+    await start("Check the changelog dates", () =>
+      add.click({ button: "right" }),
+    );
+    await expect
+      .poll(
+        () =>
+          new Set(
+            model.requests.flatMap((body) =>
+              /"model":"[^"]*haiku/.test(body)
+                ? (body.match(/Check the changelog (links|dates)/g) ?? [])
+                : [],
+            ),
+          ).size,
+      )
+      .toBe(2);
+    await add.click({ button: "right" });
+    await expect(
+      page.getByText("Write the new session's first prompt"),
+    ).toBeVisible();
+
     await page
       .locator("header")
       .getByRole("button", { name: "Session options" })

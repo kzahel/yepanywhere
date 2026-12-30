@@ -626,6 +626,13 @@ describe("Project Queue decisions", () => {
       keepsProvider: false,
       newSessionModel: undefined,
     });
+    // A boss's preset is complete: nothing of the boss's own model applies.
+    expect(
+      plan({
+        sessionModel: "session-model",
+        newSessionTarget: { provider: "claude", underBoss: {} },
+      }),
+    ).toMatchObject({ keepsProvider: false, newSessionModel: undefined });
     expect(
       plan({
         targetType: "existing-session",

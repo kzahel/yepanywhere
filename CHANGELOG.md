@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Start a session from its boss:** the **+** beside **Boss of** starts a session
+  under the boss with the message box's text as its first prompt. Pick a saved
+  provider, model and effort, or **…** to define one; right-click repeats the last.
+- **Session ids in a boss's messages are links** to the sessions under it. Hover
+  for the session card, click to open, right-click to put the id in the message
+  box.
 - **Reach a working session through `ya-v0`:** `send --steer-after SECONDS` gives
   a queued message to a turn that is still running by then, and
   `send --delivery steer` does so at once. `roster`, `sessions` and
@@ -20,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Message Delivery settings. By default it takes regular ones when Batch Window is
   above 0. Each arrives as its own message; turn on **Combine Steered
   Messages** there to join them into one.
+
+### Changed
+- The collapsed **Boss of** bar sits on the message box's top edge and takes no
+  height of its own.
 
 ### Fixed
 - A message steered through the v0 API no longer arrives ahead of messages the

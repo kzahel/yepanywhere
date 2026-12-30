@@ -35,6 +35,8 @@ let limited: string;
 let received: Array<{ sessionId: string; text: string }>;
 /** Holds a turn open while set. */
 let turnGate: Promise<void> | undefined;
+/** Holds a session's process back from starting while set. */
+let startGate: Promise<void> | undefined;
 
 beforeEach(async () => {
   testDir = join(await realpath(tmpdir()), `project-boss-app-${randomUUID()}`);
@@ -45,6 +47,7 @@ beforeEach(async () => {
   projectId = toUrlProjectId(projectPath);
   received = [];
   turnGate = undefined;
+  startGate = undefined;
 
   authService = new AuthService({ dataDir, cookieSecret: "project-boss" });
   await authService.initialize();
@@ -70,6 +73,7 @@ beforeEach(async () => {
   instance = createApp({
     provider: controlledProvider({
       async startSession(options) {
+        await startGate;
         const queue = new MessageQueue();
         const sessionId =
           options.resumeSessionId ?? options.newSessionId ?? randomUUID();
@@ -126,7 +130,7 @@ function send(cookie: string, method: string, path: string, body?: unknown) {
   });
 }
 
-async function start(message: string): Promise<string> {
+async function accept(message: string): Promise<string> {
   const response = await send(
     superuser,
     "POST",
@@ -140,11 +144,15 @@ async function start(message: string): Promise<string> {
   );
   const raw = await response.text();
   expect(response.status, raw).toBe(202);
-  const body = JSON.parse(raw) as { sessionId: string };
+  return (JSON.parse(raw) as { sessionId: string }).sessionId;
+}
+
+async function start(message: string): Promise<string> {
+  const sessionId = await accept(message);
   await vi.waitFor(() =>
-    expect(received.some((r) => r.sessionId === body.sessionId)).toBe(true),
+    expect(received.some((r) => r.sessionId === sessionId)).toBe(true),
   );
-  return body.sessionId;
+  return sessionId;
 }
 
 const turnOff = () =>
@@ -198,6 +206,40 @@ it("starts a running session as boss from its menu, and ends it", async () => {
   expect((await send(superuser, "PUT", path, { role: "chief" })).status).toBe(
     400,
   );
+});
+
+it("takes in a session whose process has not started yet", async () => {
+  const boss = await start("hello");
+  await send(superuser, "PUT", `/sessions/${boss}/project-boss`, {
+    role: "boss",
+  });
+  let open = () => {};
+  startGate = new Promise((resolve) => {
+    open = resolve;
+  });
+  const worker = await accept("Check the notes");
+  const joined = await send(
+    superuser,
+    "PUT",
+    `/sessions/${worker}/project-boss`,
+    { role: "member", projectId },
+  );
+  expect(joined.status).toBe(200);
+  expect(((await joined.json()) as ProjectBossRoster).members).toMatchObject([
+    { sessionId: worker, projectId },
+  ]);
+  open();
+  await vi.waitFor(() =>
+    expect(received.some((r) => r.sessionId === worker)).toBe(true),
+  );
+  expect(
+    (
+      await send(superuser, "PUT", `/sessions/${randomUUID()}/project-boss`, {
+        role: "member",
+        projectId,
+      })
+    ).ok,
+  ).toBe(false);
 });
 
 it("is refused to limited users, and while turned off", async () => {

@@ -59,6 +59,7 @@ export const UI_KEYS = {
   transcriptMarginNavigation: "yep-anywhere-transcript-margin-navigation",
   escapeInterruptDisabled: "yep-anywhere-escape-interrupt-disabled",
   composerPromptRail: "yep-anywhere-composer-prompt-rail",
+  projectBossLastPreset: "yep-anywhere-project-boss-last-preset",
   bossBannerHidden: "yep-anywhere-boss-banner-hidden",
   commitReadWatermarks: "yep-anywhere-commit-read-watermarks",
   sourceControlCleanLanding: "yep-anywhere-source-control-clean-landing",

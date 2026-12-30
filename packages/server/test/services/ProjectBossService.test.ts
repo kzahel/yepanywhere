@@ -73,6 +73,7 @@ function connect(): ProjectBossService {
             transcript: `/native/${id}.jsonl`,
             conversation: `/data/${id}.md`,
           },
+    creationAccepted: () => false,
     refreshConversations: (ids) => refreshed.push(...ids),
     liveState: (id) =>
       id === "live" ? "working" : id === "boss" ? bossState : undefined,

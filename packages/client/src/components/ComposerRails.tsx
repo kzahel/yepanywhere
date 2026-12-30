@@ -1,17 +1,19 @@
 import type { ProviderChildSessionSummary } from "@yep-anywhere/shared";
-import { useMemo } from "react";
+import { type RefObject, useMemo } from "react";
 import {
   type SessionSubagentsOptions,
   useSessionSubagents,
 } from "../hooks/useSessionSubagents";
 import { useProjectBosses } from "../hooks/useProjectBosses";
 import { useStartedSessionsRail } from "../hooks/useStartedSessionsRail";
+import { BossPresetButton } from "./BossPresetButton";
 import {
   ComposerProviderPhaseBar,
   type ComposerProviderPhaseBarProps,
 } from "./ComposerProviderPhaseBar";
 import styles from "./ComposerRails.module.css";
 import { ComposerSubagentsBar } from "./ComposerSubagentsBar";
+import type { NewSessionDelivery } from "./NewSessionQueueOptions";
 import { ProjectBossAddSessions } from "./ProjectBossAddSessions";
 
 interface ComposerRailsProps
@@ -30,6 +32,8 @@ interface ComposerRailsProps
     > {
   /** The loaded session; the subagents rail waits for it. */
   session: { providerChildren?: ProviderChildSessionSummary[] } | null;
+  /** Sends the composer's draft to a new session; absent while it cannot. */
+  newSessionDeliveryRef?: RefObject<NewSessionDelivery | null>;
 }
 
 /**
@@ -97,6 +101,14 @@ function SessionRails(props: ComposerRailsProps) {
         groups={groups}
         isBoss={isBoss}
         startedSessions={startedSessions}
+        edgeStart={
+          isBoss && props.newSessionDeliveryRef ? (
+            <BossPresetButton
+              projectId={projectId}
+              deliveryRef={props.newSessionDeliveryRef}
+            />
+          ) : undefined
+        }
         footer={
           isBoss ? (
             <ProjectBossAddSessions

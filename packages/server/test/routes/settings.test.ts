@@ -2176,6 +2176,25 @@ describe("Settings Routes", () => {
       // Only what changes is named; the rest keeps its value or default.
       [{ prompts: {} }, { enabled: true }],
       [{ enabled: false }, { enabled: false }],
+      [
+        {
+          presets: [
+            { provider: "claude", model: "opus", thinking: "on:high", x: 1 },
+            { provider: "codex" },
+            { provider: "codex" },
+          ],
+        },
+        {
+          enabled: true,
+          presets: [
+            { provider: "claude", model: "opus", thinking: "on:high" },
+            { provider: "codex" },
+          ],
+        },
+      ],
+      [{ presets: [] }, { enabled: true }],
+      [{ presets: [{ provider: "nobody" }] }, null],
+      [{ presets: [{ provider: "claude", thinking: "on:huge" }] }, null],
       [{ enabled: "yes" }, null],
       [{ enabled: true, prompts: { start: 5 } }, null],
       [{ enabled: true, launch: { sandboxLevel: "home-write" } }, null],

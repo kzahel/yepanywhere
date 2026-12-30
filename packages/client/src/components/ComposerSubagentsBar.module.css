@@ -28,6 +28,44 @@
   font-size: var(--font-size-sm);
 }
 
+.edgeSummary {
+  padding: 0 var(--space-2);
+}
+
+.edgeSummary:not(.quiet) {
+  color: var(--text-secondary);
+}
+
+.short {
+  display: none;
+}
+
+.wide {
+  display: contents;
+}
+
+@media (width <= 600px) {
+  .edgeSummary {
+    padding: 0 var(--space-1);
+  }
+
+  .edgeSummary .short {
+    display: inline;
+    white-space: nowrap;
+  }
+
+  .edgeSummary .wide {
+    /* Still read out: only the short form is hidden from that. */
+    display: block;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+}
+
 .quiet,
 .chevron,
 .finishedToggle {
@@ -71,6 +109,10 @@
 
 .summaryBadge {
   max-width: 52ch;
+}
+
+.chevron[data-up] {
+  transform: rotate(-90deg);
 }
 
 .chevron[data-expanded] {

@@ -11,6 +11,7 @@ import { useComposerHistoryScope } from "../hooks/useComposerHistoryScope";
 import { useComposerVoiceRef } from "../hooks/useComposerVoiceRef";
 import {
   type ChosenNewSessionQueueTarget,
+  type NewSessionDelivery,
   type NewSessionQueueTarget,
   NewSessionQueueOptions,
 } from "./NewSessionQueueOptions";
@@ -28,6 +29,7 @@ import {
   type ChangeEvent,
   type ClipboardEvent,
   type KeyboardEvent,
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -185,6 +187,8 @@ interface Props {
    * project, provider or model by right-click or long-press.
    */
   projectQueueNewSessionTarget?: NewSessionQueueTarget;
+  /** Lets a control outside the box send its draft to a new session. */
+  newSessionDeliveryRef?: RefObject<NewSessionDelivery | null>;
   disabled?: boolean;
   placeholder?: string;
   mode?: PermissionMode;
@@ -364,6 +368,7 @@ export function MessageInput({
   onProjectQueue,
   onProjectQueueNewSession,
   projectQueueNewSessionTarget,
+  newSessionDeliveryRef,
   disabled,
   placeholder,
   mode = "default",
@@ -735,6 +740,17 @@ export function MessageInput({
     voiceButtonRef,
   });
   const { deliver, pendingSpeechDeliveryRef } = delivery;
+  useEffect(() => {
+    if (!newSessionDeliveryRef) return;
+    newSessionDeliveryRef.current = (newSessionTarget) =>
+      deliver(
+        { kind: "project-queue", newSession: true, newSessionTarget },
+        { focusAfterSubmit: !hasCoarsePointer() },
+      );
+    return () => {
+      newSessionDeliveryRef.current = null;
+    };
+  }, [deliver, newSessionDeliveryRef]);
 
   const handleBtwClick = useCallback(() => {
     if (disabled || !onBtwShortcut) return;

@@ -2,7 +2,7 @@ import {
   type ConversationFiles,
   hasConversationFile,
 } from "../conversation/conversation-files.js";
-import type { UrlProjectId } from "@yep-anywhere/shared";
+import { isYaSessionId, type UrlProjectId } from "@yep-anywhere/shared";
 import { SUPERUSER } from "../auth/principal.js";
 import type { ApiBackingStore } from "../core-api/backing-store.js";
 import type { ApiSession } from "../core-api/contracts.js";
@@ -96,6 +96,11 @@ export function sessionBossSources(
 export function createProjectBossService(
   deps: ProjectBossRuntimeDeps,
 ): ProjectBossService {
+  const creationState = (sessionId: string) =>
+    isYaSessionId(sessionId)
+      ? deps.metadata.creations?.statusForSession(sessionId)?.state
+      : undefined;
+
   const describe = async (
     sessionId: string,
   ): Promise<BossSessionFacts | undefined> => {
@@ -122,7 +127,15 @@ export function createProjectBossService(
           : undefined,
       };
     } catch (error) {
-      if (error instanceof CoreApiError && error.status === 404)
+      if (
+        error instanceof CoreApiError &&
+        // Nothing lists a session before its process starts. Until every
+        // saved session is read, the API answers that it cannot tell.
+        (error.status === 404 ||
+          ["saved", "queued", "dispatching"].includes(
+            creationState(sessionId) ?? "",
+          ))
+      )
         return undefined;
       throw error;
     }
@@ -188,6 +201,8 @@ export function createProjectBossService(
       return children.filter((id) => parents.get(id) === sessionId);
     },
     describe,
+    creationAccepted: (sessionId) =>
+      ![undefined, "deleted"].includes(creationState(sessionId)),
     refreshConversations: (ids) => deps.conversationFiles().refreshSoon(ids),
     promptCacheExpiresAt: (id) => deps.supervisor().promptCacheExpiresAt(id),
     lastContentTime: (id) =>

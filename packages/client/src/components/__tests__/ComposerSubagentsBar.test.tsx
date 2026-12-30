@@ -265,13 +265,15 @@ describe("ComposerSubagentsBar", () => {
       </MemoryRouter>
     );
     const first = render(rail("2026-12-18T12:00:00Z"));
+    fireEvent.click(screen.getByRole("button", { name: "Boss of 1 done" }));
     fireEvent.click(screen.getByRole("button", { name: "Clear done" }));
-    fireEvent.click(
+    expect(
       screen.getByRole("button", { name: "Boss of done workers hidden" }),
-    );
+    ).toBeTruthy();
     expect(screen.getByText("Add session")).toBeTruthy();
     first.unmount();
     render(rail("2026-12-18T12:03:00Z"));
+    fireEvent.click(screen.getByRole("button", { name: "Boss of 1 done" }));
     expect(screen.getByRole("button", { name: "Clear done" })).toBeTruthy();
   });
   it("clears the entire Done section without releasing or hiding active and idle members", () => {

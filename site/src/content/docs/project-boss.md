@@ -12,13 +12,22 @@ while keeping each worker's conversation open for direct follow-up.
 
 1. In the session that will coordinate the work, open the session menu and
    choose **Make project boss**. You can also start a session with `/boss`.
-2. Expand **Boss of** above the composer and choose **Add session…**.
+2. Expand **Boss of** on the composer's top edge and choose **Add session…**.
    Select the sessions to coordinate. **Pending** means the boss hasn't
    read about that worker yet.
 3. Ask the boss to summarize progress or give a worker its next task.
    Sessions the boss creates on this server join its roster automatically.
    Starting and messaging sessions requires [Agent API access](/docs/multi-server-and-agent-api).
    Making a session boss grants no additional permissions.
+
+## Start a session under the boss
+
+Write the new session's first prompt in the boss's composer, then select **+**
+beside **Boss of** and pick a provider, model and effort. The session starts in
+the boss's project and joins its roster, and the boss stays open.
+
+Choose **…** in that menu to define a preset. Right-click **+** to use the last
+one again.
 
 ## Use one boss for all your projects
 
@@ -62,7 +71,7 @@ Sending a new prompt
 yourself or through the boss reopens the session. Simply viewing it leaves
 it in Done.
 
-Select **×** beside **Boss of** to hide the current Done workers in this
+Select **×** beside **Done** to hide the current Done workers in this
 browser. They stay on the roster and reappear when they resume. Active
 and idle workers stay visible.
 
@@ -73,6 +82,10 @@ the banner back.
 
 **Detach from boss** leaves the worker running independently.
 **Stop being boss** ends coordination for the project.
+
+When the boss mentions one of its sessions by id, such as `d67e1bc5`, the id is a
+link. Hover over it for a summary, click it to open the session, or right-click
+it to put the id in the composer.
 
 ## Control when the boss gets updates
 

@@ -1,5 +1,5 @@
 import chromeSessionComposerFooterStyles from "./SessionComposerFooter.module.css";
-import { type ComponentProps, lazy, Suspense } from "react";
+import { type ComponentProps, lazy, Suspense, useRef } from "react";
 import { loadMessageInputModule } from "../lib/sessionRouteModules";
 import { SessionRouteModuleFallback } from "./SessionRouteModuleFallback";
 import { type TranslationFn, useI18n } from "../i18n";
@@ -54,6 +54,7 @@ import type { MessageSubmissionMetadata } from "../types/messageSubmission";
 import type { FullPaneComposerControls, UploadProgress } from "./MessageInput";
 import type {
   ChosenNewSessionQueueTarget,
+  NewSessionDelivery,
   NewSessionQueueTarget,
 } from "./NewSessionQueueOptions";
 import type { VoiceInputButtonRef } from "./VoiceInputButton";
@@ -582,11 +583,13 @@ function composerForkSummary(
 /** The composer itself, sending to the session or to a focused aside. */
 function FooterMessageInput(
   props: SessionComposerFooterProps & {
+    newSessionDeliveryRef: RefObject<NewSessionDelivery | null>;
     selectionReply: SelectionReply;
     showHardwareKeyNotice: boolean;
   },
 ) {
   const {
+    newSessionDeliveryRef,
     selectionReply,
     showHardwareKeyNotice,
     activityAt,
@@ -680,6 +683,7 @@ function FooterMessageInput(
           : undefined
       }
       projectQueueNewSessionTarget={projectQueueNewSessionTarget}
+      newSessionDeliveryRef={newSessionDeliveryRef}
       primaryActionKind={mainComposerForAside ? "send" : primaryComposerAction}
       disabled={isSessionCreationPending(session?.creation)}
       placeholder={composerPlaceholder(props, selectionReply, t)}
@@ -826,6 +830,7 @@ export function SessionComposerFooter(props: SessionComposerFooterProps) {
     transferBtwTurnToMotherComposer,
   } = props;
   const { t } = useI18n();
+  const newSessionDeliveryRef = useRef<NewSessionDelivery | null>(null);
   const selectionReply = useMobileComposerReply(
     !mainComposerForAside && !forkSummaryDraft,
   );
@@ -940,6 +945,9 @@ export function SessionComposerFooter(props: SessionComposerFooterProps) {
           basePath={basePath}
           canStopOwnedProcess={canStopOwnedProcess}
           hidden={Boolean(pendingInputRequest)}
+          newSessionDeliveryRef={
+            mainComposerForAside ? undefined : newSessionDeliveryRef
+          }
           processId={childProcessId(status)}
           processState={processState}
           projectId={projectId}
@@ -955,6 +963,7 @@ export function SessionComposerFooter(props: SessionComposerFooterProps) {
             {...props}
             selectionReply={selectionReply}
             showHardwareKeyNotice={Boolean(showHardwareKeyNotice)}
+            newSessionDeliveryRef={newSessionDeliveryRef}
           />
         )}
       </div>

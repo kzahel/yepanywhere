@@ -11,29 +11,20 @@ import {
   type ProjectBossPromptKey,
   type ProjectBossSettings as BossSettings,
   type ProviderName,
-  type ProviderSessionDefaults,
   SERVER_CAPABILITIES,
   serverHasCapability,
-  type ThinkingOption,
 } from "@yep-anywhere/shared";
 import { type ReactNode, useId, useState } from "react";
+import { LaunchModelFields } from "../../components/LaunchModelFields";
 import { Banner } from "../../components/ui/Banner";
 import { Button } from "../../components/ui/Button";
 import { CommittedRangeInput } from "../../components/ui/CommittedRangeInput";
 import { Field, Select, Textarea, TextInput } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
-import { getAvailableProviders, useProviders } from "../../hooks/useProviders";
+import { useProviders } from "../../hooks/useProviders";
 import { useServerSettings } from "../../hooks/useServerSettings";
 import { useVersion } from "../../hooks/useVersion";
 import { useI18n } from "../../i18n";
-import {
-  getEffortLevelOptions,
-  getThinkingModeOptions,
-} from "../../lib/effortLevels";
-import {
-  parseThinkingOption,
-  toThinkingOption,
-} from "../../lib/newSessionOptions";
 import { getPermissionModeOptions } from "../../lib/permissionModes";
 import styles from "./ProjectBossSettings.module.css";
 import rowsStyles from "./SettingsRows.module.css";
@@ -266,32 +257,10 @@ function LaunchChoices({
   const { t } = useI18n();
   const { providers } = useProviders();
   const provider = providers.find(({ name }) => name === launch?.provider);
-  const own: ProviderSessionDefaults =
-    (launch?.provider && launch.providers?.[launch.provider]) || {};
-  const models = provider?.models ?? [];
-  const model = models.find(({ id }) => id === own.model);
-  const effortOptions = getEffortLevelOptions({
-    provider,
-    model,
-    translate: t,
-  });
-  const thinkingModes = getThinkingModeOptions({
-    provider,
-    model,
-    effortOptions,
-  });
-  const choose = (choices: ProviderSessionDefaults) => {
-    if (!launch?.provider) return;
-    onChange({
-      ...launch,
-      providers: { [launch.provider]: { ...own, ...choices } },
-    });
-  };
+  const ownModel =
+    launch?.provider && launch.providers?.[launch.provider]?.model;
+  const model = provider?.models?.find(({ id }) => id === ownModel);
   const usual = <option value="">{t("projectBossLaunchUsual")}</option>;
-  const available = getAvailableProviders(providers);
-  const thinking = own.thinkingMode
-    ? toThinkingOption(own.thinkingMode, own.effortLevel ?? "high")
-    : "";
   return (
     <SettingsItem
       shared
@@ -306,113 +275,28 @@ function LaunchChoices({
         <p>{description}</p>
       </div>
       <div className={styles.choices}>
-        <Field label={t("projectBossLaunchProvider")}>
-          <Select
-            value={launch?.provider ?? ""}
-            onChange={({ target }) =>
-              onChange(
-                target.value
-                  ? {
-                      provider: target.value as ProviderName,
-                      permissionMode: launch?.permissionMode,
-                    }
-                  : undefined,
-              )
-            }
-          >
-            <option value="">{none}</option>
-            {available.map(({ name, displayName }) => (
-              <option key={name} value={name}>
-                {displayName}
-              </option>
-            ))}
-            {launch?.provider &&
-              !available.some(({ name }) => name === launch.provider) && (
-                <option value={launch.provider}>{launch.provider}</option>
-              )}
-          </Select>
-        </Field>
-        {launch?.provider && (
-          <>
-            <Field label={t("projectBossLaunchModel")}>
-              <Select
-                value={own.model ?? ""}
-                // Effort levels differ between models.
-                onChange={({ target }) =>
-                  choose({
-                    model: target.value || undefined,
-                    thinkingMode: undefined,
-                    effortLevel: undefined,
-                  })
-                }
-              >
-                {usual}
-                {models.map(({ id, name }) => (
-                  <option key={id} value={id}>
-                    {name}
+        <LaunchModelFields launch={launch} none={none} onChange={onChange} />
+        {launch?.provider && provider?.supportsPermissionMode !== false && (
+          <Field label={t("projectBossLaunchPermissions")}>
+            <Select
+              value={launch.permissionMode ?? ""}
+              onChange={({ target }) =>
+                onChange({
+                  ...launch,
+                  permissionMode: (target.value as PermissionMode) || undefined,
+                })
+              }
+            >
+              {usual}
+              {getPermissionModeOptions({ model: model ?? null })
+                .filter((mode) => !omitMode?.(launch.provider!, mode))
+                .map((mode) => (
+                  <option key={mode} value={mode}>
+                    {t(MODE_LABELS[mode])}
                   </option>
                 ))}
-                {own.model && !model && (
-                  <option value={own.model}>{own.model}</option>
-                )}
-              </Select>
-            </Field>
-            <Field label={t("projectBossLaunchThinking")}>
-              <Select
-                value={thinking}
-                onChange={({ target }) => {
-                  const next = target.value
-                    ? parseThinkingOption(target.value as ThinkingOption)
-                    : undefined;
-                  choose({
-                    thinkingMode: next?.mode,
-                    effortLevel: next?.mode === "on" ? next.effort : undefined,
-                  });
-                }}
-              >
-                {usual}
-                {thinkingModes.includes("off") && (
-                  <option value="off">
-                    {t("modelSettingsThinkingOffLabel")}
-                  </option>
-                )}
-                {thinkingModes.includes("auto") && (
-                  <option value="auto">
-                    {t("modelSettingsThinkingAutoLabel")}
-                  </option>
-                )}
-                {thinkingModes.includes("on") &&
-                  effortOptions.map(({ value, label }) => (
-                    <option key={value} value={toThinkingOption("on", value)}>
-                      {label}
-                    </option>
-                  ))}
-              </Select>
-            </Field>
-            {provider?.supportsPermissionMode !== false && (
-              <Field label={t("projectBossLaunchPermissions")}>
-                <Select
-                  value={launch.permissionMode ?? ""}
-                  onChange={({ target }) =>
-                    onChange({
-                      ...launch,
-                      permissionMode:
-                        (target.value as PermissionMode) || undefined,
-                    })
-                  }
-                >
-                  {usual}
-                  {getPermissionModeOptions({ model: model ?? null })
-                    .filter((mode) => !omitMode?.(launch.provider!, mode))
-                    .map((mode) => (
-                      <option key={mode} value={mode}>
-                        {t(MODE_LABELS[mode])}
-                      </option>
-                    ))}
-                </Select>
-              </Field>
-            )}
-          </>
+            </Select>
+          </Field>
         )}
       </div>
     </SettingsItem>

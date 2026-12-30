@@ -21,6 +21,7 @@ import {
   subagentHeaderCounts,
 } from "../lib/sessionSubagentGroups";
 import { getProvider } from "../providers/registry";
+import edgeStyles from "./ComposerEdge.module.css";
 import styles from "./ComposerSubagentsBar.module.css";
 import { ProviderBadge } from "./ProviderBadge";
 import {
@@ -42,6 +43,8 @@ interface SubagentsBarProps {
   startedSessions?: boolean;
   /** Actions after the rows; with one, the bar shows even when it has none. */
   footer?: ReactNode;
+  /** A control beside the boss's own on the composer's edge. */
+  edgeStart?: ReactNode;
 }
 
 /** The session's subagents above the composer, collapsed to one row. */
@@ -60,6 +63,7 @@ function SessionRail({
   isBoss = false,
   startedSessions = false,
   footer,
+  edgeStart,
 }: SubagentsBarProps & { storageKey: string }) {
   const { groups, clear } = useClearedSubagents(storageKey, all, isBoss);
   if (
@@ -75,17 +79,20 @@ function SessionRail({
       isBoss={isBoss}
       startedSessions={startedSessions}
       footer={footer}
+      edgeStart={edgeStart}
       clear={clear}
       doneHidden={all.done.length > groups.done.length}
     />
   );
 }
 
-function Chevron({ expanded }: { expanded: boolean }) {
+/** `up` is for a drawer that opens above its button. */
+function Chevron({ expanded, up }: { expanded: boolean; up?: boolean }) {
   return (
     <svg
       className={styles.chevron}
       data-expanded={expanded || undefined}
+      data-up={up || undefined}
       width="12"
       height="12"
       viewBox="0 0 24 24"
@@ -106,6 +113,7 @@ function SubagentsDisclosure({
   isBoss,
   startedSessions,
   footer,
+  edgeStart,
   clear,
   doneHidden,
 }: SubagentsBarProps & { clear?: () => void; doneHidden: boolean }) {
@@ -129,85 +137,117 @@ function SubagentsDisclosure({
   const countText = (counts: readonly SubagentCount[]) =>
     counts.map(({ key, count }) => t(key, { count })).join(" · ");
   const settledLabel = countText(settledSubagentCounts(groups));
-  return (
-    <div className={styles.bar} data-boss={isBoss || undefined}>
-      <div className={styles.header}>
-        <ButtonBase
-          className={
-            running ? styles.summary : `${styles.summary} ${styles.quiet}`
-          }
-          aria-expanded={expanded}
-          aria-controls={detailsId}
-          onClick={() => setExpanded((open) => !open)}
+  const summary = (
+    <ButtonBase
+      className={[
+        isBoss ? edgeStyles.button : styles.summary,
+        isBoss && styles.edgeSummary,
+        !running && styles.quiet,
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      aria-expanded={expanded}
+      aria-controls={detailsId}
+      onClick={() => setExpanded((open) => !open)}
+    >
+      <span className={styles.mark} aria-hidden="true">
+        {approvalCount > 0 ? (
+          <span className={styles.attentionDot} />
+        ) : running ? (
+          <ThinkingIndicator />
+        ) : (
+          <span className={styles.quietRing} />
+        )}
+      </span>
+      {isBoss && (
+        <span className={styles.short} aria-hidden="true">
+          {t("projectBossRailShort")}{" "}
+          {total > 0 &&
+            t("projectBossRailShortCount", {
+              active: active.length,
+              total: active.length + inactive.length,
+            })}
+        </span>
+      )}
+      <span className={styles.wide}>
+        <span className={styles.lead}>{label}</span>
+        <Badge
+          className={styles.summaryBadge}
+          tone={running ? "warning" : "neutral"}
+          size="small"
         >
-          <span className={styles.mark} aria-hidden="true">
-            {approvalCount > 0 ? (
-              <span className={styles.attentionDot} />
-            ) : running ? (
-              <ThinkingIndicator />
-            ) : (
-              <span className={styles.quietRing} />
-            )}
-          </span>
-          <span className={styles.lead}>{label}</span>
-          <Badge
-            className={styles.summaryBadge}
-            tone={running ? "warning" : "neutral"}
-            size="small"
-          >
-            {single ? (
-              <>
-                {single.kind === "created_session" && single.provider && (
-                  <span>{getProvider(single.provider).displayName} ·</span>
-                )}
-                <span className={styles.truncate} title={title}>
-                  {title}
-                </span>
-                <Age updatedAt={single.updatedAt} prefix />
-              </>
-            ) : (
-              <span className={styles.truncate}>
-                {total
-                  ? countText(subagentHeaderCounts(groups, isBoss))
-                  : t(
-                      doneHidden
-                        ? "projectBossRailCleared"
-                        : "projectBossRailEmpty",
-                    )}
+          {single ? (
+            <>
+              {single.kind === "created_session" && single.provider && (
+                <span>{getProvider(single.provider).displayName} ·</span>
+              )}
+              <span className={styles.truncate} title={title}>
+                {title}
               </span>
+              <Age updatedAt={single.updatedAt} prefix />
+            </>
+          ) : (
+            <span className={styles.truncate}>
+              {total
+                ? countText(subagentHeaderCounts(groups, isBoss))
+                : t(
+                    doneHidden
+                      ? "projectBossRailCleared"
+                      : "projectBossRailEmpty",
+                  )}
+            </span>
+          )}
+        </Badge>
+        {singleStatus && <SpokenStatus>{singleStatus}</SpokenStatus>}
+        {approvalCount > 0 && (
+          <Badge tone="info" size="small">
+            {t(
+              approvalCount === 1
+                ? "composerSubagentsApproval"
+                : "composerSubagentsApprovals",
+              { count: approvalCount },
             )}
           </Badge>
-          {singleStatus && <SpokenStatus>{singleStatus}</SpokenStatus>}
-          {approvalCount > 0 && (
-            <Badge tone="info" size="small">
-              {t(
-                approvalCount === 1
-                  ? "composerSubagentsApproval"
-                  : "composerSubagentsApprovals",
-                { count: approvalCount },
-              )}
-            </Badge>
-          )}
-          <Chevron expanded={expanded} />
-        </ButtonBase>
-        {clear && (
-          <IconButton
-            label={t(isBoss ? "composerClearDone" : "composerClearFinished")}
-            tooltip={t(
-              isBoss
-                ? "composerClearDoneHint"
-                : startedSessions
-                  ? "composerClearStartedHint"
-                  : "composerClearFinishedHint",
-            )}
-            size="small"
-            touchTarget="large"
-            onClick={clear}
-          >
-            <XIcon size={16} />
-          </IconButton>
         )}
-      </div>
+      </span>
+      <Chevron expanded={expanded} up={isBoss} />
+    </ButtonBase>
+  );
+  const clearButton = clear && (
+    <IconButton
+      label={t(isBoss ? "composerClearDone" : "composerClearFinished")}
+      tooltip={t(
+        isBoss
+          ? "composerClearDoneHint"
+          : startedSessions
+            ? "composerClearStartedHint"
+            : "composerClearFinishedHint",
+      )}
+      size="small"
+      touchTarget="large"
+      onClick={clear}
+    >
+      <XIcon size={16} />
+    </IconButton>
+  );
+  return (
+    <div
+      className={styles.bar}
+      data-boss={isBoss || undefined}
+      // Collapsed, a boss rests on the composer's edge and takes no height.
+      data-on-edge={(isBoss && !expanded) || undefined}
+    >
+      {isBoss ? (
+        <div className={edgeStyles.edge}>
+          {edgeStart}
+          {summary}
+        </div>
+      ) : (
+        <div className={styles.header}>
+          {summary}
+          {clearButton}
+        </div>
+      )}
       <div
         id={detailsId}
         className={styles.details}
@@ -244,6 +284,7 @@ function SubagentsDisclosure({
                 label={t("composerWorkersDoneDisclosure", {
                   count: done.length,
                 })}
+                action={isBoss && clearButton}
               />
             )}
           </WorkerSessionMenus>
@@ -257,23 +298,29 @@ function SubagentsDisclosure({
 function CollapsedRows({
   rows,
   label,
+  action,
 }: {
   rows: SessionSubagent[];
   label: string;
+  /** A control for all of them, beside the label. */
+  action?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
     <>
-      <ButtonBase
-        className={styles.finishedToggle}
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <Chevron expanded={open} />
-        {label}
-      </ButtonBase>
+      <div className={styles.header}>
+        <ButtonBase
+          className={styles.finishedToggle}
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <Chevron expanded={open} />
+          {label}
+        </ButtonBase>
+        {action}
+      </div>
       <div id={id} className={styles.finishedRows} hidden={!open}>
         {open && <SubagentRows rows={rows} />}
       </div>

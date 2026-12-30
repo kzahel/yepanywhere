@@ -1,0 +1,32 @@
+.add {
+  width: 24px;
+  flex-shrink: 0;
+  justify-content: center;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: var(--space-3);
+}
+
+.presets {
+  margin: 0;
+  padding: var(--space-2) 0 0;
+  border-top: 1px solid var(--border-subtle);
+  list-style: none;
+}
+
+.presets li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--font-size-sm);
+}
+
+.presets span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

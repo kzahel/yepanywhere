@@ -41,3 +41,24 @@ export const projectBoss = {
       "Servers before 0.15.2 have no boss relation or route; the client only hides the feature.",
   },
 } as const satisfies ServerCapabilityDefinition;
+
+export const projectBossPresets = {
+  id: CAPABILITY_ID_ALLOCATIONS.projectBossPresets.id,
+  name: "project-boss-presets",
+  kind: "permanent",
+  area: "sessions",
+  introducedIn: "0.16.1",
+  advertisement: { kind: "version-implied" },
+  description:
+    "Store the provider, model and effort choices the boss composer's + button offers for a new session under the boss.",
+  clientFallback: "Hide the + button and send no presets.",
+  serverContract: {
+    routes: ["GET /api/settings", "PUT /api/settings"],
+    requestFields: ["projectBoss.presets"],
+    responseFields: ["projectBoss.presets"],
+  },
+  lifecycle: {
+    kind: "permanent",
+    reason: "Older servers drop the field, so a saved preset would vanish.",
+  },
+} as const satisfies ServerCapabilityDefinition;

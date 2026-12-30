@@ -493,6 +493,8 @@ export interface ProjectQueueNewSessionChoice<Provider> {
   provider?: Provider;
   model?: string;
   delivery?: "now";
+  /** The session goes under a boss, with its own settings (below). */
+  underBoss?: object;
 }
 
 export type ProjectQueueCommandDecision =
@@ -630,7 +632,9 @@ export function planProjectQueue<Provider>({
       ? (newSessionTarget?.projectId ?? projectId)
       : projectId;
   const newSessionProvider = newSessionTarget?.provider ?? provider;
-  const keepsProvider = newSessionProvider === provider;
+  // A session under a boss is launched from its preset, not from the boss.
+  const keepsProvider =
+    newSessionProvider === provider && !newSessionTarget?.underBoss;
   const newSessionModel =
     newSessionTarget?.model ??
     (keepsProvider ? (sessionModel ?? defaultModel()) : undefined);

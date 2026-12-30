@@ -47,6 +47,11 @@ export function withoutUnsupportedProviders(
       ...(projectBoss.workers && {
         workers: supportedDefaults(projectBoss.workers),
       }),
+      ...(projectBoss.presets && {
+        presets: projectBoss.presets.filter(
+          ({ provider }) => !isUnsupportedProvider(provider),
+        ),
+      }),
     };
   if (launchModelNames)
     result.launchModelNames = Object.fromEntries(

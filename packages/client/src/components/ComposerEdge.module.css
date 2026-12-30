@@ -1,0 +1,58 @@
+/*
+ * Controls resting on the composer's top edge, left of its collapse toggle
+ * (MessageInput.module.css .messageInputToggle) and in the same look. They
+ * overlap the box and the footer's padding, so they take no height.
+ */
+.edge {
+  position: absolute;
+  /* Half of the 24px controls is above the box, which starts one rail gap
+     below the rails. */
+  top: calc(100% + var(--rails-gap, 0px) - 12px);
+  /* Clears half of the 32px toggle, which is centered. */
+  right: calc(50% + 20px);
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  max-width: calc(50% - 20px);
+}
+
+.button {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  height: 24px;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  background: var(--bg-code);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
+}
+
+.button:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+  border-color: var(--text-muted);
+}
+
+@media (pointer: coarse) {
+  /* Fingers get more height without the controls growing. */
+  .button::before {
+    content: "";
+    position: absolute;
+    inset: -8px -2px;
+  }
+}
+
+@media (width <= 600px) {
+  .edge {
+    /* The clear button is at the box's left corner. */
+    max-width: calc(50% - 20px - 44px);
+  }
+}
