@@ -139,8 +139,41 @@ patience counts quiet time after verified idle.
 
 The composer sets no deadlines. A v0 `steer` follows the same order rule at once:
 when it cannot go yet, it waits in the queue under a deadline already past. If the
-turn ends first, its sender's earlier patient input goes ahead of it then too. A
-user's Send may still pass their queued messages, as below.
+turn ends first, its sender's earlier patient input goes ahead of it then too.
+What a user's own steer takes along is a choice, as below.
+
+## Steering queued messages
+
+A user can put queued messages into the running turn in two ways. Both keep queue
+order, across the regular and patient lanes and across senders, so a boss's
+queued messages go too.
+
+- **Steer now on a queued card** steers that message and every live one ahead of
+  it. It is offered on every card whose provider can steer, except a compaction, a
+  message that changes effort, and anything queued behind one of those; the
+  server answers 409 for these.
+- **A steer from the composer** takes along what **Steer With Queued Messages**
+  (`composerSteerTakes`) says: nothing, regular messages, or patient ones too.
+  Unset, it follows the batch window: nothing at 0, else regular messages. A
+  window of 0 asks for one turn per message, and patient messages wait by choice.
+  It applies while a turn runs. A Send that starts a turn takes nothing, and an
+  agent's steer keeps to its own sender's messages, as above.
+
+The messages go as one turn joined by `--------`, whatever the join window, with
+the composer's text last. The turn counts as the user's when any part is their own
+words, so it carries no "Sent by" link then. Some messages cannot share a turn and
+go as separate steers in the same order: another limited user's, one that starts
+with a slash command, and one with a different permission mode or visibility.
+
+A provider that answers each steer, such as Codex, gets one at a time. The rest
+stay queued and follow in order, at the turn's end if it comes first.
+
+Cancelling one message of a joined turn that the agent has not read puts the
+others back at the front of the queue. Cancelled from the page, they wait there as
+they were queued. Cancelled through v0, they are steered again.
+
+The capability `steer-queued-messages` covers the regular cards and the setting.
+With an older server only patient cards offer Steer now, and the setting is hidden.
 
 ## Explicit queued compaction
 
@@ -206,8 +239,8 @@ reach the agent in the order sent:
   whatever the join window; a queued message between them keeps its own turn.
   Later Sends join the waiting ones and never pass them.
 - Cancelling the compaction mid-turn steers its waiting Sends into that turn.
-- With no Send waiting, a new Send may still pass ordinary queued or patient
-  messages, which wait by choice.
+- With no Send waiting, a new Send passes the ordinary queued or patient messages
+  that [it does not take along](#steering-queued-messages).
 
 The client submits such a Send as `deferred: true` with
 `deliveryIntent: "steer"`. This needs no capability: older servers already
@@ -284,12 +317,6 @@ not rejected. The point of this note is to ship a correct minimum first.
 - **Editing a queued message.** To change a queued message, cancel it and queue
   a new one. (Future: in-place edit can be added on top of the server model.)
 - **Reordering / reshuffling the queue.** (Future: server-side reorder by id.)
-- **Steering a queued message into the active turn.** (Landed 2026-07-03 for
-  patient entries, on top of the server model: the chip's `Steer now` action
-  steers that entry plus every patient entry ahead of it, and appears on
-  restart-recovered chips too, where it resumes-through before steering — see
-  [message-control-steer-queue-btw-later-interrupt.md](message-control-steer-queue-btw-later-interrupt.md)
-  § Patient countdown and promotion.)
 - **"Jump to context" / nearest-timestamp navigation** from a queued chip.
 - **Disk persistence of short-term direct/deferred queues.** A planned durable
   slice is patient-only; direct `MessageQueue` entries and short-term

@@ -63,6 +63,17 @@ describe("draftTextIsAccountedFor", () => {
     ).toBe(true);
   });
 
+  it("matches the last message of a joined turn, and only that one", () => {
+    const messages = [
+      durableUserTurn("queued first\n\n--------\n\n(2s ago) run the tests"),
+    ];
+    const accountedFor = (draftText: string) =>
+      draftTextIsAccountedFor({ sentAtMs: SENT_AT_MS, draftText, messages });
+    expect(accountedFor("run the tests")).toBe(true);
+    expect(accountedFor("the tests")).toBe(false);
+    expect(accountedFor("queued first")).toBe(false);
+  });
+
   it("matches a durable turn that carried a boss note", () => {
     expect(
       draftTextIsAccountedFor({

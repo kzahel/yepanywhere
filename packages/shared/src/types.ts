@@ -934,6 +934,22 @@ export function resolveSteerNowDefault(
   return own ?? defaults?.steerNowDefault ?? DEFAULT_STEER_NOW_ENABLED;
 }
 
+/** Queued input that a person's Steer from the composer can take with it. */
+export const COMPOSER_STEER_TAKES = ["none", "regular", "all"] as const;
+export type ComposerSteerTakes = (typeof COMPOSER_STEER_TAKES)[number];
+
+/**
+ * What a composer Steer takes: the saved choice, else regular queued messages
+ * where queued turns may join, and nothing where each keeps its own turn.
+ */
+export function resolveComposerSteerTakes(
+  saved: ComposerSteerTakes | null | undefined,
+  joinWindowSeconds: number,
+): ComposerSteerTakes {
+  if (saved && COMPOSER_STEER_TAKES.includes(saved)) return saved;
+  return joinWindowSeconds > 0 ? "regular" : "none";
+}
+
 /**
  * Model option for Claude sessions.
  * - "default": Use the CLI's default model

@@ -875,6 +875,32 @@ describe("Settings Routes", () => {
     );
 
     it.each([
+      ["all", 200, { composerSteerTakes: "all" }],
+      [null, 200, { composerSteerTakes: undefined }],
+      ["patient", 400, undefined],
+    ])(
+      "answers a composerSteerTakes of %j with %i",
+      async (composerSteerTakes, status, saved) => {
+        const response = await createSettingsRoutes({
+          serverSettingsService: mockServerSettingsService,
+        }).request("/", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ composerSteerTakes }),
+        });
+        expect(response.status).toBe(status);
+        if (saved)
+          expect(mockServerSettingsService.updateSettings).toHaveBeenCalledWith(
+            saved,
+          );
+        else
+          expect(
+            mockServerSettingsService.updateSettings,
+          ).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
       [{ hostAwakeMode: "always" }, "hostAwakeMode"],
       [{ hostAwakeBatteryFloorPercent: 10.5 }, "hostAwakeBatteryFloorPercent"],
       [{ hostAwakeBatteryFloorPercent: 0 }, "hostAwakeBatteryFloorPercent"],

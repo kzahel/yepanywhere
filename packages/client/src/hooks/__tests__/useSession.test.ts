@@ -1835,6 +1835,41 @@ describe("useSession completion reconciliation", () => {
     ]);
   });
 
+  it("shows a delivered message again once the server queues it again", () => {
+    const { result } = renderHook(() =>
+      useSession(PROJECT_ID, "sess-1", {
+        owner: "self",
+        processId: "proc-1",
+      }),
+    );
+    const queued = {
+      tempId: "temp-a",
+      content: "alpha",
+      timestamp: "2026-04-24T00:00:00.000Z",
+    };
+    const queueEvent = (event: Record<string, unknown>) =>
+      act(() => {
+        sessionStreamHandler?.({ eventType: "deferred-queue", ...event });
+        settleStreamDispatch();
+      });
+    act(() => {
+      sessionStreamHandler?.({
+        eventType: "message",
+        type: "user",
+        uuid: "joined",
+        tempId: "temp-mine",
+        tempIds: ["temp-a", "temp-mine"],
+        message: { role: "user", content: "alpha\n\n--------\n\nmine" },
+      });
+      settleStreamDispatch();
+    });
+    // A late snapshot from before the delivery stays hidden.
+    queueEvent({ messages: [queued] });
+    expect(result.current.deferredMessages).toEqual([]);
+    queueEvent({ reason: "queued", tempId: "temp-a", messages: [queued] });
+    expect(result.current.deferredMessages).toMatchObject([queued]);
+  });
+
   it("clears every delivered deferred chip from a bundled user echo", () => {
     const { result } = renderHook(() =>
       useSession(PROJECT_ID, "sess-1", {

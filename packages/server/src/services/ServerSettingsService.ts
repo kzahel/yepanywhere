@@ -542,6 +542,7 @@ export class ServerSettingsService {
       deferredJoinWindowSeconds: this.state.settings.deferredJoinWindowSeconds,
       composeAnchorsEnabled: this.state.settings.composeAnchorsEnabled,
       turnTimestamps: this.state.settings.turnTimestamps,
+      composerSteerTakes: this.state.settings.composerSteerTakes,
     });
   }
 

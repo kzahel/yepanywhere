@@ -7,6 +7,7 @@ import type {
   ClaudeAdditionalModelSelection,
   ClaudeSteerBackgroundBashSettings,
   ClientDefaults,
+  ComposerSteerTakes,
   CodexCyberAccessProgram,
   CodexPlanToolMode,
   CodexReasoningSummary,
@@ -203,6 +204,8 @@ export interface ServerSettings {
   composeAnchorsEnabled?: boolean;
   /** Absolute [sent <ISO>] compose-time markers on delivered user turns. */
   turnTimestamps?: "off" | "before" | "after";
+  /** Queued input that a composer Steer takes with it; null restores the default. */
+  composerSteerTakes?: ComposerSteerTakes | null;
   /** Seconds Project Queue waits after whole-project idle before promotion. */
   projectQueueQuietSeconds?: number;
   /** Seconds of session inactivity that end one /clearloop iteration. */

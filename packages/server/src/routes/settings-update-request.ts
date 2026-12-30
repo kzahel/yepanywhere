@@ -1,4 +1,5 @@
 import {
+  COMPOSER_STEER_TAKES,
   CODEX_CYBER_ACCESS_PROGRAMS,
   CODEX_PLAN_TOOL_MODES,
   CODEX_REASONING_SUMMARIES,
@@ -472,6 +473,11 @@ const SETTINGS_FIELD_READERS: readonly SettingsFieldReader[] = [
     "turnTimestamps",
     oneOf("off", "before", "after"),
     "turnTimestamps must be one of: off, before, after",
+  ),
+  parsedField(
+    "composerSteerTakes",
+    resettable(oneOf(...COMPOSER_STEER_TAKES)),
+    `composerSteerTakes must be one of: ${COMPOSER_STEER_TAKES.join(", ")}, or null`,
   ),
   guardedField(
     "hostAwakeMode",

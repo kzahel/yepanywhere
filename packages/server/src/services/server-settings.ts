@@ -5,6 +5,7 @@ import type {
   ClaudeAdditionalModelSelection,
   ClaudeSteerBackgroundBashSettings,
   ClientDefaults,
+  ComposerSteerTakes,
   CodexCyberAccessProgram,
   CodexPlanToolMode,
   CodexReasoningSummary,
@@ -284,6 +285,11 @@ export interface ServerSettings {
    * `YEP_TURN_TIMESTAMPS` (topics/compose-time-context-anchors.md).
    */
   turnTimestamps?: "off" | "before" | "after";
+  /**
+   * Queued input that a Steer from the composer takes with it. Unset follows
+   * `deferredJoinWindowSeconds` (topics/queued-messages.md § Steering queued messages).
+   */
+  composerSteerTakes?: ComposerSteerTakes;
   /**
    * Seconds the whole-project idle predicate must remain clear before Project
    * Queue promotes one item. Range 0-300, default 30.

@@ -1,3 +1,4 @@
+import { parseSlashCommandSubmission } from "../sdk/slashCommandEmulation.js";
 import type { UserMessage } from "../sdk/types.js";
 import type { DeferredQueueEntry } from "./deferred-queue-entries.js";
 import type { DeferredDeliverySettings } from "./deferredDeliverySettings.js";
@@ -29,21 +30,56 @@ export function senderGroups<T extends DeferredQueueEntry | UserMessage>(
 }
 
 /**
+ * Whether two messages of one user steer can be one turn. Sessions and the user
+ * can share it. A limited user's words stay apart from another person's, a turn
+ * has one permission mode, and a provider command works only at a turn's start.
+ */
+function canShareSteer(a: UserMessage, b: UserMessage): boolean {
+  return (
+    a.metadata?.sentByUser === b.metadata?.sentByUser &&
+    !!a.metadata?.hidden === !!b.metadata?.hidden &&
+    a.automaticSource === b.automaticSource &&
+    a.mode === b.mode &&
+    !parseSlashCommandSubmission(a.text) &&
+    !parseSlashCommandSubmission(b.text)
+  );
+}
+
+/** The leading entries of one user steer that go as one turn. */
+function leadingUserSteer(
+  entries: readonly DeferredQueueEntry[],
+): DeferredQueueEntry[] {
+  const first = entries[0];
+  if (!first?.userSteer) return [];
+  const end = entries.findIndex(
+    ({ userSteer, message }, index) =>
+      index > 0 &&
+      (userSteer?.id !== first.userSteer?.id ||
+        !canShareSteer(entries[index - 1]!.message, message)),
+  );
+  return entries.slice(0, end === -1 ? undefined : end);
+}
+
+/**
  * Leading run of entries whose consecutive compose times are within the
  * join window. With the default window of 0 the group is always a single
  * entry, so queued turns deliver one per boundary. A sender or mode change
  * starts a new group; otherwise a large window approximates "always join".
+ * What a person steered together is one group whatever the window.
  */
 export function leadingJoinGroup(
   entries: DeferredQueueEntry[],
   joinWindowSeconds: number,
 ): DeferredQueueEntry[] {
+  const steered = leadingUserSteer(entries);
+  if (steered.length > 0) return steered;
   const group = [entries[0]!];
   const windowMs = joinWindowSeconds * 1000;
   // 0 means never join, even for sends composed in the same millisecond.
   if (windowMs <= 0 || entries[0]!.message.metadata?.turnEffort) return group;
   for (let i = 1; i < entries.length; i++) {
     if (entries[i]!.message.metadata?.turnEffort) break;
+    if (entries[i]!.userSteer) break;
     if (!sameSender(entries[0]!.message, entries[i]!.message)) break;
     if (entries[i]!.message.mode !== entries[0]!.message.mode) break;
     const gapMs =

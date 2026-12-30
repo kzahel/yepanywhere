@@ -22,6 +22,8 @@ vi.mock("../../i18n", async (importOriginal) => ({
         sessionQuoteBlock: "Quote this block",
         sessionSteerNow: "Steer now",
         sessionSteerQueuedMessageNow: "Steer queued message now",
+        sessionSteerQueuedThrough:
+          "Steer this and {count} earlier queued message{suffix} now",
         sessionSteerQueuedMessageThrough:
           "Steer this and {count} earlier patient message{suffix} now",
         sessionQueuedCopy: "Copy queued message",

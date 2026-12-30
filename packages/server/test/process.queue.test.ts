@@ -48,14 +48,8 @@ describe("MessageQueue", () => {
           tempId,
           metadata: { deliveryIntent: "patient" },
         });
-      expect(process.steerPatientDeferredMessagesThrough("c").success).toBe(
-        false,
-      );
-      expect(settled.splice(0)).toEqual([
-        "note a lost",
-        "note b lost",
-        "note c lost",
-      ]);
+      expect(process.steerQueuedMessagesThrough("b").success).toBe(false);
+      expect(settled.splice(0)).toEqual(["note a lost", "note b lost"]);
       release();
       await change;
       process.cancelDeferredMessage("b");

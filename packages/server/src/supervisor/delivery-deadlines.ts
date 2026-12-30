@@ -15,7 +15,7 @@ const MAX_CHECK_DELAY_MS = 24 * 60 * 60 * 1000;
 export const REFUSED_RETRY_MS = 30_000;
 
 /** Whether an entry must begin a turn of its own, so it cannot be steered. */
-function needsOwnTurn(entry: DeferredQueueEntry): boolean {
+export function needsOwnTurn(entry: DeferredQueueEntry): boolean {
   return (
     !!entry.compact ||
     !isCompactionGateOpen(entry) ||
@@ -55,6 +55,11 @@ export function entriesDueForSteering(
 ): DeferredQueueEntry[] {
   const due = new Set<DeferredQueueEntry>();
   for (const [index, entry] of entries.entries()) {
+    // A user's steer names all that goes with it, whoever sent it.
+    if (entry.userSteer) {
+      if ((entry.steerRetryAt ?? 0) <= now) due.add(entry);
+      continue;
+    }
     const deadline = deliveryDeadlineMs(entry);
     if (deadline === null || deadline > now || needsOwnTurn(entry)) continue;
     const earlier = earlierFromSender(
@@ -76,7 +81,7 @@ export function takenAlongBySends(
 ): Set<DeferredQueueEntry> {
   return new Set(
     entries.flatMap((entry, index) =>
-      isOrderedSend(entry.message)
+      isOrderedSend(entry.message) && !entry.userSteer
         ? (earlierFromSender(
             entry.message,
             entries.slice(0, index),

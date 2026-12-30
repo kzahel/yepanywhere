@@ -207,6 +207,7 @@ function applyDeferredQueue(
   {
     sessionId,
     sessionProvider,
+    deliveredDeferredTempIdsRef,
     setDeferredMessages,
     throttledFetch,
   }: SessionStreamContext,
@@ -225,6 +226,9 @@ function applyDeferredQueue(
     yaCommand: deferredData.yaCommand ?? null,
     count: deferredData.messages?.length ?? 0,
   });
+  // A message handed over earlier can be queued again, so show it again.
+  if (deferredData.reason === "queued" && deferredData.tempId)
+    deliveredDeferredTempIdsRef.current.delete(deferredData.tempId);
   // Mirror the server's authoritative queue wholesale.
   setDeferredMessages(deferredData.messages ?? []);
   const needsDeferredPromotionCatchUp =

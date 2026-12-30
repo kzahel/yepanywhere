@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  steerQueuedMessages: {
+    id: 185,
+    direction: "server",
+    name: "steer-queued-messages",
+    introducedIn: "0.16.1",
+  },
   sessionRowsById: {
     id: 184,
     direction: "server",

@@ -709,8 +709,7 @@ describe("SessionActivationCoordinator", () => {
       expect(process.queueMessage({ text: "concurrent-turn" }).success).toBe(
         true,
       );
-      const blockedSteer =
-        process.steerPatientDeferredMessagesThrough("patient-1");
+      const blockedSteer = process.steerQueuedMessagesThrough("patient-1");
       expect(blockedSteer.success).toBe(false);
       expect(blockedSteer.error).toMatch(
         /configuration change is in progress/i,
@@ -846,9 +845,9 @@ describe("SessionActivationCoordinator", () => {
           { promoteIfReady: false },
         ).success,
       ).toBe(true);
-      expect(
-        process.steerPatientDeferredMessagesThrough("patient-2").success,
-      ).toBe(false);
+      expect(process.steerQueuedMessagesThrough("patient-2").success).toBe(
+        false,
+      );
       await Promise.resolve();
       expect(ops.some((op) => op.startsWith("prompt:"))).toBe(false);
 

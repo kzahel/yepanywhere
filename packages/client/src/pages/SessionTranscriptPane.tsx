@@ -97,6 +97,8 @@ export interface SessionTranscriptPaneProps {
   readOnly: boolean;
   routedSession: boolean;
   supportsForkFromTurn: boolean;
+  /** Regular queued messages offer Steer, not only patient ones. */
+  steersRegularQueued: boolean;
   forkAfterDisabled: boolean;
   sessionActivityUi: SessionActivityUiState;
   // Loading, tail and scroll
@@ -162,6 +164,7 @@ export function SessionTranscriptPane({
   readOnly,
   routedSession,
   supportsForkFromTurn,
+  steersRegularQueued,
   forkAfterDisabled,
   sessionActivityUi,
   clientTailActive,
@@ -338,6 +341,7 @@ export function SessionTranscriptPane({
                       queuedMessageActions.handleCancelUnconfirmedUserMessage
                     }
                     onSteerDeferred={queuedMessageActions.handleSteerDeferred}
+                    steersRegularQueued={steersRegularQueued}
                     onDeliverDeferredWithoutCompaction={
                       queuedMessageActions.handleDeliverDeferredWithoutCompaction
                     }

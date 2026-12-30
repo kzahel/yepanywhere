@@ -622,7 +622,10 @@ uses its input queue: its acceptance alone does not count as delivery. Local
 and SSH provider adapters preserve this distinction and the queued message's
 identity. Cancelling an undelivered queue entry leaves no receipt. Combined
 queue input links to the first message's UUID, the delivered combined turn's
-identity. YA does not infer provenance from transcript text.
+identity. A combined turn that includes the user's own words is theirs: it leaves
+no receipt and shows no sender link, though it may also carry agents' messages
+([steering queued messages](queued-messages.md#steering-queued-messages)). YA does
+not infer provenance from transcript text.
 
 `SessionMetadataService` persists one latest receipt per session and keeps its
 acknowledgement tombstone to prevent replay from raising the same flag again.

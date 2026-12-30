@@ -81,6 +81,17 @@ export interface ProcessInputHost {
   observeSteerSettled(): void;
   /** Queue again a refused steer that the provider's queue did not take. */
   restoreRefusedInput(message: UserMessage, error: string): void;
+  /** Queue again the other messages of a joined turn that lost one. */
+  restoreJoinedInput(
+    turn: UserMessage,
+    cancelledTempId: string,
+    options?: CancelSteerOptions,
+  ): UserMessage[];
+}
+
+export interface CancelSteerOptions {
+  /** The messages that were joined with it are still to be steered. */
+  keepSteering?: boolean;
 }
 
 export type InputDeliveryResult = {
@@ -122,6 +133,11 @@ export class ProcessInputDelivery {
     private readonly host: ProcessInputHost,
     private readonly options: ProcessInputOptions,
   ) {}
+
+  /** The mode of input that names none. */
+  get permissionMode(): PermissionMode {
+    return this.host.approvals.permissionMode;
+  }
 
   get canSteer(): boolean {
     return this.options.steerFn !== undefined;
@@ -482,14 +498,25 @@ export class ProcessInputDelivery {
 
   /**
    * Cancel a self-sent steering message that YA has accepted but the provider
-   * has not consumed yet.
+   * has not consumed yet. Messages it was joined with are queued again.
    */
-  cancelUnconfirmedSteerMessage(tempId: string): boolean {
+  cancelUnconfirmedSteerMessage(
+    tempId: string,
+    options?: CancelSteerOptions,
+  ): boolean {
     const removed = this.host.messageQueue.removeByTempId(tempId);
     if (!removed.length) return false;
     for (const message of removed) this.settleNote(message, false);
-    for (const id of removed.flatMap(apiInputIds)) {
-      this.acceptedApiInputs.delete(id);
+    const apiInputs = removed.flatMap(apiInputIds);
+    for (const id of apiInputs) this.acceptedApiInputs.delete(id);
+    const restored = removed.flatMap((turn) =>
+      this.host.restoreJoinedInput(turn, tempId, options),
+    );
+    for (const message of restored)
+      this.notifyApiInputPushRejected(message, "Queued again", true);
+    const requeued = new Set(restored.flatMap(apiInputIds));
+    for (const id of apiInputs) {
+      if (requeued.has(id)) continue;
       for (const listener of Array.from(this.apiInputCancelled)) {
         try {
           listener(id);

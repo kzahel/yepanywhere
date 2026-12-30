@@ -87,6 +87,21 @@ export function concatUserMessages(
     throw new Error("Effort-modified messages must remain separate turns");
   }
   const first = messages[0]!;
+  // Where several senders share a turn, it is the user's if they wrote any of
+  // it, so that their words are not shown as another session's.
+  const shared = messages.some(
+    ({ metadata }) =>
+      metadata?.sourceSessionId !== first.metadata?.sourceSessionId,
+  );
+  const lead =
+    (shared &&
+      [...messages]
+        .reverse()
+        .find(
+          ({ metadata, automaticSource }) =>
+            !metadata?.sourceSessionId && !automaticSource,
+        )) ||
+    first;
   const parts: string[] = [];
   const allImages: string[] = [];
   const allDocs: string[] = [];
@@ -109,11 +124,11 @@ export function concatUserMessages(
   const combined: UserMessage = {
     text: parts.join("\n\n"),
     uuid: first.uuid,
-    tempId: first.tempId,
+    tempId: lead.tempId ?? first.tempId,
     ...(first.automaticSource
       ? { automaticSource: first.automaticSource }
       : {}),
-    ...(first.metadata ? { metadata: first.metadata } : {}),
+    ...(lead.metadata ? { metadata: lead.metadata } : {}),
     ...(first.mode ? { mode: first.mode } : {}),
   };
   const apiSubmissionIds = [...new Set(messages.flatMap(apiInputIds))].slice(
@@ -122,13 +137,14 @@ export function concatUserMessages(
   );
   if (apiSubmissionIds.length)
     combined.metadata = { ...combined.metadata, apiSubmissionIds };
-  const sourceSessionId = [...messages]
-    .reverse()
-    .find((message) => message.metadata?.sourceSessionId)
-    ?.metadata?.sourceSessionId;
-  if (sourceSessionId) {
-    combined.metadata = { ...combined.metadata, sourceSessionId };
+  if (lead.metadata?.sourceSessionId) {
+    combined.metadata = {
+      ...combined.metadata,
+      sourceSessionId: messages.at(-1)!.metadata?.sourceSessionId,
+    };
   }
+  if (messages.some(({ metadata }) => metadata?.steerNow))
+    combined.metadata = { ...combined.metadata, steerNow: true };
   // Record every chunk's temp id so the delivered-turn echo can clear all of
   // the queued chips by identity (the merged text is time-marked and would not
   // match the originally-typed chunk text).

@@ -75,6 +75,7 @@ interface ComposerTailRowsProps {
   onCancelClearloop?: () => void;
   onEditDeferred?: (tempId: string) => void;
   onSteerDeferred?: (tempId: string) => void;
+  steersRegularQueued?: boolean;
   onDeliverDeferredWithoutCompaction?: (tempId: string) => void;
   onResumeRecoveredDeferred?: (queueId: string) => void;
   onSteerRecoveredDeferred?: (queueId: string) => void;
@@ -85,7 +86,13 @@ interface ComposerTailRowsProps {
   onResumeProjectQueueDispatch?: () => void;
 }
 
-type ComposerTailRowContext = Omit<ComposerTailRowsProps, "composerTailRows">;
+type ComposerTailRowContext = Omit<
+  ComposerTailRowsProps,
+  "composerTailRows"
+> & {
+  /** Per live queued row, how many a steer of it takes along; see below. */
+  steerThroughCounts?: ReadonlyMap<string, number>;
+};
 
 /**
  * The element every tail row renders as. A pending message keeps its key when
@@ -374,6 +381,48 @@ function steerQueuedMessageLabel(
     : t("sessionSteerQueuedMessageNow");
 }
 
+/**
+ * How many earlier live queued messages a steer of each takes along. A message
+ * behind one that cannot be steered is left out: the server refuses it.
+ */
+function queuedSteerThroughCounts(
+  rows: readonly ComposerTailRow[],
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    if (row.kind !== "deferred" || row.isRecovered || row.isYaCommand) continue;
+    if (!canSteerDeferred(row.message)) break;
+    counts.set(row.key, counts.size);
+  }
+  return counts;
+}
+
+function queuedSteerAction(
+  tailRow: DeferredTailRow,
+  { onSteerDeferred, steerThroughCounts }: ComposerTailRowContext,
+  t: TranslationFn,
+): { onSteer?: () => void; steerLabel?: string } {
+  const { tempId } = tailRow.message;
+  if (!tempId || !onSteerDeferred) return {};
+  const onSteer = () => onSteerDeferred(tempId);
+  if (!steerThroughCounts)
+    return tailRow.isPatient && canSteerDeferred(tailRow.message)
+      ? { onSteer, steerLabel: steerQueuedMessageLabel(tailRow, t) }
+      : {};
+  const count = steerThroughCounts.get(tailRow.key);
+  if (count === undefined) return {};
+  return {
+    onSteer,
+    steerLabel:
+      count === 0
+        ? t("sessionSteerQueuedMessageNow")
+        : t("sessionSteerQueuedThrough", {
+            count: String(count),
+            suffix: count === 1 ? "" : "s",
+          }),
+  };
+}
+
 /** Compact operations and effort-changing turns cannot join the current turn. */
 function canSteerDeferred(deferred: DeferredMessage): boolean {
   return !deferred.metadata?.turnEffort && deferred.operation !== "compact";
@@ -505,7 +554,6 @@ function QueuedDeferredActions({
   const {
     composerEditAvailabilityStore,
     onEditDeferred,
-    onSteerDeferred,
     onDeliverDeferredWithoutCompaction,
   } = context;
   const deferred = tailRow.message;
@@ -537,15 +585,7 @@ function QueuedDeferredActions({
             ? () => onEditDeferred(tempId)
             : undefined
         }
-        onSteer={
-          tailRow.isPatient &&
-          tempId &&
-          onSteerDeferred &&
-          canSteerDeferred(deferred)
-            ? () => onSteerDeferred(tempId)
-            : undefined
-        }
-        steerLabel={steerQueuedMessageLabel(tailRow, t)}
+        {...queuedSteerAction(tailRow, context, t)}
         onCancel={deferredCancelAction(tailRow, context)}
         cancelLabel={
           deferred.yaCommand === "clearloop" ? t("clearloopCancel") : undefined
@@ -606,9 +646,15 @@ function renderDeferredRow(
 /** The pending, queued and Project Queue rows below the transcript. */
 export function ComposerTailRows({
   composerTailRows,
-  ...context
+  ...props
 }: ComposerTailRowsProps) {
   const { t } = useI18n();
+  const context: ComposerTailRowContext = {
+    ...props,
+    steerThroughCounts: props.steersRegularQueued
+      ? queuedSteerThroughCounts(composerTailRows)
+      : undefined,
+  };
   return composerTailRows.map((tailRow) => {
     switch (tailRow.kind) {
       case "pending":

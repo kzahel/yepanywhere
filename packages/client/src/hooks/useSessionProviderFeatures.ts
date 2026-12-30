@@ -1,6 +1,8 @@
 import {
   type ProviderName,
   resolveSteerNowDefault,
+  SERVER_CAPABILITIES,
+  serverHasCapability,
 } from "@yep-anywhere/shared";
 import { useMemo } from "react";
 import { resolveSessionProviderCapabilities } from "../lib/providerCapabilities";
@@ -34,6 +36,9 @@ export function useSessionProviderFeatures(
     versionInfo?.clientDefaults,
     effectiveProvider,
   );
+  const steersRegularQueued =
+    generallySupportsSteering &&
+    serverHasCapability(versionInfo, SERVER_CAPABILITIES.steerQueuedMessages);
   const supportsForkFromTurn =
     currentProviderInfo?.supportsForkSession === true;
   return {
@@ -46,6 +51,7 @@ export function useSessionProviderFeatures(
     generallySupportsSteering,
     supportsSteerNow,
     steerNowDefault,
+    steersRegularQueued,
     supportsForkFromTurn,
   };
 }

@@ -98,6 +98,7 @@ const LIMITED_USER_SETTINGS_FIELDS = [
   "deferredJoinWindowSeconds",
   "composeAnchorsEnabled",
   "turnTimestamps",
+  "composerSteerTakes",
   "mediaGallery",
   "projectQueueQuietSeconds",
   "clearloopInactivitySeconds",

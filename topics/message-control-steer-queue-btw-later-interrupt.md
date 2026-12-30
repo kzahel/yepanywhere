@@ -154,19 +154,16 @@ Status: promotion landed 2026-07-03; countdown still a proposal.
 - When a session is idle and patient queued rows are counting toward autosend,
   patient rows should show a countdown to the quiet-threshold send time.
   (Still open.)
-- Patient rows should expose an explicit promote/send-now action. Landed: each
-  live patient chip has a `Steer now` action
+- Queued rows should expose an explicit promote/send-now action. Landed: every
+  live queued chip, regular or patient, has a `Steer now` action
   (`POST /sessions/:id/deferred/:tempId/steer`,
-  `Process.steerPatientDeferredMessagesThrough`).
-- Promoting a lower patient row should promote all patient rows above it, because
-  that preserves typed order within the patient lane and avoids sending a later
-  patient thought while earlier patient context remains delayed. Landed: the
-  action steers the clicked entry plus every patient entry ahead of it; when
-  the queued-send batching window (`deferredJoinWindowSeconds`) is enabled they
-  deliver as one concatenated steering turn, otherwise as separate steers in
-  queue order. Each steered message drops one recognized patient prefix and
-  switches to the steer intent (Claude `priority: "next"`); regular deferred
-  entries keep their queue positions.
+  `Process.steerQueuedMessagesThrough`).
+- Promoting a lower row promotes every row above it, because that preserves
+  typed order and avoids sending a later thought while earlier context remains
+  delayed. Landed, as one turn: see
+  [steering queued messages](queued-messages.md#steering-queued-messages). A
+  steered patient message drops one recognized patient prefix and switches to
+  the steer intent (Claude `priority: "next"`).
 - This is distinct from regular queued rows jumping ahead during active work:
   promotion is a user override of patient waiting, not a change to the ordinary
   regular-vs-patient delivery ordering.

@@ -13,6 +13,7 @@ import {
   DEFAULT_PROJECT_QUEUE_QUIET_SECONDS,
   DEFAULT_STEER_NOW_ENABLED,
   PROJECT_QUEUE_CAPABILITY,
+  SERVER_CAPABILITIES,
 } from "@yep-anywhere/shared";
 import type { ServerSettings } from "../../../api/serverSettingsClient";
 import { invalidateLocalStorageValues } from "../../../lib/localStorageValue";
@@ -273,6 +274,32 @@ describe("MessageDeliverySettings", () => {
         },
       }),
     );
+  });
+
+  it("offers what a composer steer takes only where the server supports it", async () => {
+    const label = "messageDeliveryComposerSteerTakesTitle";
+    const shown = () => screen.getByLabelText<HTMLSelectElement>(label).value;
+    const { rerender } = render(<MessageDeliverySettings />);
+    expect(screen.queryByLabelText(label)).toBeNull();
+
+    versionState.version = {
+      capabilities: [SERVER_CAPABILITIES.steerQueuedMessages.name],
+    };
+    rerender(<MessageDeliverySettings />);
+    // Not chosen yet: it follows the batch window.
+    expect(shown()).toBe("none");
+    hookState.settings = { ...baseSettings, deferredJoinWindowSeconds: 15 };
+    rerender(<MessageDeliverySettings />);
+    expect(shown()).toBe("regular");
+
+    fireEvent.change(screen.getByLabelText(label), {
+      target: { value: "all" },
+    });
+    expect(mockUpdateSettings).toHaveBeenCalledWith({
+      composerSteerTakes: "all",
+    });
+    expect(shown()).toBe("all");
+    await act(async () => {});
   });
 
   it("registers a header undo that reverts to the open-time snapshot", async () => {

@@ -645,6 +645,7 @@ export type {
   LaunchModelNames,
   NewSessionDefaults,
   BusyComposerDefaultAction,
+  ComposerSteerTakes,
   RendezDelivery,
   ClientDefaults,
   CollapsedComposerButtonPreference,
@@ -736,6 +737,8 @@ export {
   DEFAULT_PROJECT_QUEUE_CTRL_ENTER_ENABLED,
   DEFAULT_STEER_NOW_ENABLED,
   resolveSteerNowDefault,
+  COMPOSER_STEER_TAKES,
+  resolveComposerSteerTakes,
   RENDEZ_DELIVERIES,
 } from "./types.js";
 

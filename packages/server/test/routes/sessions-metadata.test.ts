@@ -1470,7 +1470,7 @@ describe("Sessions metadata route", () => {
         ]);
 
         const deferMessage = vi.fn(() => ({ success: true, deferred: true }));
-        const steerPatientDeferredMessagesThrough = vi.fn(() => ({
+        const steerQueuedMessagesThrough = vi.fn(() => ({
           success: true,
           steered: 2,
         }));
@@ -1485,7 +1485,7 @@ describe("Sessions metadata route", () => {
           noteInputIntent: vi.fn(),
           primeSupportedCommandsForMessage: vi.fn(async () => {}),
           deferMessage,
-          steerPatientDeferredMessagesThrough,
+          steerQueuedMessagesThrough,
           waitForPatientQueuePersistenceIdle: vi.fn(async () => {}),
           getDeferredQueueSummary: vi.fn(() => []),
         };
@@ -1513,8 +1513,9 @@ describe("Sessions metadata route", () => {
             timestamp: "2026-06-30T09:00:00.000Z",
           },
         );
-        expect(steerPatientDeferredMessagesThrough).toHaveBeenCalledWith(
+        expect(steerQueuedMessagesThrough).toHaveBeenCalledWith(
           "temp-queue-2",
+          { patientOnly: true },
         );
         await expect(response.json()).resolves.toMatchObject({
           steered: true,

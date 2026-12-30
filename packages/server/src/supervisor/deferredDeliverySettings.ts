@@ -8,6 +8,10 @@
  * vanilla delivery is one verbatim queued turn per delivery boundary
  * (topics/vanilla-defaults.md, topics/compose-time-context-anchors.md).
  */
+import {
+  type ComposerSteerTakes,
+  resolveComposerSteerTakes,
+} from "@yep-anywhere/shared";
 import { loadConfig } from "../config.js";
 
 export interface DeferredDeliverySettings {
@@ -25,6 +29,8 @@ export interface DeferredDeliverySettings {
    * `YEP_TURN_TIMESTAMPS=before|after`.
    */
   turnTimestamps: "off" | "before" | "after";
+  /** Queued input that a person's Steer from the composer takes with it. */
+  composerSteerTakes: ComposerSteerTakes;
 }
 
 let published: Partial<DeferredDeliverySettings> = {};
@@ -45,6 +51,7 @@ export function publishDeferredDeliverySettings(settings: {
   deferredJoinWindowSeconds?: number;
   composeAnchorsEnabled?: boolean;
   turnTimestamps?: "off" | "before" | "after";
+  composerSteerTakes?: ComposerSteerTakes;
 }): void {
   published = {
     joinWindowSeconds: sanitizeJoinWindowSeconds(
@@ -60,11 +67,15 @@ export function publishDeferredDeliverySettings(settings: {
       settings.turnTimestamps === "after"
         ? settings.turnTimestamps
         : undefined,
+    composerSteerTakes: settings.composerSteerTakes,
   };
 }
 
 /** Effective settings: published server settings, then env config. */
-function resolveDeferredDeliverySettings(): DeferredDeliverySettings {
+function resolveDeferredDeliverySettings(): Omit<
+  DeferredDeliverySettings,
+  "composerSteerTakes"
+> {
   const config = loadConfig();
   return {
     joinWindowSeconds:
@@ -90,6 +101,8 @@ export interface DeferredDeliveryOptions {
   composeAnchors?: boolean;
   /** Absolute `[sent <ISO>]` markers on provider-bound user turns. */
   turnTimestamps?: "off" | "before" | "after";
+  /** Queued input that a composer Steer takes with it. */
+  composerSteerTakes?: ComposerSteerTakes;
 }
 
 /**
@@ -101,6 +114,19 @@ export interface DeferredDeliveryOptions {
 export function resolveDeferredDelivery(
   overrides: DeferredDeliveryOptions | undefined,
 ): DeferredDeliverySettings {
+  const settings = resolveExceptComposerSteer(overrides);
+  return {
+    ...settings,
+    composerSteerTakes: resolveComposerSteerTakes(
+      overrides?.composerSteerTakes ?? published.composerSteerTakes,
+      settings.joinWindowSeconds,
+    ),
+  };
+}
+
+function resolveExceptComposerSteer(
+  overrides: DeferredDeliveryOptions | undefined,
+): Omit<DeferredDeliverySettings, "composerSteerTakes"> {
   if (
     overrides?.joinWindowSeconds !== undefined &&
     overrides?.composeAnchors !== undefined &&

@@ -124,7 +124,7 @@ describe("queued compaction boundary", () => {
       cancellable: true,
       compactionGate: { state: "failed", reason: "compact refused" },
     });
-    expect(f.p.steerPatientDeferredMessagesThrough("next").success).toBe(false);
+    expect(f.p.steerQueuedMessagesThrough("next").success).toBe(false);
     expect(f.p.cancelDeferredMessage("compact")).toBe(true);
     await waitFor(() => expect(f.queue.depth).toBe(1));
     expect(f.queue.drain()[0]?.text).toBe("NEXT");

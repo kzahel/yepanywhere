@@ -3,6 +3,7 @@ import rowsStyles from "./SettingsRows.module.css";
 import {
   type BusyComposerDefaultAction,
   type ClientDefaults,
+  type ComposerSteerTakes,
   DEFAULT_CLEARLOOP_INACTIVITY_SECONDS,
   DEFAULT_PROJECT_QUEUE_QUIET_SECONDS,
   DEFAULT_PROJECT_QUEUE_CTRL_ENTER_ENABLED,
@@ -43,6 +44,7 @@ import { useVersion } from "../../hooks/useVersion";
 import { useI18n } from "../../i18n";
 import styles from "./MessageDeliverySettings.module.css";
 
+import { ComposerSteerTakesSetting } from "./ComposerSteerTakesSetting";
 import { SettingsItem } from "./SettingsItem";
 import { ProviderSteeringSettings } from "./ProviderSteeringSettings";
 import {
@@ -183,6 +185,7 @@ interface MessageDeliveryBaseline {
   turnTimestamps: TurnTimestampsPlacement;
   bangCommandsEnabled: boolean;
   busyComposerDefaultAction: BusyComposerDefaultAction;
+  composerSteerTakes: ComposerSteerTakes | null;
   steerNowDefault: boolean;
   steerNowDefaultByProvider: NonNullable<
     ClientDefaults["steerNowDefaultByProvider"]
@@ -277,6 +280,10 @@ export function MessageDeliverySettings() {
   const supportsRendezStatus = serverHasCapability(
     version,
     RENDEZ_PROJECT_STATUS_CAPABILITY,
+  );
+  const supportsQueuedSteer = serverHasCapability(
+    version,
+    SERVER_CAPABILITIES.steerQueuedMessages,
   );
   const supportsTopicShift = serverHasCapability(
     version,
@@ -383,6 +390,7 @@ export function MessageDeliverySettings() {
           settings.clientDefaults?.bangCommandsEnabled ?? false,
         busyComposerDefaultAction:
           settings.clientDefaults?.busyComposerDefaultAction ?? "steer",
+        composerSteerTakes: settings.composerSteerTakes ?? null,
         steerNowDefault:
           settings.clientDefaults?.steerNowDefault ?? DEFAULT_STEER_NOW_ENABLED,
         steerNowDefaultByProvider:
@@ -571,6 +579,9 @@ export function MessageDeliverySettings() {
       shownTurnTimestamps !== baseline.turnTimestamps ||
       shownBangCommands !== baseline.bangCommandsEnabled ||
       shownBusyDefaultAction !== baseline.busyComposerDefaultAction ||
+      (supportsQueuedSteer &&
+        (settings?.composerSteerTakes ?? null) !==
+          baseline.composerSteerTakes) ||
       shownSteerNowDefault !== baseline.steerNowDefault ||
       (supportsSteerNowProviderDefaults &&
         !sameProviderValues(
@@ -632,6 +643,9 @@ export function MessageDeliverySettings() {
           }
         : {}),
       deferredJoinWindowSeconds: snapshot.joinWindowSeconds,
+      ...(supportsQueuedSteer
+        ? { composerSteerTakes: snapshot.composerSteerTakes }
+        : {}),
       ...{ projectQueueQuietSeconds: snapshot.projectQueueQuietSeconds },
       clearloopInactivitySeconds: snapshot.clearloopInactivitySeconds,
       composeAnchorsEnabled: snapshot.composeAnchorsEnabled,
@@ -666,6 +680,7 @@ export function MessageDeliverySettings() {
     setQuestionAsidesEnabled,
     setBackgroundSessionCreation,
     supportsProviderSteering,
+    supportsQueuedSteer,
     supportsSteerNowProviderDefaults,
     supportsRendez,
     supportsTopicShift,
@@ -1008,6 +1023,16 @@ export function MessageDeliverySettings() {
             </option>
           </Select>
         </SettingsItem>
+
+        {supportsQueuedSteer && (
+          <ComposerSteerTakesSetting
+            saved={settings?.composerSteerTakes}
+            joinWindowSeconds={shownJoinWindowSeconds}
+            onSave={(composerSteerTakes) =>
+              updateSettings({ composerSteerTakes })
+            }
+          />
+        )}
 
         <SettingsItem
           shared

@@ -443,6 +443,8 @@ export class Process {
         observeSteerSettled: () => this.deferred.observeSteerSettled(),
         restoreRefusedInput: (message, error) =>
           this.deferred.handleRejectedPush(message, error),
+        restoreJoinedInput: (...args) =>
+          this.deferred.restoreJoinedInput(...args),
       },
       options,
     );
@@ -1344,10 +1346,12 @@ export class Process {
 
   /**
    * Cancel a self-sent steering message that YA has accepted but the provider
-   * has not consumed yet.
+   * has not consumed yet. Messages it was joined with are queued again.
    */
-  cancelUnconfirmedSteerMessage(tempId: string): boolean {
-    return this.delivery.cancelUnconfirmedSteerMessage(tempId);
+  cancelUnconfirmedSteerMessage(
+    ...args: Parameters<ProcessInputDelivery["cancelUnconfirmedSteerMessage"]>
+  ): boolean {
+    return this.delivery.cancelUnconfirmedSteerMessage(...args);
   }
 
   /** Get a summary of the live deferred queue for canonical server projection. */
@@ -1411,11 +1415,11 @@ export class Process {
     return this.deferred.promoteEligiblePatientDeferredMessages(options);
   }
 
-  /** Steer a patient entry, and every one ahead of it, in now. */
-  steerPatientDeferredMessagesThrough(
-    tempId: string,
-  ): ReturnType<ProcessDeferredQueue["steerPatientDeferredMessagesThrough"]> {
-    return this.deferred.steerPatientDeferredMessagesThrough(tempId);
+  /** Steer a queued entry, and every one ahead of it, in now. */
+  steerQueuedMessagesThrough(
+    ...args: Parameters<ProcessDeferredQueue["steerQueuedMessagesThrough"]>
+  ): ReturnType<ProcessDeferredQueue["steerQueuedMessagesThrough"]> {
+    return this.deferred.steerQueuedMessagesThrough(...args);
   }
 
   /**

@@ -15,6 +15,7 @@ import {
   userMessage,
 } from "./MessageList.test-support";
 import { createComposerEditAvailabilityStore } from "../../lib/composerDraftSignal";
+import type { DeferredMessage } from "../ComposerTailRows";
 import { MessageList } from "../MessageList";
 
 installMessageListTestEnvironment();
@@ -271,6 +272,40 @@ describe("MessageList queue rows", () => {
       screen.getByLabelText("Steer this and 1 earlier patient message now"),
     );
     expect(onSteerDeferred).toHaveBeenCalledWith("temp-patient-2");
+  });
+
+  it("offers steer-now on regular chips up to one that needs its own turn", () => {
+    const onSteerDeferred = vi.fn();
+    const queued = (
+      tempId: string,
+      metadata?: NonNullable<DeferredMessage["metadata"]>,
+    ): DeferredMessage => ({
+      tempId,
+      content: tempId,
+      timestamp: "2026-04-25T00:00:00.000Z",
+      metadata,
+    });
+    render(
+      <MessageList
+        messages={[]}
+        deferredMessages={[
+          queued("boss-1", { sourceSessionId: "boss" }),
+          queued("patient", { deliveryIntent: "patient" }),
+          queued("boss-2", { sourceSessionId: "boss" }),
+          queued("effort", { turnEffort: "slow" }),
+          queued("boss-3", { sourceSessionId: "boss" }),
+        ]}
+        onSteerDeferred={onSteerDeferred}
+        steersRegularQueued
+      />,
+    );
+
+    expect(screen.getAllByText("Steer now")).toHaveLength(3);
+    fireEvent.click(screen.getByLabelText("Steer queued message now"));
+    fireEvent.click(
+      screen.getByLabelText("Steer this and 2 earlier queued messages now"),
+    );
+    expect(onSteerDeferred.mock.calls).toEqual([["boss-1"], ["boss-2"]]);
   });
 
   it("offers steer-now on restart-recovered patient chips by durable queue id", () => {

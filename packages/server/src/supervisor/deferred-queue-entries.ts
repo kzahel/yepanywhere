@@ -27,6 +27,11 @@ export type DeferredQueueEntry = {
   lastSeenHead?: string;
   /** Epoch ms before which input that a provider worker refused is not steered. */
   steerRetryAt?: number;
+  /**
+   * Set once a person chose to steer this entry now: which entries that steer
+   * holds, and the message as it was queued, should the steer be taken back.
+   */
+  userSteer?: { id: number; queuedAs: UserMessage };
   persistedQueueId?: string;
   /**
    * Compact-first gate of a patient entry carrying a threshold. `pending`
@@ -130,7 +135,7 @@ export function deliveryDeadlineMs(
  * A queued message rewritten for the steering lane with its exact text, for
  * input whose sender asked for that lane rather than a user overriding a wait.
  */
-export function toSteeredMessage(message: UserMessage): UserMessage {
+function toSteeredMessage(message: UserMessage): UserMessage {
   const {
     patienceSeconds: _patience,
     deliveryDeadlineAt: _deadline,
@@ -140,14 +145,12 @@ export function toSteeredMessage(message: UserMessage): UserMessage {
 }
 
 /**
- * A queued patient message rewritten for immediate steering: the steer
- * delivery intent replaces the patient one (and its now-moot patience),
- * and one recognized patient prefix is stripped because its "when done"
- * wording no longer applies to an immediate send.
+ * What an entry says when it is steered. A person who steers patient input now
+ * overrides its wait, so one recognized "when done" prefix no longer applies.
  */
-export function toSteeredPatientMessage(message: UserMessage): UserMessage {
-  return {
-    ...toSteeredMessage(message),
-    text: stripPatientQueuePrefix(message.text),
-  };
+export function steeredMessageOf(entry: DeferredQueueEntry): UserMessage {
+  const message = toSteeredMessage(entry.message);
+  return entry.userSteer && hasPatientQueueIntent(entry)
+    ? { ...message, text: stripPatientQueuePrefix(message.text) }
+    : message;
 }

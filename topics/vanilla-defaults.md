@@ -451,7 +451,10 @@ was claimed to differ from first-party queue delivery. Default is now
 one verbatim deferred turn per delivery boundary; joining is preserved
 behind a configurable compose-time join window
 (`deferredJoinWindowSeconds` server setting / `YEP_DEFERRED_JOIN_WINDOW_S`,
-0 = never join). The blind-go-ahead intent itself deserves a first-class
+0 = never join). For the same reason a composer steer takes no queued messages
+along by default while that window is 0 (`composerSteerTakes`; see
+[steering queued messages](queued-messages.md#steering-queued-messages)). The
+blind-go-ahead intent itself deserves a first-class
 control someday (a slice or duration budget), rather than riding on
 queue mechanics.
 

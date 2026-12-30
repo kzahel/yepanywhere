@@ -161,8 +161,10 @@ export function registerSessionQueueRoutes(
         );
       }
 
-      const steerResult = process.steerPatientDeferredMessagesThrough(
+      // Regular input queued since the restart was composed after it.
+      const steerResult = process.steerQueuedMessagesThrough(
         lastMessage.tempId,
+        { patientOnly: true },
       );
       if (!steerResult.success) {
         return c.json(
@@ -232,8 +234,8 @@ export function registerSessionQueueRoutes(
     return c.json({ cancelled: true });
   });
 
-  // POST /api/sessions/:sessionId/deferred/:tempId/steer - Steer a patient
-  // queued message, and every patient entry ahead of it, into the session now.
+  // POST /api/sessions/:sessionId/deferred/:tempId/steer - Steer a queued
+  // message, regular or patient, and every entry ahead of it, in now as one.
   routes.post("/sessions/:sessionId/deferred/:tempId/steer", async (c) => {
     const sessionId = c.req.param("sessionId");
     const tempId = c.req.param("tempId");
@@ -243,7 +245,7 @@ export function registerSessionQueueRoutes(
       return c.json({ error: "No active process for session" }, 404);
     }
 
-    const result = process.steerPatientDeferredMessagesThrough(tempId);
+    const result = process.steerQueuedMessagesThrough(tempId);
     if (!result.success) {
       const status = result.error === "Deferred message not found" ? 404 : 409;
       return c.json({ error: result.error }, status);

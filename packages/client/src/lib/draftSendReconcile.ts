@@ -36,6 +36,15 @@ const SENT_TURN_SCAN_LIMIT = 50;
  */
 const SENT_TURN_CLOCK_SKEW_MS = 5_000;
 
+const JOINED_TURN_SEPARATOR = "\n\n--------\n\n";
+
+function lastJoinedPart(turnText: string): string | null {
+  const at = turnText.lastIndexOf(JOINED_TURN_SEPARATOR);
+  return at === -1
+    ? null
+    : normalizeForComparison(turnText.slice(at + JOINED_TURN_SEPARATOR.length));
+}
+
 export interface QueuedSubmissionLike {
   content: string;
   timestamp: string;
@@ -66,7 +75,8 @@ function confirmedUserTurnText(message: Message): string | null {
  * accounted for by the session: a durable user turn in the recent tail, or a
  * message the server holds in its queue, with the same text and a timestamp no
  * earlier than that send. Comparison is exact after trimming and queued-turn
- * marker removal, so any transformation YA applied on the way out (appended
+ * marker removal, against the whole turn or the last message joined into it, so
+ * any transformation YA applied on the way out (appended
  * attachment mentions, for example) yields no match and leaves the draft in
  * place, as does evidence with no readable timestamp.
  */
@@ -101,7 +111,11 @@ export function draftTextIsAccountedFor(options: {
     const message = messages[index];
     const text = message ? confirmedUserTurnText(message) : null;
     if (text === null) continue;
-    if (text === draftText && datedFromThisSend(message?.timestamp)) {
+    // A steer can arrive joined after the messages that were queued before it.
+    if (
+      (text === draftText || lastJoinedPart(text) === draftText) &&
+      datedFromThisSend(message?.timestamp)
+    ) {
       return true;
     }
     if (++prompts >= SENT_TURN_SCAN_LIMIT) break;

@@ -1162,6 +1162,7 @@ function SessionPageContent({
               readOnly={readOnly}
               routedSession={routedSession}
               supportsForkFromTurn={supportsForkFromTurn}
+              steersRegularQueued={providerFeatures.steersRegularQueued}
               forkAfterDisabled={forkAfterDisabled}
               sessionActivityUi={deliveryState.sessionActivityUi}
               clientTailActive={clientTailActive}

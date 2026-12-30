@@ -163,6 +163,11 @@ The UI reflects provider differences. A missing steering control does not mean
 the app will silently emulate mid-turn delivery. Queued text is delivered
 verbatim by default.
 
+Where steering is available, **Steer now** on a queued message sends it and
+everything queued ahead of it into the active turn. To have a steer from the
+message box bring queued messages along, set **Steer With Queued Messages** in
+Message Delivery settings.
+
 If you enable queued message batching, a change of sender starts a new
 batch. Your reply stays separate from messages sent by another session.
 For a group of related sessions, a [project boss](/docs/project-boss)

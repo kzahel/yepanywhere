@@ -203,8 +203,10 @@ interface Props {
   onEditDeferred?: (tempId: string) => void;
   /** Callback to cancel an optimistic steering send before the provider acts. */
   onCancelUnconfirmedUserMessage?: (tempId: string) => void;
-  /** Steer a patient queued message, and earlier patient entries, into the session now */
+  /** Steer a queued message, and those queued before it, into the session now */
   onSteerDeferred?: (tempId: string) => void;
+  /** Offer that on regular queued messages too, not only on patient ones. */
+  steersRegularQueued?: boolean;
   /** Release a patient item whose compact-first attempt failed. */
   onDeliverDeferredWithoutCompaction?: (tempId: string) => void;
   /** Callback to resume a restart-paused recovered queue entry */
@@ -329,6 +331,7 @@ export const MessageList = memo(function MessageList({
   onEditDeferred,
   onCancelUnconfirmedUserMessage,
   onSteerDeferred,
+  steersRegularQueued,
   onDeliverDeferredWithoutCompaction,
   onResumeRecoveredDeferred,
   onSteerRecoveredDeferred,
@@ -1012,6 +1015,7 @@ export const MessageList = memo(function MessageList({
             onCancelClearloop={onCancelClearloop}
             onEditDeferred={onEditDeferred}
             onSteerDeferred={onSteerDeferred}
+            steersRegularQueued={steersRegularQueued}
             onDeliverDeferredWithoutCompaction={
               onDeliverDeferredWithoutCompaction
             }
