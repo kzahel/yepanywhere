@@ -3,7 +3,6 @@ import { sameSender } from "./deferred-delivery-groups.js";
 import {
   type DeferredQueueEntry,
   deliveryDeadlineMs,
-  hasPatientQueueIntent,
   isCompactionGateOpen,
 } from "./deferred-queue-entries.js";
 import { isOrderedSend } from "./held-sends.js";
@@ -13,7 +12,7 @@ const MIN_CHECK_DELAY_MS = 250;
 /** Longest delay a timer can hold; a later deadline is checked again then. */
 const MAX_CHECK_DELAY_MS = 24 * 60 * 60 * 1000;
 /** Wait before steering again input that a provider worker refused. */
-const REFUSED_RETRY_MS = 30_000;
+export const REFUSED_RETRY_MS = 30_000;
 
 /** Whether an entry must begin a turn of its own, so it cannot be steered. */
 function needsOwnTurn(entry: DeferredQueueEntry): boolean {
@@ -24,6 +23,9 @@ function needsOwnTurn(entry: DeferredQueueEntry): boolean {
   );
 }
 
+/** Whether an entry goes to the provider when the running turn ends. */
+export type DueAtTurnEnd = (entry: DeferredQueueEntry) => boolean;
+
 /**
  * A sender's queued input that must reach the agent before `message`, in queue
  * order. Null when `message` has to wait instead: behind a queued compaction
@@ -33,11 +35,12 @@ function needsOwnTurn(entry: DeferredQueueEntry): boolean {
 export function earlierFromSender(
   message: UserMessage,
   ahead: readonly DeferredQueueEntry[],
+  dueAtTurnEnd: DueAtTurnEnd,
 ): DeferredQueueEntry[] | null {
   const own = ahead.filter((entry) => sameSender(entry.message, message));
   const waits =
     own.some(needsOwnTurn) ||
-    ahead.some((entry) => entry.compact && !hasPatientQueueIntent(entry));
+    ahead.some((entry) => entry.compact && dueAtTurnEnd(entry));
   return waits ? null : own;
 }
 
@@ -48,13 +51,20 @@ export function earlierFromSender(
 export function entriesDueForSteering(
   entries: readonly DeferredQueueEntry[],
   now: number,
+  dueAtTurnEnd: DueAtTurnEnd,
 ): DeferredQueueEntry[] {
   const due = new Set<DeferredQueueEntry>();
   for (const [index, entry] of entries.entries()) {
     const deadline = deliveryDeadlineMs(entry);
     if (deadline === null || deadline > now || needsOwnTurn(entry)) continue;
-    const earlier = earlierFromSender(entry.message, entries.slice(0, index));
-    for (const member of earlier ? [...earlier, entry] : []) due.add(member);
+    const earlier = earlierFromSender(
+      entry.message,
+      entries.slice(0, index),
+      dueAtTurnEnd,
+    );
+    const group = earlier ? [...earlier, entry] : [];
+    if (group.some(({ steerRetryAt = 0 }) => steerRetryAt > now)) continue;
+    for (const member of group) due.add(member);
   }
   return entries.filter((entry) => due.has(entry));
 }
@@ -62,11 +72,16 @@ export function entriesDueForSteering(
 /** Input that a Send of its sender takes along, so that neither passes. */
 export function takenAlongBySends(
   entries: readonly DeferredQueueEntry[],
+  dueAtTurnEnd: DueAtTurnEnd,
 ): Set<DeferredQueueEntry> {
   return new Set(
     entries.flatMap((entry, index) =>
       isOrderedSend(entry.message)
-        ? (earlierFromSender(entry.message, entries.slice(0, index)) ?? [])
+        ? (earlierFromSender(
+            entry.message,
+            entries.slice(0, index),
+            dueAtTurnEnd,
+          ) ?? [])
         : [],
     ),
   );
@@ -79,19 +94,6 @@ export function withDeadline(message: UserMessage, at: number): UserMessage {
       ...message.metadata,
       deliveryDeadlineAt: new Date(at).toISOString(),
     },
-  };
-}
-
-/** A refused entry's deadline moves on, so refusals cannot repeat in a loop. */
-export function postponeDeadline(
-  entry: DeferredQueueEntry,
-  now: number,
-): DeferredQueueEntry {
-  const deadline = deliveryDeadlineMs(entry);
-  if (deadline === null || deadline > now + REFUSED_RETRY_MS) return entry;
-  return {
-    ...entry,
-    message: withDeadline(entry.message, now + REFUSED_RETRY_MS),
   };
 }
 
@@ -112,8 +114,11 @@ export class DeliveryDeadlineTimer {
    */
   plan(entries: readonly DeferredQueueEntry[], after = -Infinity): void {
     const deadlines = entries
-      .map(deliveryDeadlineMs)
-      .filter((ms): ms is number => ms !== null && ms > after);
+      .flatMap((entry) => [
+        deliveryDeadlineMs(entry) ?? -Infinity,
+        entry.steerRetryAt ?? -Infinity,
+      ])
+      .filter((ms) => ms > after);
     if (deadlines.length === 0) {
       this.clear();
       return;

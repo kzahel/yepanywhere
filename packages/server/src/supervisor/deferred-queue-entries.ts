@@ -25,6 +25,8 @@ export type DeferredQueueEntry = {
    * `(Ns ago, had seen: "…")` anchor when compose anchors are on.
    */
   lastSeenHead?: string;
+  /** Epoch ms before which input that a provider worker refused is not steered. */
+  steerRetryAt?: number;
   persistedQueueId?: string;
   /**
    * Compact-first gate of a patient entry carrying a threshold. `pending`

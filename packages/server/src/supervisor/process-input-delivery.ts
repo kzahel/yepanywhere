@@ -125,6 +125,11 @@ export class ProcessInputDelivery {
     return this.options.steerFn !== undefined;
   }
 
+  /** Whether the running turn has yet to answer a steer. */
+  get steerUnanswered(): boolean {
+    return this.steerHandoff.hasUnanswered;
+  }
+
   /**
    * Whether a steer now could reach the agent ahead of an earlier one: that one
    * is still being offered to the running turn, or was refused and waits for
@@ -524,7 +529,10 @@ export class ProcessInputDelivery {
     };
   }
 
-  /** Undo optimistic local state when a remote worker rejects a pushed input. */
+  /**
+   * Undo optimistic local state when a remote worker rejects a pushed input. The
+   * caller restores the input before it releases a turn end held for it.
+   */
   revertRejectedPush(message: UserMessage): void {
     this.settleNote(message, false);
     this.steerHandoff.dequeued([message]);
@@ -550,7 +558,6 @@ export class ProcessInputDelivery {
         ids: [...new Set(ids)],
       });
     }
-    this.host.releaseHeldTurnBoundary();
   }
 
   notifyApiInputPushRejected(

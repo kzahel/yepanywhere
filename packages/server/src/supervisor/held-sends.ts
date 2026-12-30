@@ -51,10 +51,15 @@ export function withoutSendsBehindCompaction(
   );
 }
 
-/** The waiting Sends that lead the queue, which one boundary releases. */
+/**
+ * The waiting Sends that lead the queue, which one boundary releases. Ordered
+ * Sends are not among them: they join only within the batch window.
+ */
 export function leadingSends(
   deliverable: readonly DeferredQueueEntry[],
 ): DeferredQueueEntry[] {
-  const end = deliverable.findIndex((entry) => !isSend(entry.message));
+  const end = deliverable.findIndex(
+    ({ message }) => !isSend(message) || isOrderedSend(message),
+  );
   return deliverable.slice(0, end === -1 ? undefined : end);
 }

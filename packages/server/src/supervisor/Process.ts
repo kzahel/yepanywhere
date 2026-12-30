@@ -456,6 +456,7 @@ export class Process {
       runProviderCommandFn: options.runProviderCommandFn,
       getProviderRetentionSnapshot: () => this.getProviderRetentionSnapshot(),
       isRetainingProviderWork: () => this.isRetainingProviderWork(),
+      releaseHeldTurnBoundary: () => this.turns.releaseHeldTurnBoundary(),
       lastSeenAssistantHead: () => this.recaps.lastSeenAssistantHead(),
       transitionToIdle: () => this.turns.transitionToIdle(),
       continueAfterTurnBoundary: () => this.turns.continueAfterTurnBoundary(),

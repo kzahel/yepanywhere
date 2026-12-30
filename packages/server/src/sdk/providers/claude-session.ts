@@ -175,7 +175,12 @@ function claudeQueryStartError(error: unknown): unknown {
 
 class ClaudeSession {
   private readonly log = getLogger();
-  private readonly queue = new MessageQueue(prepareClaudeInput);
+  private readonly queue = new MessageQueue((message) =>
+    prepareClaudeInput(
+      // Input can reach this queue without `steer`, as during an approval.
+      this.steerBackgroundController.withoutToolCancellation(message),
+    ),
+  );
   private readonly abortController = new AbortController();
   private readonly effectiveCwd: string;
   private readonly claudeEnv: NodeJS.ProcessEnv;
@@ -221,6 +226,14 @@ class ClaudeSession {
       ? this.agentctlSessionEnvBridge.extendEnv(baseClaudeEnv)
       : baseClaudeEnv;
 
+    this.steerBackgroundController = new ClaudeSteerBackgroundController({
+      settings:
+        options.claudeSteerBackgroundBash ??
+        DEFAULT_CLAUDE_STEER_BACKGROUND_BASH,
+      backgroundTask: (toolUseId) => this.sdkQuery.backgroundTasks(toolUseId),
+      signal: this.abortController.signal,
+    });
+
     // Push the initial message into the queue (if provided)
     // If no message, the agent will wait until one is pushed
     if (options.initialMessage) {
@@ -243,13 +256,6 @@ class ClaudeSession {
       effectiveCwd,
       options.restoredGoal,
     );
-    this.steerBackgroundController = new ClaudeSteerBackgroundController({
-      settings:
-        options.claudeSteerBackgroundBash ??
-        DEFAULT_CLAUDE_STEER_BACKGROUND_BASH,
-      backgroundTask: (toolUseId) => this.sdkQuery.backgroundTasks(toolUseId),
-      signal: this.abortController.signal,
-    });
     this.iterator = this.openIterator();
   }
 
@@ -446,9 +452,7 @@ class ClaudeSession {
       message,
       this.abortController.signal,
     );
-    this.queue.push(
-      this.steerBackgroundController.withoutToolCancellation(message),
-    );
+    this.queue.push(message);
     void this.steerBackgroundController
       .backgroundAfter(yielded)
       .catch((error) => {

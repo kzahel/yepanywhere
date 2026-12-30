@@ -32,7 +32,7 @@ import {
   DeliveryDeadlineTimer,
   earlierFromSender,
   entriesDueForSteering,
-  postponeDeadline,
+  REFUSED_RETRY_MS,
   takenAlongBySends,
   withDeadline,
 } from "./delivery-deadlines.js";
@@ -69,6 +69,8 @@ export interface ProcessDeferredQueueHost
   readonly deferredDelivery: DeferredDeliveryOptions | undefined;
   getProviderRetentionSnapshot(): ProviderRetentionSnapshot;
   isRetainingProviderWork(): boolean;
+  /** Ends a turn that waited for a steer which no longer needs one. */
+  releaseHeldTurnBoundary(): void;
   /** Needle of the assistant output a sender had last seen. */
   lastSeenAssistantHead(): string | undefined;
   continueAfterTurnBoundary(): void;
@@ -92,6 +94,11 @@ export class ProcessDeferredQueue {
   private readonly deadlines = new DeliveryDeadlineTimer(() =>
     this.steerDueEntries(),
   );
+
+  /** Entries in a steer that the turn has not answered; still durable. */
+  private unanswered: DeferredQueueEntry[] = [];
+
+  private steeringInOrder = false;
 
   /** Recently promoted groups kept briefly so a rejected worker push can restore them. */
   private recentlyPromoted = new Map<string, DeferredQueueEntry[]>();
@@ -248,8 +255,12 @@ export class ProcessDeferredQueue {
    * this queue under a deadline that has already passed.
    */
   queueMessageInSenderOrder(message: UserMessage): InputDeliveryResult {
-    const earlier = earlierFromSender(message, this.entries);
-    if (earlier?.length === 0 && !this.host.delivery.steerUnsettled)
+    const earlier = earlierFromSender(message, this.entries, this.dueAtTurnEnd);
+    if (
+      earlier?.length === 0 &&
+      !this.host.delivery.steerUnsettled &&
+      !this.holdsAllInput
+    )
       return this.queueMessage(message);
     const deferred = this.deferMessage(withDeadline(message, Date.now()), {
       promoteIfReady: !earlier?.length,
@@ -260,11 +271,21 @@ export class ProcessDeferredQueue {
       earlier?.length &&
       this.host.lifecycle.state.type === "idle" &&
       !this.holdsAllInput
-    )
-      this.steerInOrder(earlier);
+    ) {
+      // Empty if a subscriber cancelled the message as it was announced.
+      const along = takenAlongBySends(this.entries, this.dueAtTurnEnd);
+      this.steerInOrder(earlier.filter((entry) => along.has(entry)));
+    }
     this.steerDueEntries();
     return deferred;
   }
+
+  private readonly dueAtTurnEnd = (entry: DeferredQueueEntry): boolean =>
+    deliversAtTurnEnd(
+      entry,
+      this.host.identity.provider,
+      this.host.getProviderRetentionSnapshot().retained,
+    );
 
   private get holdsAllInput(): boolean {
     return this.compactionBlocksInput || this.host.configurationHold.active;
@@ -277,6 +298,14 @@ export class ProcessDeferredQueue {
 
   /** Input that waited for a steer's outcome can follow it now. */
   observeSteerSettled(): void {
+    // A detaching or ended owner answers for no one: the next owner finds these.
+    if (
+      !this.host.delivery.steerUnanswered &&
+      !this.host.admission.rejectionError()
+    ) {
+      this.host.persistence.deleteEntries(this.unanswered, "promoted");
+      this.unanswered = [];
+    }
     this.steerDueEntries();
   }
 
@@ -300,7 +329,7 @@ export class ProcessDeferredQueue {
       this.host.admission.rejectionError()
     )
       return;
-    const due = entriesDueForSteering(this.entries, now);
+    const due = entriesDueForSteering(this.entries, now, this.dueAtTurnEnd);
     if (due.length === 0) return;
     const steered = this.steerInOrder(due);
     if (steered === 0) return;
@@ -529,15 +558,14 @@ export class ProcessDeferredQueue {
       return false;
     }
 
-    const { retained } = this.host.getProviderRetentionSnapshot();
     const unheld = withoutSendsBehindCompaction(this.entries);
-    const takenAlong = takenAlongBySends(unheld);
-    const { deliverable: eligible, held } = withoutCompactionHeldPatientTail(
-      unheld.filter(
-        (entry) =>
-          takenAlong.has(entry) ||
-          deliversAtTurnEnd(entry, this.host.identity.provider, retained),
-      ),
+    const takenAlong = takenAlongBySends(unheld, this.dueAtTurnEnd);
+    const due = unheld.filter(
+      (entry) => takenAlong.has(entry) || this.dueAtTurnEnd(entry),
+    );
+    const { deliverable, held } = withoutCompactionHeldPatientTail(due);
+    const eligible = due.filter(
+      (entry) => takenAlong.has(entry) || deliverable.includes(entry),
     );
     this.noteDueCompactionGate(held);
     if (eligible.length === 0) {
@@ -549,10 +577,9 @@ export class ProcessDeferredQueue {
     );
     if (eligible[0]?.compact) return this.compaction.start(eligible[0]);
     const compactIndex = eligible.findIndex((entry) => entry.compact);
-    const deliverable =
-      compactIndex < 0 ? eligible : eligible.slice(0, compactIndex);
-    const joined = leadingJoinGroup(deliverable, joinWindowSeconds);
-    const sends = senderGroups(leadingSends(deliverable))[0] ?? [];
+    const next = compactIndex < 0 ? eligible : eligible.slice(0, compactIndex);
+    const joined = leadingJoinGroup(next, joinWindowSeconds);
+    const sends = senderGroups(leadingSends(next))[0] ?? [];
     return this.deliverDeferredGroup(
       sends.length > joined.length ? sends : joined,
       { allowSteer: false },
@@ -641,6 +668,7 @@ export class ProcessDeferredQueue {
       this.host.lifecycle.state.type !== "terminated" &&
       !this.host.admission.rejectionError();
     if (requeued) this.requeueRejectedPush(message);
+    this.host.releaseHeldTurnBoundary();
     this.host.delivery.notifyApiInputPushRejected(message, error, requeued);
   }
 
@@ -657,7 +685,8 @@ export class ProcessDeferredQueue {
     if (key) this.recentlyPromoted.delete(key);
     const entries: DeferredQueueEntry[] = restored
       ? restored.map((entry) => ({
-          ...postponeDeadline(entry, Date.now()),
+          ...entry,
+          steerRetryAt: Date.now() + REFUSED_RETRY_MS,
           persistedQueueId: undefined,
         }))
       : [
@@ -877,15 +906,22 @@ export class ProcessDeferredQueue {
     const { joinWindowSeconds } = resolveDeferredDelivery(
       this.host.deferredDelivery,
     );
+    // A subscriber that sends in reply to an echo waits for the next check.
+    if (this.steeringInOrder) return 0;
+    this.steeringInOrder = true;
     let steered = 0;
-    for (const batch of joinGroups(entries, joinWindowSeconds)) {
-      if (this.host.delivery.steerUnsettled) break;
-      // A subscriber may have cancelled any of these since the last batch.
-      const live = batch.filter((entry) => this.entries.includes(entry));
-      if (live.length === 0) continue;
-      const result = this.steerEntries([live], toSteeredMessage);
-      if (result.steered === 0) break;
-      steered += result.steered;
+    try {
+      for (const batch of joinGroups(entries, joinWindowSeconds)) {
+        if (this.host.delivery.steerUnsettled) break;
+        // A subscriber may have cancelled any of these since the last batch.
+        const live = batch.filter((entry) => this.entries.includes(entry));
+        if (live.length === 0) continue;
+        const result = this.steerEntries([live], toSteeredMessage);
+        if (result.steered === 0) break;
+        steered += result.steered;
+      }
+    } finally {
+      this.steeringInOrder = false;
     }
     return steered;
   }
@@ -932,7 +968,9 @@ export class ProcessDeferredQueue {
       }
       const sentEntries = new Set(turn.entries);
       this.entries = this.entries.filter((entry) => !sentEntries.has(entry));
-      this.host.persistence.deleteEntries(turn.entries, "promoted");
+      if (this.host.delivery.steerUnanswered)
+        this.unanswered.push(...turn.entries);
+      else this.host.persistence.deleteEntries(turn.entries, "promoted");
       this.rememberPromoted(turn.providerTurn, turn.entries);
       steered += turn.entries.length;
     }

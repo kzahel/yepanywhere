@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { HostedMessageQueue } from "../src/sdk/providers/hosted-message-queue.js";
 import type { UserMessage } from "../src/sdk/types.js";
 import {
   CONCAT_SEPARATOR,
@@ -230,7 +231,7 @@ it("offers one steer at a time, and none past a refused one", async () => {
   expect(offered).toEqual(["one", "two", "three", "four"]);
 });
 
-it("keeps a patient message durable until the turn is offered it", async () => {
+it("keeps a patient message durable until the turn answers for it", async () => {
   await withSessionQueuePersistence(async ({ service, projectId }) => {
     const { answer } = answeredByHand({
       projectId,
@@ -244,11 +245,98 @@ it("keeps a patient message durable until the turn is offered it", async () => {
     });
     await vi.advanceTimersByTimeAsync(MINUTE);
     await turn.process.waitForPatientQueuePersistenceIdle();
-    expect(service.list().map(({ message }) => message.text)).toEqual(["two"]);
+    const durable = async () => {
+      await turn.process.waitForPatientQueuePersistenceIdle();
+      return service.list().map(({ message }) => message.text);
+    };
+    expect(await durable()).toEqual(["two"]);
     await answer(true);
-    await turn.process.waitForPatientQueuePersistenceIdle();
-    expect(service.list()).toEqual([]);
+    expect(turn.waiting()).toEqual([]);
+    expect(await durable()).toEqual(["two"]);
+    await answer(true);
+    expect(await durable()).toEqual([]);
   });
+});
+
+/** A hosted worker that refuses "one", first as a steer and then as input. */
+async function refusedByWorker(beforeRefusal = async () => {}) {
+  const pushes: UserMessage[] = [];
+  const queue = new HostedMessageQueue(
+    0,
+    (event) => {
+      const { type, message } = event as { type: string; message: UserMessage };
+      if (type === "queuePush") pushes.push(message);
+    },
+    async () => {
+      throw new Error("Unexpected call to the worker");
+    },
+  );
+  const pushed = () => pushes.map(({ text }) => text);
+  const { offered, answer } = answeredByHand({ queue });
+  turn.add("one", { from: "boss", after: MINUTE });
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  steer("two");
+  await beforeRefusal();
+  await answer(false);
+  expect(pushed()).toEqual(["one"]);
+  queue.rejectPendingPush(pushes[0]!.uuid!, "refused");
+  await vi.advanceTimersByTimeAsync(1000);
+  return { offered, pushed };
+}
+
+it("waits before steering input a worker refused, and holds what follows it", async () => {
+  const { offered } = await refusedByWorker();
+  expect(offered).toEqual(["one"]);
+  expect(turn.waiting()).toEqual(["one", "two"]);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(offered).toEqual(["one", "one"]);
+});
+
+it("restores input a worker refused before the held turn end releases the next", async () => {
+  const { offered, pushed } = await refusedByWorker(() =>
+    turn.emit({ type: "result" }),
+  );
+  expect(pushed()).toEqual(["one", "one"]);
+  // The next turn began with "one", so "two" can follow it there.
+  expect(offered).toEqual(["one", "two"]);
+});
+
+it("never passes another sender's patient compaction that is due at the turn's end", async () => {
+  turn = startTurn();
+  turn.add("/compact", {
+    from: "other",
+    queuedCompact: { argument: "" },
+    metadata: { deliveryIntent: "patient" },
+  } as never);
+  turn.add("one", { from: "boss", after: 1000 });
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  expect(turn.steered).toEqual([]);
+});
+
+it("offers input once when a subscriber sends more in reply to its echo", async () => {
+  turn = startTurn();
+  turn.add("one", { from: "boss", after: 1000 });
+  let replied = false;
+  turn.process.subscribe((event) => {
+    if (event.type !== "message" || replied) return;
+    replied = true;
+    steer("two");
+  });
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(turn.steered).toEqual(["one", "two"]);
+});
+
+it("keeps held steers apart at the turn's end without a batch window", async () => {
+  turn = startTurn({ steers: false });
+  turn.add("one", { from: "boss" });
+  steer("two");
+  steer("three");
+  const delivered: string[][] = [];
+  for (let i = 0; i < 3; i++) {
+    await turn.emit({ type: "result" });
+    delivered.push(turn.queue.drain().map(({ text }) => text));
+  }
+  expect(delivered).toEqual([["one"], ["two"], ["three"]]);
 });
 
 it("steers a held steer after its sender's patient input when a compaction is cancelled", async () => {
@@ -329,11 +417,13 @@ it("steers input that came due while the session's settings were changing", asyn
     model: "next",
     requestedModel: "next",
   });
-  turn.add("one", { from: "boss", after: 1000 });
+  // A steer sent at once waits for the same release.
+  steer("one");
+  turn.add("two", { from: "other", after: 1000 });
   await vi.advanceTimersByTimeAsync(MINUTE);
   expect(turn.steered).toEqual([]);
   applied();
   await change;
   await vi.advanceTimersByTimeAsync(1000);
-  expect(turn.steered).toEqual(["one"]);
+  expect(turn.steered).toEqual(["one", "two"]);
 });

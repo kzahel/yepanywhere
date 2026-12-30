@@ -251,7 +251,8 @@ Both follow your settings for your own steers and do not stop a running command.
 Claude Code moves the command to the background, reads the message, and can then
 wait for the command again.
 
-Your earlier queued messages go first, in order. Providers that cannot steer
+Your earlier queued messages go first, in order; servers too old for
+`--steer-after` let a steer pass them. Providers that cannot steer
 keep the message until the turn ends. `ya-v0 roster` and `ya-v0 sessions` show
 how long each turn has run and how many messages wait. List them with
 `ya-v0 inputs ID`, and drop one a newer message replaces with

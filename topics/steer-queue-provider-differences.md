@@ -384,7 +384,9 @@ cuts the reply short. A call is outstanding from the moment Claude starts
 writing it (the streamed `tool_use` block start), so a steer neither discards a
 half-written command nor cancels it in the gap before launch. During an automatic
 compaction `now` would discard the summary being written, so YA uses `next` then
-too; the composer makes the same choice, but v0 steers do not pass through it. Otherwise the steer goes as `next` with the same
+too; the composer makes the same choice, but v0 steers do not pass through it. The
+check covers everything entering Claude's queue. It runs in the provider worker,
+so a worker kept across a server reload has the version it started with. Otherwise the steer goes as `next` with the same
 backgrounding, which was as prompt in the probes and cancelled nothing
 (maintainer direction 2026-12-23: steering must not interrupt Claude's
 commands).

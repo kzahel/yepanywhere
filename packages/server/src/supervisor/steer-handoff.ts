@@ -15,6 +15,10 @@ export class SteerHandoff {
   private readonly queuedSteers = new Set<string>();
   private boundaryHeld = false;
 
+  get hasUnanswered(): boolean {
+    return this.unanswered.size > 0;
+  }
+
   /** Whether a steer is unanswered, or was queued and is not yet taken. */
   get pending(): boolean {
     return this.unanswered.size > 0 || this.queuedSteers.size > 0;

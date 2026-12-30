@@ -128,10 +128,11 @@ patience counts quiet time after verified idle.
 - Where the provider cannot steer, the entry stays in YA's queue, editable, until
   the turn ends.
 - One timer per process serves the earliest deadline, only while a turn can take
-  input. Input that a provider worker refuses is queued again and not steered for
-  another 30 seconds.
+  input. Input that a provider worker refuses is queued again; neither it nor what
+  must follow it is steered for another 30 seconds.
 - Codex and others answer each steer. YA offers one at a time and keeps the rest
-  in its queue, durable and cancellable, until that answer. A steer the turn
+  in its queue, durable and cancellable, until that answer. A patient message on
+  offer stays durable until it is answered, so a server reload cannot lose it. A steer the turn
   refuses goes to the provider's queue for the next turn, and what follows it
   waits until that turn has taken it.
 
