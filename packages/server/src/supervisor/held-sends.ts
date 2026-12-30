@@ -1,5 +1,8 @@
 import type { UserMessage } from "../sdk/types.js";
-import type { DeferredQueueEntry } from "./deferred-queue-entries.js";
+import {
+  type DeferredQueueEntry,
+  deliveryDeadlineMs,
+} from "./deferred-queue-entries.js";
 
 /**
  * A Send (steer or direct) keeps its intent when a compaction makes it wait
@@ -16,12 +19,25 @@ export function isSend(message: UserMessage): boolean {
   );
 }
 
+/**
+ * A Send kept behind its own sender's earlier input. Its delivery deadline, set
+ * when it was sent, steers both in order; other senders' Sends may pass it.
+ */
+export function isOrderedSend(message: UserMessage): boolean {
+  return isSend(message) && deliveryDeadlineMs({ message }) !== null;
+}
+
 /** Whether this Send must wait behind Sends already waiting. */
 export function waitsBehindHeldSends(
   message: UserMessage,
   queue: readonly DeferredQueueEntry[],
 ): boolean {
-  return isSend(message) && queue.some((entry) => isSend(entry.message));
+  return (
+    isSend(message) &&
+    queue.some(
+      (entry) => isSend(entry.message) && !isOrderedSend(entry.message),
+    )
+  );
 }
 
 /** The queue without the Sends that a compaction ahead of them still holds. */

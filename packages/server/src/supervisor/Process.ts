@@ -407,6 +407,7 @@ export class Process {
       this.messageQueue,
       {
         finishTransitionToIdle: () => this.turns.finishTransitionToIdle(),
+        resumeDeliveryDeadlines: () => this.turns.resumeDeliveryDeadlines(),
         continueAfterTurnBoundary: (refresh) =>
           this.turns.continueAfterTurnBoundary(refresh),
       },
@@ -439,6 +440,7 @@ export class Process {
         resumeRecapsAfterUserTurn: () =>
           this.recaps.resumeRecapsAfterUserTurn(),
         releaseHeldTurnBoundary: () => this.turns.releaseHeldTurnBoundary(),
+        observeSteerSettled: () => this.deferred.observeSteerSettled(),
       },
       options,
     );

@@ -77,6 +77,8 @@ export interface ProcessInputHost {
   resumeRecapsAfterUserTurn(): void;
   /** Ends a turn that waited for a steer which no longer needs one. */
   releaseHeldTurnBoundary(): void;
+  /** The running turn answered a steer, or one was cancelled. */
+  observeSteerSettled(): void;
 }
 
 export type InputDeliveryResult = {
@@ -98,9 +100,6 @@ export class ProcessInputDelivery {
   private behindNote: Set<string> | undefined;
 
   readonly steerHandoff = new SteerHandoff();
-
-  /** The latest steer still being offered to the running turn. */
-  private steerInFlight: Promise<boolean> | undefined;
 
   /** API submissions this process accepted, oldest first, bounded. */
   private readonly acceptedApiInputs = new Set<string>();
@@ -124,6 +123,23 @@ export class ProcessInputDelivery {
 
   get canSteer(): boolean {
     return this.options.steerFn !== undefined;
+  }
+
+  /**
+   * Whether a steer now could reach the agent ahead of an earlier one: that one
+   * is still being offered to the running turn, or was refused and waits for
+   * the next. A provider that steers through its message queue keeps the order.
+   */
+  get steerUnsettled(): boolean {
+    return !this.steersThroughQueue && this.steerHandoff.pending;
+  }
+
+  /** Acceptance into a queue does not say that the running turn takes it. */
+  private get steersThroughQueue(): boolean {
+    return (
+      !!this.options.steerUsesMessageQueue &&
+      !!this.host.messageQueue.subscribeYielded
+    );
   }
 
   get userTurnVersion(): number {
@@ -488,6 +504,7 @@ export class ProcessInputDelivery {
     });
     this.steerHandoff.dequeued(removed);
     this.host.releaseHeldTurnBoundary();
+    this.host.observeSteerSettled();
     return true;
   }
 
@@ -623,29 +640,17 @@ export class ProcessInputDelivery {
     }
   }
 
-  /**
-   * Offers a steer to the running turn; a refused one is the next turn. A
-   * provider may prepare one steer for longer than the next, so overlapping
-   * steers are offered one at a time, and one behind a refusal is refused too:
-   * otherwise it would reach the agent first.
-   */
+  /** Offers a steer to the running turn; a refused one is the next turn. */
   private async sendSteer(
     steerFn: NonNullable<ProcessInputOptions["steerFn"]>,
     steerMessage: UserMessage,
     message: UserMessage,
     uuid: string,
   ): Promise<void> {
-    // Acceptance into a queue does not say that the running turn takes it.
-    const viaQueue =
-      this.options.steerUsesMessageQueue &&
-      !!this.host.messageQueue.subscribeYielded;
+    const viaQueue = this.steersThroughQueue;
     if (viaQueue) this.steerHandoff.enqueued(message, true);
     else this.steerHandoff.offered(uuid);
-    const earlier = viaQueue ? undefined : this.steerInFlight;
-    const attempt = this.offerSteer(steerFn, steerMessage, earlier);
-    if (!viaQueue) this.steerInFlight = attempt;
-    const steered = await attempt;
-    if (this.steerInFlight === attempt) this.steerInFlight = undefined;
+    const steered = await this.offerSteer(steerFn, steerMessage);
     this.steerHandoff.answered(uuid);
     if (!steered) {
       if (viaQueue) this.steerHandoff.dequeued([message]);
@@ -655,14 +660,13 @@ export class ProcessInputDelivery {
       this.emitNonHumanUserTurn(message, uuid);
     }
     this.host.releaseHeldTurnBoundary();
+    this.host.observeSteerSettled();
   }
 
   private async offerSteer(
     steerFn: NonNullable<ProcessInputOptions["steerFn"]>,
     message: UserMessage,
-    earlier: Promise<boolean> | undefined,
   ): Promise<boolean> {
-    if (earlier && !(await earlier)) return false;
     try {
       return await steerFn(message);
     } catch (error) {

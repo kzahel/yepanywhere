@@ -8,6 +8,7 @@ import {
   TaskLaunchUncertain,
 } from "../routes/task-boundary.js";
 import type {
+  ProviderName,
   SessionQueuedMessageSummary,
   UserMessageMetadata,
 } from "@yep-anywhere/shared";
@@ -41,14 +42,22 @@ export type { InputReceiptPatch } from "./command-contracts.js";
 export interface NativeSessionInputDeps extends SessionQueueSummaryDeps {
   taskDelivery?: TaskDelivery;
   globalInstructions?: () => string | undefined;
+  /** The Steer now choice that the composer starts from for a provider. */
+  steerNowDefault?: (provider: ProviderName) => boolean;
   supervisor: SessionProcessLookup;
   sessionQueuePersistenceService?: SessionQueuePersistenceService;
   attachmentStoragePolicy?: ProjectStoragePolicy;
 }
 
-function inputMessage(request: InputRequest, receipt: ApiReceipt): UserMessage {
+function inputMessage(
+  request: InputRequest,
+  receipt: ApiReceipt,
+  steerNow: boolean | undefined,
+): UserMessage {
   const metadata: UserMessageMetadata = {
     deliveryIntent: request.delivery,
+    // Kept on queued prompts too: a deadline or a later steer may steer them.
+    ...(request.type === "prompt" && steerNow ? { steerNow } : {}),
     ...(request.delivery === "patient"
       ? { patienceSeconds: DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS }
       : {}),
@@ -366,7 +375,11 @@ export function nativeSessionInputs(deps: NativeSessionInputDeps) {
           return sessionEnded;
         return undefined;
       };
-      const message = inputMessage(request, receipt);
+      const message = inputMessage(
+        request,
+        receipt,
+        deps.steerNowDefault?.(process.provider),
+      );
       let prepared: Awaited<ReturnType<typeof prepareInputAttachments>>;
       if (attachments) {
         if (

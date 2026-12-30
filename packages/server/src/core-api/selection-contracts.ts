@@ -295,10 +295,12 @@ const sessionBusynessSchema = z.object({
         .number()
         .int()
         .min(0)
-        .describe("Steers held behind a queued compaction."),
+        .describe(
+          "Steers held behind a compaction, or behind their sender's earlier input.",
+        ),
     })
     .describe(
-      "Everything in YA's live queue by requested delivery, including compactions and what a failed one holds, which queuedInputs leaves out.",
+      "Every message and compaction in YA's live queue by requested delivery, including what a failed compaction holds, which queuedInputs leaves out. YA's own commands, such as /done, count only in queuedInputs.",
     ),
   oldestQueuedAt: z
     .string()

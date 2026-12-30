@@ -49,6 +49,9 @@ function fixture(
     commandsGate?: () => Promise<void>;
     tokens?: number;
     duringUsage?: () => void;
+    steerNowDefault?: boolean;
+    /** Steer through the provider queue, as Claude does. */
+    steers?: boolean;
   } = {},
 ) {
   const c = createControllableIterator();
@@ -66,6 +69,15 @@ function fixture(
     provider: options.provider ?? "codex",
     queue,
     runProviderCommandFn: run,
+    ...(options.steers
+      ? {
+          steerUsesMessageQueue: true,
+          steerFn: async (message) => {
+            queue.push(message);
+            return true;
+          },
+        }
+      : {}),
     supportedCommandsFn: async () => {
       await options.commandsGate?.();
       return (options.commands ?? ["compact"]).map((name) => ({
@@ -117,6 +129,7 @@ function fixture(
       sessionQueuePersistenceService: options.persistence,
       attachmentStoragePolicy: options.attachmentStoragePolicy,
       globalInstructions: () => undefined,
+      steerNowDefault: () => options.steerNowDefault ?? false,
     }),
     () => enabled,
     undefined,
@@ -663,7 +676,7 @@ it("steers exact text without provider-command translation and releases observer
 it.each([true, false])(
   "sends a steer after its sender's own queued input, in a running turn: %s",
   async (inTurn) => {
-    const f = fixture({ provider: "claude" });
+    const f = fixture({ provider: "claude", steers: true });
     if (!inTurn) await f.event({ type: "result" });
     const steer = { type: "prompt", delivery: "steer" };
     // Patient input waits even at rest, for the session's quiet interval.
@@ -685,6 +698,34 @@ it.each([true, false])(
     expect((await f.list()).map(({ id }) => id)).toEqual(["user-1"]);
     for (const { id } of [first, second])
       expect(f.store.get(id)?.input?.status).toBe("released");
+  },
+);
+
+it.each([true, false])(
+  "steers by the user's own Steer now choice: %s",
+  async (steerNowDefault) => {
+    const f = fixture({
+      provider: "claude",
+      steers: true,
+      steerNowDefault,
+    });
+    await f.create("queued-first", { type: "prompt", text: "FIRST" });
+    await f.create("then-steer", {
+      type: "prompt",
+      text: "SECOND",
+      delivery: "steer",
+    });
+    expect(
+      f.queue
+        .drain()
+        .map(({ metadata }) => [
+          metadata?.deliveryIntent,
+          metadata?.steerNow ?? false,
+        ]),
+    ).toEqual([
+      ["steer", steerNowDefault],
+      ["steer", steerNowDefault],
+    ]);
   },
 );
 

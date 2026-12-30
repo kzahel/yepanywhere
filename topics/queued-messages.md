@@ -110,12 +110,16 @@ separate from the two older waits: the batch window compares compose times, and
 patience counts quiet time after verified idle.
 
 - When the deadline passes during a turn, YA steers the entry into it by the
-  provider's ordinary steering lane, never the one that aborts a response or a
-  tool. Its text is unchanged.
+  same lane, under the same settings, as the user's own Send: **Steer now** for
+  that provider, the Claude foreground-Bash policy, and the Codex steering mode.
+  Its text is unchanged. With the defaults the agent reads it before its next
+  action, or on Codex after the tool call it is making, and no running command is
+  stopped. Claude Code moves a foreground Bash command to the background, keeps
+  its output, and can go back to waiting for it after reading the message.
 - Earlier queued entries from the same sender go first, in queue order, whether
   regular or patient. Later ones and other senders' entries keep their places.
-  With a batch window above 0, adjacent entries from one sender join into one
-  steer; with 0 each is its own steer.
+  Entries from one sender composed within the batch window of each other join
+  into one steer; with a window of 0 each is its own steer.
 - It holds while the session waits for an approval or answer, and behind a
   compaction that the same sender queued or that is due at the turn's end. It is
   steered once that clears, if a turn is still running.
@@ -126,12 +130,15 @@ patience counts quiet time after verified idle.
 - One timer per process serves the earliest deadline, only while a turn can take
   input. Input that a provider worker refuses is queued again and not steered for
   another 30 seconds.
+- Codex and others answer each steer. YA offers one at a time and keeps the rest
+  in its queue, durable and cancellable, until that answer. A steer the turn
+  refuses goes to the provider's queue for the next turn, and what follows it
+  waits until that turn has taken it.
 
-The composer sets no deadlines. A v0 `steer` follows the same order rule at once;
-a user's Send may still pass their queued messages, as below.
-
-Overlapping steers to one provider are offered one at a time. If one is refused,
-those behind it are queued after it instead of reaching the agent first.
+The composer sets no deadlines. A v0 `steer` follows the same order rule at once:
+when it cannot go yet, it waits in the queue under a deadline already past. If the
+turn ends first, its sender's earlier patient input goes ahead of it then too. A
+user's Send may still pass their queued messages, as below.
 
 ## Explicit queued compaction
 

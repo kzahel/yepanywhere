@@ -878,7 +878,7 @@ export interface ClientDefaults {
   /**
    * Per-provider override of `steerNowDefault`. An absent provider inherits
    * the global default; there is no stored "inherit" value. Resolve through
-   * the client's `resolveSteerNowDefault`.
+   * `resolveSteerNowDefault`.
    */
   steerNowDefaultByProvider?: Partial<Record<ProviderName, boolean>>;
   /**
@@ -921,6 +921,17 @@ export interface ClientDefaults {
    * provider can accept the threshold natively. Global and off when absent.
    */
   forceYaOrchestratedCompaction?: boolean;
+}
+
+/** A provider's own Steer now choice, else the global default. */
+export function resolveSteerNowDefault(
+  defaults: ClientDefaults | undefined,
+  provider: ProviderName | null | undefined,
+): boolean {
+  const own = provider
+    ? defaults?.steerNowDefaultByProvider?.[provider]
+    : undefined;
+  return own ?? defaults?.steerNowDefault ?? DEFAULT_STEER_NOW_ENABLED;
 }
 
 /**

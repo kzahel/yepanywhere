@@ -206,6 +206,10 @@ export class ProcessTurnBoundary {
     this.continueAfterTurnBoundary(true);
   }
 
+  resumeDeliveryDeadlines(): void {
+    this.host.deferred.observeStateChange();
+  }
+
   continueAfterTurnBoundary(refreshIdleState = false): void {
     // Promote deferred messages as the same stitched user turn the provider
     // receives, so the live echo and later transcript catch-up agree.

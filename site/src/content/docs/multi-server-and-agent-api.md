@@ -244,8 +244,12 @@ A follow-up from `ya-v0 send ID` waits until the session's current turn ends,
 which can take many minutes. To reach a working session sooner:
 
 - `--steer-after 60` gives the message to the turn if it is still running
-  after 60 seconds, without interrupting a running tool.
+  after 60 seconds.
 - `--delivery steer` does so at once.
+
+Both follow your settings for your own steers and do not stop a running command.
+Claude Code moves the command to the background, reads the message, and can then
+wait for the command again.
 
 Your earlier queued messages go first, in order. Providers that cannot steer
 keep the message until the turn ends. `ya-v0 roster` and `ya-v0 sessions` show

@@ -1,7 +1,5 @@
 import {
   ALL_PROVIDERS,
-  type ClientDefaults,
-  DEFAULT_STEER_NOW_ENABLED,
   type ProviderInfo,
   type ProviderName,
 } from "@yep-anywhere/shared";
@@ -71,17 +69,6 @@ export function resolveSessionProviderCapabilities(params: {
       : staticSupportsSteering,
     supportsSteerNow: providerSupportsSteerNow(providerInfo),
   };
-}
-
-/** A provider's own Steer now choice, else the global default. */
-export function resolveSteerNowDefault(
-  defaults: ClientDefaults | undefined,
-  provider: ProviderName | null | undefined,
-): boolean {
-  const own = provider
-    ? defaults?.steerNowDefaultByProvider?.[provider]
-    : undefined;
-  return own ?? defaults?.steerNowDefault ?? DEFAULT_STEER_NOW_ENABLED;
 }
 
 /** Whether a provider offers the per-message "now" steering lane. */

@@ -55,6 +55,17 @@ export function leadingJoinGroup(
   return group;
 }
 
+/** Every turn `entries` make under the join window, in order. */
+export function joinGroups(
+  entries: DeferredQueueEntry[],
+  joinWindowSeconds: number,
+): DeferredQueueEntry[][] {
+  const groups: DeferredQueueEntry[][] = [];
+  for (let next = 0; next < entries.length; next += groups.at(-1)!.length)
+    groups.push(leadingJoinGroup(entries.slice(next), joinWindowSeconds));
+  return groups;
+}
+
 /**
  * Server-clock epoch ms a deferred message was composed/queued. Prefers the
  * route-stamped `serverReceivedAt` and falls back to the queue-entry

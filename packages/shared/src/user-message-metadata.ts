@@ -162,9 +162,8 @@ export interface UserMessageMetadata {
   compactAboveContextPercent?: number;
   /**
    * Steer with the provider's most-urgent lane (Claude `priority: "now"`:
-   * abort in-flight sampling, auto-background running tools). Only
-   * meaningful with deliveryIntent "steer" on providers reporting
-   * supportsSteerNow.
+   * abort in-flight sampling). Has an effect only once deliveryIntent is
+   * "steer", on providers reporting supportsSteerNow.
    */
   steerNow?: boolean;
   composition?: UserMessageCompositionMetadata;

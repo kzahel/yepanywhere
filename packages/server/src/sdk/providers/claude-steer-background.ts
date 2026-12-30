@@ -79,6 +79,7 @@ function messageContent(message: SDKMessage) {
 export class ClaudeSteerBackgroundController {
   /** Main-turn tool calls of any kind that have no result yet. */
   private readonly unsettledTools = new Set<string>();
+  private compacting = false;
   private readonly foregroundBash = new Map<string, ForegroundBash>();
   private readonly backgroundInFlight = new Map<string, Promise<void>>();
   private readonly matchesCommand: (command: string) => boolean;
@@ -101,6 +102,13 @@ export class ClaudeSteerBackgroundController {
     if (message.parent_tool_use_id) return;
     if (message.type === "result") {
       this.unsettledTools.clear();
+      this.compacting = false;
+      return;
+    }
+    if (message.type === "system") {
+      if (message.subtype === "status")
+        this.compacting = message.status === "compacting";
+      else if (message.subtype === "compact_boundary") this.compacting = false;
       return;
     }
 
@@ -160,10 +168,13 @@ export class ClaudeSteerBackgroundController {
    * Claude's `now` lane rejects every tool call that has not started, telling
    * Claude the user declined it. Keep `now` for cutting a reply short; while
    * tool calls are outstanding, `next` plus backgrounding is as prompt and
-   * cancels nothing.
+   * cancels nothing. During a compaction `now` would discard the summary.
    */
   withoutToolCancellation(steer: UserMessage): UserMessage {
-    if (!steer.metadata?.steerNow || this.unsettledTools.size === 0)
+    if (
+      !steer.metadata?.steerNow ||
+      (this.unsettledTools.size === 0 && !this.compacting)
+    )
       return steer;
     return { ...steer, metadata: { ...steer.metadata, steerNow: undefined } };
   }

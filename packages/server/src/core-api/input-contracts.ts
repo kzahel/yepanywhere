@@ -48,7 +48,7 @@ const pendingInputSchema = z.object({
     .string()
     .optional()
     .describe(
-      "When a turn still running stops holding this input and it is steered in. Omitted without a steerAfterSeconds deadline.",
+      "When a turn still running stops holding this input and it is steered in. Set by steerAfterSeconds, and already past on a steer that waits for its sender's earlier input.",
     ),
   creator: z
     .object({

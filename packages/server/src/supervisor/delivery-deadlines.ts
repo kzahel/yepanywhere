@@ -6,6 +6,7 @@ import {
   hasPatientQueueIntent,
   isCompactionGateOpen,
 } from "./deferred-queue-entries.js";
+import { isOrderedSend } from "./held-sends.js";
 
 /** Lets a turn that has just begun become steerable, and bounds re-checks. */
 const MIN_CHECK_DELAY_MS = 250;
@@ -58,6 +59,29 @@ export function entriesDueForSteering(
   return entries.filter((entry) => due.has(entry));
 }
 
+/** Input that a Send of its sender takes along, so that neither passes. */
+export function takenAlongBySends(
+  entries: readonly DeferredQueueEntry[],
+): Set<DeferredQueueEntry> {
+  return new Set(
+    entries.flatMap((entry, index) =>
+      isOrderedSend(entry.message)
+        ? (earlierFromSender(entry.message, entries.slice(0, index)) ?? [])
+        : [],
+    ),
+  );
+}
+
+export function withDeadline(message: UserMessage, at: number): UserMessage {
+  return {
+    ...message,
+    metadata: {
+      ...message.metadata,
+      deliveryDeadlineAt: new Date(at).toISOString(),
+    },
+  };
+}
+
 /** A refused entry's deadline moves on, so refusals cannot repeat in a loop. */
 export function postponeDeadline(
   entry: DeferredQueueEntry,
@@ -67,13 +91,7 @@ export function postponeDeadline(
   if (deadline === null || deadline > now + REFUSED_RETRY_MS) return entry;
   return {
     ...entry,
-    message: {
-      ...entry.message,
-      metadata: {
-        ...entry.message.metadata,
-        deliveryDeadlineAt: new Date(now + REFUSED_RETRY_MS).toISOString(),
-      },
-    },
+    message: withDeadline(entry.message, now + REFUSED_RETRY_MS),
   };
 }
 
@@ -83,29 +101,41 @@ export function postponeDeadline(
  */
 export class DeliveryDeadlineTimer {
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private checkAt = Infinity;
 
   constructor(private readonly onDue: () => void) {}
 
   /**
    * Plan the next check. `after` leaves out deadlines already acted on, which
-   * only a later queue or state change can make deliverable.
+   * only a later queue or state change can make deliverable. A sooner check
+   * already planned stands, so frequent changes cannot keep putting it off.
    */
   plan(entries: readonly DeferredQueueEntry[], after = -Infinity): void {
-    this.clear();
     const deadlines = entries
       .map(deliveryDeadlineMs)
       .filter((ms): ms is number => ms !== null && ms > after);
-    if (deadlines.length === 0) return;
+    if (deadlines.length === 0) {
+      this.clear();
+      return;
+    }
+    const now = Date.now();
     const delay = Math.min(
-      Math.max(Math.min(...deadlines) - Date.now(), MIN_CHECK_DELAY_MS),
+      Math.max(Math.min(...deadlines) - now, MIN_CHECK_DELAY_MS),
       MAX_CHECK_DELAY_MS,
     );
-    this.timer = setTimeout(this.onDue, delay);
+    if (this.checkAt <= now + delay) return;
+    this.clear();
+    this.checkAt = now + delay;
+    this.timer = setTimeout(() => {
+      this.clear();
+      this.onDue();
+    }, delay);
     this.timer.unref();
   }
 
   clear(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
+    this.checkAt = Infinity;
   }
 }

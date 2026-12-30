@@ -1055,7 +1055,7 @@ async function assertDeliveryDeadline(conn, base) {
   if (inputDeliveryDeadline !== true)
     throw new CliError(
       "unsupported",
-      "This server has no delivery deadlines; it needs an update or a restart. Nothing was sent. Use --delivery steer, or omit --steer-after",
+      "This server has no delivery deadlines; it needs an update or a restart. Nothing was sent. Omit --steer-after to queue it for the turn's end. Before --delivery steer, cancel or wait for your own queued input: this server lets a steer pass it",
       EXIT_NOT_FOUND_OR_DENIED,
     );
 }

@@ -48,6 +48,12 @@ describe("ClaudeSteerBackgroundController", () => {
         }),
       ).priority;
     expect(priority()).toBe("now");
+    const compacting = (status: string | null) =>
+      controller.observe({ type: "system", subtype: "status", status });
+    compacting("compacting");
+    expect(priority()).toBe("next");
+    compacting(null);
+    expect(priority()).toBe("now");
     controller.observe({
       type: "stream_event",
       event: {

@@ -15,6 +15,11 @@ export class SteerHandoff {
   private readonly queuedSteers = new Set<string>();
   private boundaryHeld = false;
 
+  /** Whether a steer is unanswered, or was queued and is not yet taken. */
+  get pending(): boolean {
+    return this.unanswered.size > 0 || this.queuedSteers.size > 0;
+  }
+
   offered(uuid: string): void {
     this.unanswered.add(uuid);
   }
@@ -56,7 +61,7 @@ export class SteerHandoff {
 
   /** Whether the turn end just reached must wait for a steer. */
   holdBoundary(): boolean {
-    this.boundaryHeld = this.unanswered.size > 0 || this.queuedSteers.size > 0;
+    this.boundaryHeld = this.pending;
     return this.boundaryHeld;
   }
 

@@ -331,7 +331,9 @@ export function planSend({
   if (prepared.turnEffort && busy) {
     return { kind: "queue-instead" };
   }
-  // "Now" aborts the request in flight, which here would be the summary.
+  // "Now" aborts the request in flight, which here would be the summary. The
+  // server decides this from Claude's own stream; this copy can be out of date
+  // and stays only for servers older than that check.
   const steerMetadata =
     isCompacting && metadata?.steerNow
       ? { ...metadata, steerNow: undefined }

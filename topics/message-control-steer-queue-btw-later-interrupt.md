@@ -287,7 +287,9 @@ advance it past never-fetched connector rows.
   summary is done, then takes it at its next boundary, in order with steers
   sent before and after. YA must not turn it into a queued or patient message,
   which later steers would overtake. **Now** is dropped for such a steer, since
-  it would abort the request writing the summary.
+  it would abort the request writing the summary. The server's Claude adapter
+  decides this from the provider stream; the client's own check can be stale and
+  remains for older servers.
 - Only a `/compact` in YA's own queue makes the primary action Queue. Such a
   press is still a Send: it waits for that compaction, never as a patient
   message, and keeps its place among other Sends. See

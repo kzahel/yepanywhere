@@ -29,6 +29,8 @@ export interface ProcessEffortOptions {
 export interface EffortBoundaryHost {
   finishTransitionToIdle(): void;
   continueAfterTurnBoundary(refreshIdleState: boolean): void;
+  /** A settings change that held input inside a running turn is settled. */
+  resumeDeliveryDeadlines(): void;
 }
 
 /**
@@ -213,6 +215,7 @@ export class ProcessEffortControl {
         this.messageQueue.setConfigurationInputHeld?.(false);
         if (this.lifecycle.state.type === "idle" && !this.effortBoundaryBlocked)
           this.boundary.continueAfterTurnBoundary(false);
+        else this.boundary.resumeDeliveryDeadlines();
       },
     );
     this.effortApplyTail = applying.then(

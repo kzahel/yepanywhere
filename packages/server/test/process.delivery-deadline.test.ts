@@ -5,6 +5,7 @@ import {
   MessageQueue,
   Process,
   createControllableIterator,
+  withSessionQueuePersistence,
 } from "./process.test-support.js";
 import type { SDKMessage, UrlProjectId } from "./process.test-support.js";
 
@@ -20,14 +21,30 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+type TurnOptions = Partial<ConstructorParameters<typeof Process>[1]> & {
+  joinWindowSeconds?: number;
+  steers?: boolean;
+};
+
+/** Steer a message from the boss at once, as a v0 steer does. */
+function steer(text: string) {
+  turn.process.queueMessageInSenderOrder({
+    text,
+    tempId: text,
+    metadata: {
+      deliveryIntent: "steer",
+      sourceSessionId: "boss",
+      origin: "coordination",
+    },
+  });
+}
+
 /** A provider in a turn that steers natively, as Codex does. */
-function startTurn(
-  options: {
-    joinWindowSeconds?: number;
-    steers?: boolean;
-    steerFn?: (message: UserMessage) => Promise<boolean>;
-  } = {},
-) {
+function startTurn({
+  joinWindowSeconds = 0,
+  steers = true,
+  ...options
+}: TurnOptions = {}) {
   const provider = createControllableIterator();
   const queue = new MessageQueue();
   const steered: string[] = [];
@@ -39,19 +56,18 @@ function startTurn(
     idleTimeoutMs: 10 * 60 * MINUTE,
     queue,
     deferredDelivery: {
-      joinWindowSeconds: options.joinWindowSeconds ?? 0,
+      joinWindowSeconds,
       composeAnchors: false,
       turnTimestamps: "off",
     },
     runProviderCommandFn: async () => ({ handled: true }),
-    steerFn:
-      options.steers === false
-        ? undefined
-        : (options.steerFn ??
-          (async ({ text }) => {
-            steered.push(text);
-            return true;
-          })),
+    steerFn: steers
+      ? async ({ text }) => {
+          steered.push(text);
+          return true;
+        }
+      : undefined,
+    ...options,
   });
   return {
     process,
@@ -171,24 +187,153 @@ it("waits for an approval, which does not restart the turn's clock", async () =>
   expect(turn.process.turnStartedAt).toBeNull();
 });
 
-it("offers overlapping steers in order, and queues those behind a refusal", async () => {
+/** A provider whose turn answers each steer when the test says so. */
+function answeredByHand(options: TurnOptions = {}) {
   const answers: ((accepted: boolean) => void)[] = [];
   const offered: string[] = [];
   turn = startTurn({
+    ...options,
     steerFn: ({ text }) => {
       offered.push(text);
       return new Promise((resolve) => answers.push(resolve));
     },
   });
+  return {
+    offered,
+    async answer(accepted: boolean) {
+      answers.shift()!(accepted);
+      await vi.advanceTimersByTimeAsync(0);
+    },
+  };
+}
+
+it("offers one steer at a time, and none past a refused one", async () => {
+  const { offered, answer } = answeredByHand();
   for (const text of ["one", "two", "three"])
     turn.add(text, { from: "boss", after: MINUTE });
   await vi.advanceTimersByTimeAsync(MINUTE);
   expect(offered).toEqual(["one"]);
-  answers.shift()!(true);
-  await vi.advanceTimersByTimeAsync(0);
+  expect(turn.waiting()).toEqual(["two", "three"]);
+  await answer(true);
   expect(offered).toEqual(["one", "two"]);
-  answers.shift()!(false);
-  await vi.advanceTimersByTimeAsync(0);
+  await answer(false);
+  steer("four");
+  await vi.advanceTimersByTimeAsync(MINUTE);
   expect(offered).toEqual(["one", "two"]);
-  expect(turn.queue.drain().map(({ text }) => text)).toEqual(["two", "three"]);
+  expect(turn.waiting()).toEqual(["three", "four"]);
+  // The next turn takes the refused steer, so the rest can follow it there.
+  const taken = await turn.queue.generator().next();
+  expect(taken.value?.message.content).toBe("two");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(offered).toEqual(["one", "two", "three"]);
+  await answer(true);
+  expect(offered).toEqual(["one", "two", "three", "four"]);
+});
+
+it("keeps a patient message durable until the turn is offered it", async () => {
+  await withSessionQueuePersistence(async ({ service, projectId }) => {
+    const { answer } = answeredByHand({
+      projectId,
+      sessionQueuePersistenceService: service,
+    });
+    turn.add("one", { from: "boss", after: MINUTE });
+    turn.add("two", {
+      from: "boss",
+      after: MINUTE,
+      metadata: { deliveryIntent: "patient" },
+    });
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await turn.process.waitForPatientQueuePersistenceIdle();
+    expect(service.list().map(({ message }) => message.text)).toEqual(["two"]);
+    await answer(true);
+    await turn.process.waitForPatientQueuePersistenceIdle();
+    expect(service.list()).toEqual([]);
+  });
+});
+
+it("steers a held steer after its sender's patient input when a compaction is cancelled", async () => {
+  turn = startTurn();
+  turn.add("one", { from: "boss", metadata: { deliveryIntent: "patient" } });
+  turn.add("/compact", { queuedCompact: { argument: "" } } as never);
+  steer("two");
+  expect(turn.steered).toEqual([]);
+  turn.process.cancelDeferredMessage("/compact");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(turn.steered).toEqual(["one", "two"]);
+});
+
+it("keeps a steer behind its sender's patient input when the turn ends first", async () => {
+  turn = startTurn({ steers: false, provider: "claude" });
+  turn.add("the user's", { metadata: { deliveryIntent: "patient" } });
+  turn.add("one", { from: "boss", metadata: { deliveryIntent: "patient" } });
+  steer("two");
+  await turn.emit({ type: "result" });
+  expect(turn.queue.drain().map(({ text }) => text)).toEqual(["one"]);
+  expect(turn.waiting()).toEqual(["the user's", "two"]);
+});
+
+it("starts one turn with the sender's earlier input when the session is at rest", async () => {
+  turn = startTurn({ provider: "claude" });
+  await turn.emit({ type: "result" });
+  turn.add("one", { from: "boss", metadata: { deliveryIntent: "patient" } });
+  steer("two");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(turn.queue.drain().map(({ text }) => text)).toEqual(["one"]);
+  expect(turn.steered).toEqual(["two"]);
+  expect(turn.waiting()).toEqual([]);
+});
+
+it("never sends an entry twice when a subscriber cancels the steer it announces", async () => {
+  turn = startTurn();
+  turn.add("one", { from: "boss" });
+  turn.process.subscribe((event) => {
+    if (
+      event.type === "deferred-queue" &&
+      event.reason === "queued" &&
+      event.tempId === "two"
+    )
+      turn.process.cancelDeferredMessage("two");
+  });
+  steer("two");
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  expect(turn.steered).toEqual([]);
+  expect(turn.waiting()).toEqual(["one"]);
+});
+
+it("joins only input composed within the batch window", async () => {
+  turn = startTurn({ joinWindowSeconds: 5 });
+  turn.add("one", { from: "boss" });
+  await vi.advanceTimersByTimeAsync(20 * MINUTE);
+  turn.add("two", { from: "boss", after: 1000 });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(turn.steered).toEqual(["one", "two"]);
+});
+
+it("steers overdue input despite constant queue changes", async () => {
+  turn = startTurn();
+  turn.add("one", { from: "boss", after: 1 });
+  for (let i = 0; i < 5; i++) {
+    await vi.advanceTimersByTimeAsync(100);
+    turn.add(`other ${i}`, { from: "other" });
+  }
+  expect(turn.steered).toEqual(["one"]);
+});
+
+it("steers input that came due while the session's settings were changing", async () => {
+  let applied = () => {};
+  turn = startTurn({
+    setModelFn: () => new Promise<void>((resolve) => (applied = resolve)),
+    setEffortFn: async () => {},
+  });
+  const change = turn.process.setModelAndEffort({
+    model: "next",
+    requestedModel: "next",
+  });
+  turn.add("one", { from: "boss", after: 1000 });
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  expect(turn.steered).toEqual([]);
+  applied();
+  await change;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(turn.steered).toEqual(["one"]);
 });

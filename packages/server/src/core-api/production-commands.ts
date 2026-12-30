@@ -1,4 +1,5 @@
 import { stat } from "node:fs/promises";
+import { resolveSteerNowDefault } from "@yep-anywhere/shared";
 import { taskDelivery, type TaskRewind } from "../routes/task-boundary.js";
 import { SessionCommands } from "./session-commands.js";
 import { nativeSessionCommandOwner } from "./native-session-commands.js";
@@ -71,6 +72,11 @@ export function createProductionApiCommands(
         ),
       globalInstructions: () =>
         effectiveGlobalInstructions(options.serverSettingsService),
+      steerNowDefault: (provider) =>
+        resolveSteerNowDefault(
+          options.serverSettingsService?.getSetting("clientDefaults"),
+          provider,
+        ),
     }),
     () =>
       options.serverSettingsService?.getSetting("agentApiManagementEnabled") ===
