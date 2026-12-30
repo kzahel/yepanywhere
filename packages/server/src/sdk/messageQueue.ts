@@ -119,10 +119,14 @@ export function withoutJoinedPart(
   turn: JoinedMessage,
   tempId: string,
 ): UserMessage | null | undefined {
-  if (!turn[JOINED])
-    return turn.tempIds?.some((id) => id !== tempId) ? null : undefined;
-  const { messages, preamble } = turn[JOINED];
+  const { messages, preamble } = turn[JOINED] ?? { messages: [turn] };
   const kept = messages.filter((message) => !carriesTempId(message, tempId));
+  // One of the messages can itself be a join whose parts are not known.
+  const unknown = messages.some(
+    (message) =>
+      !kept.includes(message) && message.tempIds?.some((id) => id !== tempId),
+  );
+  if (unknown) return null;
   if (kept.length === 0) return undefined;
   const rest = concatUserMessages(kept, preamble);
   const apiSubmissionIds = [...new Set(kept.flatMap(apiInputIds))];

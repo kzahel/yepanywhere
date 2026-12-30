@@ -32,6 +32,13 @@ describe("concatUserMessages", () => {
       tempIds: ["2", "3"],
     });
     expect(withoutJoinedPart(msg("alone", "1"), "1")).toBeUndefined();
+
+    // After a reattach the parts are unknown, also inside an interrupt's join.
+    const reattached = concatUserMessages([returned[0]!, msg("c", "3")]);
+    expect(withoutJoinedPart(reattached, "1")).toBeNull();
+    expect(withoutJoinedPart(reattached, "3")).toMatchObject({
+      tempIds: ["1", "2"],
+    });
   });
 
   it("records every chunk's tempId so the echo can clear chips by identity", () => {
