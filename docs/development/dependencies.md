@@ -312,6 +312,19 @@ jsdom and Babel packages. Temporary exact overrides, installed with
 packages. No workspace override or exclusion is added; the website's separate
 `domutils` 3.x copy is triaged below.
 
+The 2026-12-30 CI audit repair moves `minimatch` to 11.0.31 for
+[superlinear compile-time CPU DoS in `mergeRows`](https://github.com/advisories/GHSA-p9q2-3w37-w9wr)
+and `google-gax -> @grpc/grpc-js` to 1.14.7 for
+[server handler error-message disclosure](https://github.com/advisories/GHSA-f596-whhp-79r4).
+ESLint, `@eslint/config-array`, and `google-gax` already accept those versions
+within their declared ranges; the two existing scoped `minimatch` overrides for
+`@earendil-works/pi-coding-agent` (pinned to 11.0.13) and `glob@10` move from
+11.0.10 to 11.0.31. Temporary top-level overrides installed with
+`--lockfile-only` and then removed kept the lockfile diff limited to these
+packages and `minimatch`'s updated dependencies (`brace-expansion` 5.1.6 and
+`@isaacs/nonrecursive-glob-match` 1.1.14). No new workspace override, audit
+exclusion, or install-script permission is added.
+
 ### Install-script allowlist
 
 The 2026-10-31 fleet implementation adds exact `jose` 6.2.14 and
