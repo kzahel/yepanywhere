@@ -59,7 +59,13 @@ afterEach(async (context) => {
 
 describe.each(providers)("native lifecycle: %s", (provider) => {
   if (["claude", "codex", "pi", "antigravity"].includes(provider))
-    it("live model selection changes the actual next request and cold launch", async () => {
+    it("live model selection changes the actual next request and cold launch", {
+      // Linux passing runs 52403950552..52717067038 measure Antigravity at
+      // 1.330-2.094s across three ACP launches (cold restart + autoFixture)
+      // and 9 turns; run 52727452970 exhausted the former 5s default under
+      // parallel worker contention. Allow 4x that observed lower bound.
+      timeout: provider === "antigravity" ? 20_000 : 5_000,
+    }, async () => {
       const f = await nativeFixture(provider);
       fixture = f;
       const initial = await f.model.next();
