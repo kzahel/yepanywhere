@@ -99,6 +99,13 @@ it says works (graehl, 2026-12-25):
   - A steer based on what the boss saw mid-turn names what it saw and how long
     the turn had run, and treats the work as unfinished, not failed.
   - Refresh a conversation file with `ya-v0 scope` before every read.
+- With commands, it says never to give a session a reading list of only a task
+  file or a `_PROGRAM/*.md` packet (graehl, 2026-12-30). Models take such a list
+  to mean that the boss already walked `PROGRAM.md`, and skip its router table.
+  The boss names the governing `PROGRAM.md` chain too, or tells the session to
+  follow its repo boot first. The same goes for resuming, "resume from" and
+  steering after a compaction, when the session enters a program area or has not
+  cited its governing `PROGRAM.md`.
 - With no connection it says so, gives the reason and the remedy for the boss to
   pass on, and tells it not to look for another way in: a session started
   without the caller's identity is not listed under it.
