@@ -137,6 +137,11 @@ export function useComposerDraftEdits({
       isFocused: () =>
         textareaRef.current !== null &&
         document.activeElement === textareaRef.current,
+      getSelectionRange: () =>
+        textareaRef.current && {
+          start: textareaRef.current.selectionStart,
+          end: textareaRef.current.selectionEnd,
+        },
       setSelectionRange: (start, end) =>
         textareaRef.current?.setSelectionRange(start, end),
       replaceDraftRangeUndoably,

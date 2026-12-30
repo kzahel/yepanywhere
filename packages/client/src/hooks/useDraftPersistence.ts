@@ -88,6 +88,8 @@ export interface DraftControls {
   focus?: (options?: FocusOptions) => void;
   /** True while that textarea holds the keyboard. */
   isFocused?: () => boolean;
+  /** The textarea's selection, which it keeps while unfocused. */
+  getSelectionRange?: () => { start: number; end: number } | null;
   /** Place the textarea caret/selection, if it is mounted. */
   setSelectionRange?: (start: number, end: number) => void;
 }

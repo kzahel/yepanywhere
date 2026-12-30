@@ -1,5 +1,4 @@
 import {
-  type PointerEventHandler,
   type RefObject,
   useCallback,
   useEffect,
@@ -30,6 +29,13 @@ export interface SessionHoverCardAnchor {
   rowRight: number;
   rowBottom: number;
   cursorX: number;
+}
+
+/** What the card needs of a pointer event, from React or the document. */
+export interface HoverPointer {
+  pointerType: string;
+  clientX: number;
+  relatedTarget: EventTarget | null;
 }
 
 interface PreviewRefresh {
@@ -175,8 +181,8 @@ export function useSessionHoverCardController<T extends HTMLElement>({
     [clearShowTimer, releaseVisibility],
   );
 
-  const onPointerEnter = useCallback<PointerEventHandler<T>>(
-    (event) => {
+  const onPointerEnter = useCallback(
+    (event: HoverPointer) => {
       if (event.pointerType === "touch") return;
       cursorXRef.current = event.clientX;
       schedule();
@@ -184,8 +190,8 @@ export function useSessionHoverCardController<T extends HTMLElement>({
     [schedule],
   );
 
-  const onPointerMove = useCallback<PointerEventHandler<T>>(
-    (event) => {
+  const onPointerMove = useCallback(
+    (event: HoverPointer) => {
       if (event.pointerType === "touch") return;
       cursorXRef.current = event.clientX;
       if (!anchorRef.current) schedule();
@@ -193,8 +199,8 @@ export function useSessionHoverCardController<T extends HTMLElement>({
     [schedule],
   );
 
-  const onPointerLeave = useCallback<PointerEventHandler<T>>(
-    (event) => {
+  const onPointerLeave = useCallback(
+    (event: HoverPointer) => {
       const relatedTarget = event.relatedTarget;
       if (
         relatedTarget instanceof Element &&

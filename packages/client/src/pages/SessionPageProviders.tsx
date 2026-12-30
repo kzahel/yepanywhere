@@ -1,4 +1,5 @@
 import type { ReactNode, RefObject } from "react";
+import { BossSessionLinksProvider } from "../components/BossSessionLinksProvider";
 import { SessionIssuesProvider } from "../components/SessionIssuesLink";
 import { AsyncQuestionsProvider } from "../contexts/AsyncQuestionsContext";
 import { SessionComposerProvider } from "../contexts/MobileSelectionReplyContext";
@@ -83,7 +84,13 @@ export function SessionPageProviders({
             sessionId={sessionId}
             messageCount={messages.length}
           >
-            {children}
+            <BossSessionLinksProvider
+              projectId={projectId}
+              sessionId={sessionId}
+              draftControlsRef={draftControlsRef}
+            >
+              {children}
+            </BossSessionLinksProvider>
           </SessionIssuesProvider>
         </SessionComposerProvider>
       </RoutedSessionContext>

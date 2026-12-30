@@ -54,7 +54,7 @@ interface SessionHoverCardProps {
    * absent.
    */
   lastAgentText?: string;
-  provider: ProviderName;
+  provider?: ProviderName;
   model?: string;
   projectName?: string;
   /** Preformatted age line, e.g. "5m ago (est. 2d)"; omitted when null. */
@@ -205,7 +205,7 @@ export function SessionHoverCard({
         </div>
       )}
       <div className={styles.meta}>
-        <ProviderBadge provider={provider} model={model} />
+        {provider && <ProviderBadge provider={provider} model={model} />}
         {projectName && <span className={styles.project}>{projectName}</span>}
         {ageLabel && <span className={styles.age}>{ageLabel}</span>}
         {status && (

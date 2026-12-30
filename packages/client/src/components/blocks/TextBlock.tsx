@@ -21,6 +21,7 @@ import { useRenderModeToggle } from "../../contexts/RenderModeContext";
 import { useProjectPathLinkSettings } from "../../contexts/ProjectPathLinkSettingsContext";
 import { useOptionalSessionMetadata } from "../../contexts/SessionMetadataContext";
 import type { CommentAnchor } from "../../lib/commentAnchors";
+import { BossSessionLinksContext } from "../../contexts/BossSessionLinksContext";
 import { useStreamingMarkdownContext } from "../../contexts/StreamingMarkdownContext";
 import {
   codeFenceRootClass,
@@ -32,6 +33,7 @@ import { useInlineCodeActions } from "../../hooks/useInlineCodeActions";
 import { useStreamingMarkdown } from "../../hooks/useStreamingMarkdown";
 import { useI18n } from "../../i18n";
 import { registerMarkdownCopySource } from "../../lib/markdownSelectionCopy";
+import { annotateBossSessionLinksHtml } from "../../lib/bossSessionLinks";
 import { annotateProjectPathLinksHtml } from "../../lib/projectPathLinks";
 import { FileViewerModal } from "../FilePathLink";
 import {
@@ -54,6 +56,7 @@ import {
   IssueMentionLinksContext,
   IssueMentionText,
 } from "../IssueMentionText";
+import { BossSessionText } from "../BossSessionText";
 import { LinkifiedText } from "../ui/LinkifiedText";
 import {
   findTurnInlineImageAnchor,
@@ -93,6 +96,7 @@ const RenderedHtmlIsland = memo(function RenderedHtmlIsland({
 }) {
   const rewriteHref = useSessionAppLinkRewriter();
   const issueLinks = useContext(IssueMentionLinksContext);
+  const bossLinks = useContext(BossSessionLinksContext)?.links ?? null;
   const { projectPaths, mentionedDirectories } = useProjectPathLinkSettings();
   const renderedHtml = useMemo(() => {
     const withProjectPaths = annotateProjectPathLinksHtml(
@@ -103,10 +107,12 @@ const RenderedHtmlIsland = memo(function RenderedHtmlIsland({
       { projectPaths, mentionedDirectories },
     ).html;
     const withIssues = annotateIssueMentionsHtml(withProjectPaths, issueLinks);
-    const withGlossary = annotateGlossaryHtml(withIssues, artifact).html;
+    const withSessions = annotateBossSessionLinksHtml(withIssues, bossLinks);
+    const withGlossary = annotateGlossaryHtml(withSessions, artifact).html;
     return rewriteSessionAppLinksHtml(withGlossary, rewriteHref);
   }, [
     artifact,
+    bossLinks,
     issueLinks,
     html,
     projectId,
@@ -183,6 +189,8 @@ export const TextBlock = memo(function TextBlock({
       : undefined;
   const publicShare = usePublicShareContext();
   const issueLinks = useContext(IssueMentionLinksContext);
+  const bossSessions = useContext(BossSessionLinksContext);
+  const bossLinks = bossSessions?.links ?? null;
   const rewriteHref = useSessionAppLinkRewriter();
   const sessionMetadata = useOptionalSessionMetadata();
   const projectId =
@@ -197,12 +205,16 @@ export const TextBlock = memo(function TextBlock({
         { projectPaths, mentionedDirectories },
       ).html;
       const withGlossary = annotateGlossaryHtml(
-        annotateIssueMentionsHtml(withProjectPaths, issueLinks),
+        annotateBossSessionLinksHtml(
+          annotateIssueMentionsHtml(withProjectPaths, issueLinks),
+          bossLinks,
+        ),
         glossaryArtifact,
       ).html;
       return rewriteSessionAppLinksHtml(withGlossary, rewriteHref);
     },
     [
+      bossLinks,
       glossaryArtifact,
       issueLinks,
       projectId,
@@ -334,6 +346,7 @@ export const TextBlock = memo(function TextBlock({
   });
   const diagramViewer = useCodeFenceRenderers(copySourceRef);
   const handleContentClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (bossSessions?.onClick(event)) return;
     const target = getImageTarget(event.target);
     if (
       turnImageGallery?.available &&
@@ -506,7 +519,9 @@ export const TextBlock = memo(function TextBlock({
         data-progress-summary={isProgressSummary || undefined}
         onClick={handleContentClick}
         onDoubleClick={inlineCode.handleDoubleClick}
+        onPointerOver={bossSessions?.onPointerOver}
         onContextMenu={(event) => {
+          if (bossSessions?.onContextMenu(event)) return;
           if (!inlineCode.handleContextMenu(event)) handleContextMenu(event);
         }}
       >
@@ -553,7 +568,12 @@ export const TextBlock = memo(function TextBlock({
               <code>
                 <LinkifiedText
                   text={text}
-                  renderText={(plain) => <IssueMentionText text={plain} />}
+                  renderText={(plain) => (
+                    <IssueMentionText
+                      text={plain}
+                      renderText={(rest) => <BossSessionText text={rest} />}
+                    />
+                  )}
                 />
               </code>
             </pre>

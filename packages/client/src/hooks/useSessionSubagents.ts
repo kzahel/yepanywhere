@@ -28,6 +28,7 @@ import {
   providerChildTurn,
 } from "../lib/providerChildStatus";
 import { receivedAt } from "../lib/receivedAt";
+import { sessionPagePath } from "../lib/sessionPagePath";
 import {
   type SessionSubagent,
   type CreatedSessionStatus,
@@ -60,10 +61,6 @@ export interface SessionSubagentsOptions {
   /** The session stream is open. */
   streamConnected: boolean;
   sessionLiveness: SessionLivenessSnapshot | null | undefined;
-}
-
-function sessionHref(basePath: string, projectId: string, sessionId: string) {
-  return `${basePath.replace(/\/$/, "")}/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}`;
 }
 
 interface CreatedSessionRelationship {
@@ -210,7 +207,7 @@ function createdSubagent(
     projectId,
     bossProjectId: member?.projectId,
     id,
-    href: sessionHref(basePath, projectId, id),
+    href: sessionPagePath(basePath, projectId, id),
     title:
       record?.customTitle ||
       (relationship?.hasTitleOverride && relationship.rosterTitle) ||
