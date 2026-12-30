@@ -727,6 +727,77 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     await startFresh.click();
     await composer.fill("");
 
+    // While the server answers, the user writes on or leaves; what was sent
+    // goes to the new session only, and what was refused comes back.
+    const answering = async (reply?: object) => {
+      let release!: () => void;
+      const held = new Promise<void>((done) => {
+        release = done;
+      });
+      await page.route("**/session-creations", async (route) => {
+        await (reply
+          ? held.then(() => route.fulfill({ status: 400, json: reply }))
+          : route.fetch().then(async (response) => {
+              await held;
+              await route.fulfill({ response });
+            }));
+        await page.unroute("**/session-creations");
+      });
+      return release;
+    };
+    const chip = page
+      .locator("[data-attachment-list]")
+      .getByRole("button", { name: "Remove worker-only.txt" });
+    const press = async (text: string) => {
+      await page
+        .locator("input[type=file]")
+        .first()
+        .setInputFiles({
+          name: "worker-only.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("for the worker"),
+        });
+      await expect(chip).toHaveCount(1);
+      await composer.pressSequentially(text);
+      await add.click({ button: "right" });
+      await expect(chip).toHaveCount(0);
+      await page.keyboard.type("Next");
+    };
+    const refusal = { error: "No room", reason: "creation-not-accepted" };
+    let release = await answering();
+    await press("Take this file");
+    release();
+    await expect(
+      page.getByText(/^Started under this boss/).last(),
+    ).toBeVisible();
+    await expect(composer).toHaveValue("Next");
+    await page.reload();
+    await expect(composer).toHaveValue("Next");
+    await expect(chip).toHaveCount(0);
+    await composer.fill("");
+
+    release = await answering(refusal);
+    await press("Refused here");
+    release();
+    await expect(composer).toHaveValue("Refused here\n\nNext");
+    await expect(chip).toHaveCount(1);
+    await expect(startFresh).toHaveCount(0);
+    await chip.click();
+    await expect(chip).toHaveCount(0);
+    await composer.fill("");
+
+    release = await answering(refusal);
+    await press("Refused elsewhere");
+    await sidebar.getByRole("link", { name: QUERY }).first().click();
+    await page.waitForURL(new RegExp(`/sessions/${ids[QUERY]}$`));
+    release();
+    await expect(page.getByText(/No room/).last()).toBeVisible();
+    await expect(composer).toHaveValue("");
+    await page.goBack();
+    await expect(composer).toHaveValue("Refused elsewhere\n\nNext");
+    await expect(chip).toHaveCount(1);
+    await composer.fill("");
+
     await page
       .locator("header")
       .getByRole("button", { name: "Session options" })

@@ -115,7 +115,7 @@ export function registerSessionCreationRoutes(
     if (bossProjectId !== undefined) {
       if (principalFor(c).kind === "limited")
         return c.json({ error: "Project boss sessions are not allowed" }, 403);
-      if (!isUrlProjectId(bossProjectId))
+      if (typeof bossProjectId !== "string" || !isUrlProjectId(bossProjectId))
         return c.json({ error: "Invalid boss project ID format" }, 400);
       if (!deps.projectBosses?.accepting)
         return c.json(

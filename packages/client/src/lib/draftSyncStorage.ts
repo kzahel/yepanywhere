@@ -79,7 +79,8 @@ function storageAddress(key: string): Address | null {
   return null;
 }
 
-function notify(key: string): void {
+/** Tells every mounted composer of this draft that its storage changed. */
+export function notifyDraftStorage(key: string): void {
   for (const listener of listeners.get(key) ?? []) listener();
   window.dispatchEvent(
     new CustomEvent(DRAFT_STORAGE_EVENT, { detail: { key } }),
@@ -706,7 +707,7 @@ export class DraftSyncClient extends DraftSubmissionSync {
       status();
     }
     this.reconcilePresence(e, previousRaw);
-    notify(e.key);
+    notifyDraftStorage(e.key);
   }
   private reconcilePresence(e: Entry, previousRaw: string | null): void {
     const { kind, sessionId } = e.address.slot;
@@ -1059,7 +1060,7 @@ export class DraftSyncClient extends DraftSubmissionSync {
         if (e.error === "local") e.error = undefined;
         e.siblingEditAt = Date.now();
         this.reconcilePresence(e, previousRaw);
-        notify(e.key);
+        notifyDraftStorage(e.key);
         this.schedule(e, SIBLING_EDIT_MS);
         status();
         return;
@@ -1077,7 +1078,7 @@ export class DraftSyncClient extends DraftSubmissionSync {
             e.needsRecovery = false;
             e.error = undefined;
             this.reconcilePresence(e, previousRaw);
-            notify(e.key);
+            notifyDraftStorage(e.key);
             this.schedule(e, 0);
             status();
             return;
@@ -1148,7 +1149,7 @@ export function setDraftAccount(source: string, owner: string): void {
   if (old !== owner) setSyncedDraftSessionIds(source, new Set());
   if (old !== owner)
     for (const key of listeners.keys())
-      if (draftAddress(key)?.source === source) notify(key);
+      if (draftAddress(key)?.source === source) notifyDraftStorage(key);
 }
 export function confirmSyncedDraft(key: string): void {
   const a = draftAddress(key);

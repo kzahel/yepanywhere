@@ -181,6 +181,11 @@ export function readDraftTextValue(raw: string | null | undefined): string {
   return readDraftEnvelopeValue(raw).envelope?.text ?? "";
 }
 
+/** Text that comes back to a composer goes ahead of what was typed since. */
+export function joinDraftTexts(returned: string, next: string): string {
+  return next ? `${returned}\n\n${next}` : returned;
+}
+
 export function readDraftAttachmentStateValue(
   raw: string | null | undefined,
 ): DraftAttachmentState | null {

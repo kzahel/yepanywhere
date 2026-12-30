@@ -1,5 +1,7 @@
 .messageInputWrapper {
   position: relative;
+  /* A notice's margin stays inside, so the controls on the top edge do too. */
+  display: flow-root;
 }
 
 .messageInputToggle {

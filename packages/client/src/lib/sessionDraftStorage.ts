@@ -1,5 +1,5 @@
 import { getSyncedDraftSessionIds } from "./syncedDraftPresence";
-import { draftStorage } from "./draftSyncStorage";
+import { draftStorage, notifyDraftStorage } from "./draftSyncStorage";
 import type { ClientSummarySourceKey } from "./clientSummarySourceKey";
 import {
   type DraftAttachmentState,
@@ -7,6 +7,8 @@ import {
   draftStorageValueForPendingSend,
   draftStorageValueForText,
   hasDraftContentValue,
+  joinDraftTexts,
+  readDraftEnvelopeValue,
 } from "./draftEnvelope";
 import {
   createSessionDraftIndexKey,
@@ -120,6 +122,40 @@ export function saveSessionDraftAttachmentState(
   persistSessionDraftEnvelope(reference, (previousValue) =>
     draftStorageValueForAttachments(value, previousValue),
   );
+}
+
+/**
+ * Puts back what a session's composer gave away, ahead of the draft begun
+ * since, whether or not that composer is on the page.
+ */
+export function returnToSessionDraft(
+  reference: SessionDraftReference,
+  text: string,
+  attachments: DraftAttachmentState | null,
+): void {
+  persistSessionDraftEnvelope(reference, (previousValue) => {
+    const { envelope } = readDraftEnvelopeValue(previousValue);
+    // Text marked as sent is a copy its own submission accounts for.
+    const next =
+      envelope?.pendingSendAt === undefined ? (envelope?.text ?? "") : "";
+    const later = envelope?.attachments?.refs ?? [];
+    const returned = attachments && {
+      ...attachments,
+      refs: [
+        ...attachments.refs,
+        ...later.filter(
+          ({ id }) => !attachments.refs.some((ref) => ref.id === id),
+        ),
+      ],
+    };
+    return draftStorageValueForText(
+      joinDraftTexts(text, next),
+      returned
+        ? draftStorageValueForAttachments(returned, previousValue)
+        : previousValue,
+    );
+  });
+  notifyDraftStorage(createSessionDraftStorageKey(reference));
 }
 
 export function markSessionDraftPendingSend(

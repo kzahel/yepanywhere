@@ -495,11 +495,11 @@ export class ProjectBossService {
 
   /**
    * Puts a session under a project's boss as its creation is accepted, before
-   * a process or transcript can describe it.
+   * a process or transcript can describe it. The request was checked before
+   * that, so turning the feature off meanwhile does not lose the choice.
    */
   async addCreated(sessionId: string, projectId: UrlProjectId): Promise<void> {
-    if (!this.enabled || this.deps.metadata.getMetadata(sessionId)?.projectBoss)
-      return;
+    if (this.deps.metadata.getMetadata(sessionId)?.projectBoss) return;
     await this.join(sessionId, projectId);
   }
 

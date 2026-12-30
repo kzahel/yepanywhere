@@ -276,7 +276,11 @@ reported its commands; a session's first message goes out before that, so there
     boss the session gets the same sandbox.
   - An unavailable provider or model is refused, and nothing is substituted. An
     empty draft starts nothing, nor does a command meant for the boss itself,
-    such as `/done`. When a start fails, the draft stays.
+    such as `/done`.
+  - Pressing it takes the draft and its files at once, so what is typed next is
+    a new draft. The start goes on if the user leaves the page. If it fails, the
+    text and files come back ahead of whatever was written since, also when the
+    boss's page is not the one showing.
   - The request that creates the session also names the boss's project
     (`bossProjectId`), so the session is on the roster once its creation is
     accepted, even if the reply is lost and before its process has started.
@@ -285,11 +289,12 @@ reported its commands; a session's first message goes out before that, so there
     them nor `bossProjectId`, and there the **+** is not shown.
 - **Session ids in the boss's prose are links** (graehl, 2026-12-30): eight or
   more characters found in the id of exactly one session on its roster. Other
-  hashes, ids of sessions not on the roster, code blocks, and pieces of paths or
-  addresses stay text. Hovering shows the sidebar's session card. A click opens
-  the session, and a middle click opens it in a new tab. A right-click puts the
-  reference at the composer's caret, with a space where it would touch other
-  text; Shift+right-click and a long press keep the browser's menu.
+  hashes, ids of sessions not on the roster, code blocks, pieces of paths or
+  addresses, and an id only partly in bold or other formatting stay text.
+  Hovering shows the sidebar's session card. A click opens the session, and a
+  middle click opens it in a new tab. A right-click puts the reference at the
+  composer's caret, with a space where it would touch other text;
+  Shift+right-click and a long press keep the browser's menu.
 - **Asking the boss.** The boss can put a session under itself or let it go
   (`ya-v0 adopt`, `ya-v0 release`), and the rail, folder and header show it as
   they do the user's own change (graehl, 2026-12-25). Its prompt says to do this

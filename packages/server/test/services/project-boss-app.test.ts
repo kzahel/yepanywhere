@@ -16,6 +16,7 @@ import { ProjectMetadataService } from "../../src/metadata/ProjectMetadataServic
 import type { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
 import { MessageQueue } from "../../src/sdk/messageQueue.js";
 import type { SDKMessage } from "../../src/sdk/types.js";
+import { ProjectScanner } from "../../src/projects/scanner.js";
 import { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
 import { createApp } from "../setup/create-app.js";
 import { controlledProvider } from "../support/scripted-provider.js";
@@ -236,10 +237,20 @@ it("starts a session under a boss in one request", async () => {
 
   const under = { bossProjectId: projectId };
   expect((await create("Never started", under, limited)).status).toBe(403);
-  expect((await create("Never started", { bossProjectId: "?" })).status).toBe(
-    400,
-  );
-  await turnOff();
+  for (const bossProjectId of ["?", null, 1])
+    expect((await create("Never started", { bossProjectId })).status).toBe(400);
+
+  // Turned off once the request has been let through: the choice stands.
+  const lookUp = ProjectScanner.prototype.getOrCreateProject;
+  vi.spyOn(
+    ProjectScanner.prototype,
+    "getOrCreateProject",
+  ).mockImplementationOnce(async function (this: ProjectScanner, ...args) {
+    await turnOff();
+    return lookUp.apply(this, args);
+  });
+  const late = await accepted(await create("Started just in time", under));
+  expect(metadata.getMetadata(late)?.projectBoss).toMatchObject({ projectId });
   const refused = await create("Never started", under);
   expect(refused.status).toBe(400);
   expect(await refused.json()).toMatchObject({

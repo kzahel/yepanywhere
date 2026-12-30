@@ -8,10 +8,14 @@ import {
 } from "../clientSummaryStore";
 import {
   createSessionDraftStorageKey,
+  markSessionDraftPendingSend,
   removeSessionDraft,
+  returnToSessionDraft,
   saveSessionDraft,
+  saveSessionDraftAttachmentState,
   scanSessionDraftIds,
 } from "../sessionDraftStorage";
+import { subscribeDraftStorage } from "../draftSyncStorage";
 import { setSyncedDraftSessionIds } from "../syncedDraftPresence";
 import { subscribeDraftPresenceChanges } from "../draftPresenceEvents";
 
@@ -214,5 +218,48 @@ describe("sessionDraftStorage", () => {
     expect(
       createSessionDraftStorageKey({ sourceKey, sessionId: "session/a" }),
     ).toBe("draft-message:direct%3Aws%3A%2F%2Fexample%2Fws:session%2Fa");
+  });
+
+  it("returns text and files ahead of the draft begun since", () => {
+    const reference = {
+      sourceKey: LOCAL_CLIENT_SUMMARY_SOURCE_KEY,
+      sessionId: "session-a",
+    };
+    const key = createSessionDraftStorageKey(reference);
+    const at = "2026-12-30T00:00:00.000Z";
+    const files = (...ids: string[]) => ({
+      batchId: "batch-a",
+      updatedAt: at,
+      refs: ids.map((id) => ({
+        id,
+        batchId: "batch-a",
+        originalName: id,
+        name: id,
+        size: 1,
+        mimeType: "text/plain",
+        createdAt: at,
+        updatedAt: at,
+      })),
+    });
+    const stored = () => {
+      const { text, attachments } = JSON.parse(localStorage.getItem(key)!);
+      return [text, attachments?.refs.map(({ id }: { id: string }) => id)];
+    };
+    const mounted = vi.fn();
+    const unsubscribe = subscribeDraftStorage(key, mounted);
+
+    saveSessionDraft(reference, "next");
+    saveSessionDraftAttachmentState(reference, files("b"));
+    returnToSessionDraft(reference, "refused", files("a"));
+    expect(stored()).toEqual(["refused\n\nnext", ["a", "b"]]);
+    expect(mounted).toHaveBeenCalled();
+
+    // The copy kept since the send is not a next draft.
+    removeSessionDraft(reference);
+    saveSessionDraft(reference, "refused");
+    markSessionDraftPendingSend(reference, 1);
+    returnToSessionDraft(reference, "refused", null);
+    expect(stored()).toEqual(["refused", undefined]);
+    unsubscribe();
   });
 });
