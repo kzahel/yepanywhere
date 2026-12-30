@@ -58,7 +58,8 @@ export interface BossStartDeps {
 
 export interface BossStart {
   readonly key: string;
-  readonly text: string;
+  /** What a failure gives back; late dictated words still change it. */
+  text: string;
   files: readonly ComposerAttachment[];
   uploads: readonly Promise<ComposerAttachment | null>[];
   pending: PendingCreation;
@@ -152,11 +153,22 @@ export function holdBossStart(
 ): BossStart {
   const requestId = generateUUID();
   const key = `${startKeyPrefix(deps.creationKey)}${requestId}`;
+  let returned = false;
   const start: BossStart = {
     key,
     text,
     files,
-    uploads,
+    uploads: uploads.map((upload) =>
+      upload.then((file) => {
+        if (!file) return null;
+        if (returned || !owned(start)) returnDraft(deps, "", [file]);
+        else {
+          start.files = [...start.files, file];
+          save(start, { ...start.pending, ...savedFiles(start.files) });
+        }
+        return file;
+      }),
+    ),
     pending: {
       requestId,
       payload: JSON.stringify({ message: text }),
@@ -165,14 +177,10 @@ export function holdBossStart(
       ...savedFiles(files),
       bossStart: { tab: browserTabId(), phase: "preparing", label },
     },
-    giveBack: (returned = text) => {
+    giveBack: (back = start.text) => {
       running.delete(key);
-      if (!settle(start)) return;
-      returnDraft(deps, returned, start.files);
-      for (const upload of start.uploads)
-        void upload.then((file) => {
-          if (file) returnDraft(deps, "", [file]);
-        });
+      returned = true;
+      if (settle(start)) returnDraft(deps, back, start.files);
     },
   };
   running.add(key);
@@ -209,8 +217,6 @@ export async function sendBossStart(
   let staged: ComposerStagedAttachment[];
   try {
     const uploaded = await Promise.all(start.uploads);
-    start.uploads = [];
-    start.files = [...start.files, ...uploaded.filter((file) => file !== null)];
     if (uploaded.includes(null))
       throw new Error(deps.t("composerAttachmentUploadFailed"));
     staged = await stageComposerAttachmentsForNewSession({
@@ -230,6 +236,7 @@ export async function sendBossStart(
   }
   let pending: PendingCreation = {
     ...start.pending,
+    draftText: start.text,
     ...savedFiles(staged),
     payload: JSON.stringify({
       projectId,

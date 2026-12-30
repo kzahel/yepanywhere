@@ -307,17 +307,25 @@ test("a start under the boss keeps its prompt and files apart from the next draf
     ).toBeVisible();
     await add.click({ button: "right" });
     await expect(composer).toHaveValue("");
+    // Meanwhile another prompt can start its own session.
+    await press("Not dictated");
+    await expect.poll(() => starts.length).toBe(1);
+    expect(starts[0]?.postDataJSON().message).toBe("Not dictated");
+    await expect.poll(() => workers("Not dictated")).toBe(1);
     await composer.pressSequentially("Next");
     await attach("next.txt");
+    answer = await holdAnswer("refuse");
     await page.evaluate(() =>
       (window as unknown as { finishSpeech(): void }).finishSpeech(),
     );
-    await expect.poll(() => starts.length).toBe(1);
-    expect(starts[0]?.postDataJSON().message).toContain("late words");
+    await answer.reached;
+    expect(starts[1]?.postDataJSON().message).toContain("late words");
     expect(files()).toBeUndefined();
-    await settled();
     await expect(composer).toHaveValue("Next");
     await expect(chip("next.txt")).toBeVisible();
+    answer.release();
+    await expect(composer).toHaveValue(/^Dictated late words\n\nNext$/);
+    await settled();
   } catch (error) {
     await recordUiCapture(page, "failure").catch(() => {});
     throw error;

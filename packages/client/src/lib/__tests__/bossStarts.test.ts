@@ -105,3 +105,32 @@ it("retries the same prompt after an unanswered start, and starts another afresh
   expect(other).not.toBe(first);
   expect(records()).toHaveLength(1);
 });
+
+it("keeps a file that finishes uploading before the start is sent", async () => {
+  const at = "2026-12-30T00:00:00.000Z";
+  const file = {
+    id: "f",
+    batchId: "b",
+    originalName: "f.txt",
+    name: "f.txt",
+    size: 1,
+    mimeType: "text/plain",
+    createdAt: at,
+    updatedAt: at,
+  };
+  const start = holdBossStart(deps, {
+    text: "Do it",
+    label: "Haiku",
+    files: [],
+    uploads: [Promise.resolve(file)],
+  });
+  await Promise.all(start.uploads);
+  // What a reload would find.
+  const saved = JSON.parse(localStorage.getItem(records()[0]!)!);
+  expect(JSON.parse(saved.draftAttachments)).toEqual([file]);
+
+  fetch.mockResolvedValue({ projectId: "p", sessionId: "new" });
+  await sendBossStart(deps, start, request);
+  const post = fetch.mock.calls.find(([, init]) => init?.method === "POST")!;
+  expect(JSON.parse(post[1].body).stagedAttachments).toEqual([file]);
+});

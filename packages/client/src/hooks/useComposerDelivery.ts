@@ -53,6 +53,11 @@ export interface PendingSpeechDelivery {
   };
 }
 
+const underBossOf = (route: ComposerDeliveryRoute) =>
+  route.kind === "project-queue"
+    ? route.newSessionTarget?.underBoss
+    : undefined;
+
 type SpeechState = ReturnType<typeof useComposerSpeechState>;
 type SubmitMessage = (
   text: string,
@@ -192,10 +197,7 @@ export function useComposerDelivery({
   // A start under the boss takes the files with the text, at the press.
   const holdDraft = useCallback(
     (route: ComposerDeliveryRoute, text: string) => {
-      const underBoss =
-        route.kind === "project-queue"
-          ? route.newSessionTarget?.underBoss
-          : undefined;
+      const underBoss = underBossOf(route);
       return underBoss && onHoldBossStart?.(text, underBoss.label);
     },
     [onHoldBossStart],
@@ -205,6 +207,9 @@ export function useComposerDelivery({
     (route: ComposerDeliveryRoute, focusAfterSubmit: boolean) => {
       const voice = voiceButtonRef.current;
       if (pendingSpeechDeliveryRef.current) {
+        // The words still to come belong to the draft set aside, so another
+        // session can start from this one.
+        if (underBossOf(route)) return false;
         if (voice?.isListening) voice.stopAndFinalize();
         return true;
       }
@@ -463,7 +468,8 @@ export function useComposerDelivery({
           metadata.compactAboveContextPercent = plan.compactAboveContextPercent;
         }
       }
-      held ??= holdDraft(route, rawText);
+      if (held) held.text = rawText;
+      else held = holdDraft(route, rawText);
       clearComposer();
       questionAside?.onDismiss?.();
       switch (route.kind) {
