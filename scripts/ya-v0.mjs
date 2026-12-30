@@ -13,7 +13,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
-import { hostname } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -594,6 +594,33 @@ async function* projectPages(conn, serverId, limit) {
     yield page.items ?? [];
     cursor = page.nextCursor;
   } while (cursor && limit === undefined);
+}
+
+const API_CLIENT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const REVIEW_API_CLIENT_PATTERN = /^(?:.+[-_])?review(?:er)?$/i;
+
+export function normalizeApiClient(value) {
+  if (typeof value !== "string" || !API_CLIENT_PATTERN.test(value))
+    return value;
+  return REVIEW_API_CLIENT_PATTERN.test(value) ? "review" : value;
+}
+
+export function isTemporaryProjectPath(targetPath) {
+  const resolved = path.resolve(targetPath);
+  const candidates = [
+    tmpdir(),
+    ...(path.sep === "/" ? ["/tmp", "/var/tmp"] : []),
+  ];
+  const roots = new Set();
+  for (const root of candidates) {
+    roots.add(root);
+    try {
+      roots.add(realpathSync(root));
+    } catch {}
+  }
+  return [...roots]
+    .map((root) => (root.endsWith(path.sep) ? root : `${root}${path.sep}`))
+    .some((root) => resolved.startsWith(root) && resolved.length > root.length);
 }
 
 async function resolveProjectId(conn, serverId, { project, cwd }) {
@@ -1277,16 +1304,16 @@ size (1–100, default 50). Follow a cursor or use --all for up to ${MAX_SESSION
 The continuation and incomplete-catalog hints go to stderr.
   $ ya-v0 sessions --project p1 --limit 100 --all`,
   new: ` [options]
-Stdin or --prompt <text>. Provider/model fall back to saved New Session defaults.
-  --project <id> | --cwd <path> --worktree <path>
+Prompt via stdin/--prompt; uses saved New Session defaults.
+  --project <id> | --cwd <path> (no /tmp) --worktree <path>
   --provider <id> --model <id> --thinking <level>
   --permission-mode <default|acceptEdits|plan|bypassPermissions|auto>
   --routing <direct|aar> --service-tier <id> --router-policy <id>
   --router-id|--router <id> --router-pool-id|--pool <id>
   --router-account-id|--account <id>
-  --api-client <name> --title <text> --attach <file>...
-  --stop-on-idle | --idle-timeout <s>
-  --boot-none | --boot-text <text> | --boot-file <abs-path>
+  --api-client <name> (*-review->review) --title <text> --attach <file>...
+  --stop-on-idle|--idle-timeout <s>
+  --boot-none|--boot-text <text>|--boot-file <path>
   ${TURN_HELP}
   $ ya-v0 new --prompt 'Hi'`,
   send: ` <sessionId> [--prompt <text> | --compact] [options]
@@ -2094,8 +2121,12 @@ export async function runCli(argv, env = process.env) {
           pathname: `${base}/sessions`,
           query: { projectId, limit, cursor },
         });
+        const apiClientFilter = normalizeApiClient(flags["api-client"]);
         for (const item of data.items ?? []) {
-          if (flags["api-client"] && item.apiClient !== flags["api-client"])
+          if (
+            apiClientFilter &&
+            normalizeApiClient(item.apiClient) !== apiClientFilter
+          )
             continue;
           if (flags.all) {
             if (seenSessions.has(item.id)) continue;
@@ -2155,6 +2186,16 @@ export async function runCli(argv, env = process.env) {
       }
       const prompt =
         flags.prompt !== undefined ? flags.prompt : await readStdinText();
+      if (!flags.project) {
+        const rawCwd = flags.cwd || process.cwd();
+        if (candidatePaths(rawCwd).some(isTemporaryProjectPath)) {
+          throw new CliError(
+            "temporary_cwd",
+            `Refusing temporary directory ${path.resolve(rawCwd)} as --cwd; pass --cwd <owning-repo> (add the folder in YA first to use --project <id>, or use --worktree <path> for a worktree).`,
+            EXIT_USAGE,
+          );
+        }
+      }
       const projectId = await resolveProjectId(conn, serverId, flags);
       if (flags.worktree !== undefined) {
         const { createSessionWorktree } = await apiJson(conn, {
@@ -2203,7 +2244,9 @@ export async function runCli(argv, env = process.env) {
         ...(flags["router-policy"]
           ? { routerPolicy: flags["router-policy"] }
           : {}),
-        ...(flags["api-client"] ? { apiClient: flags["api-client"] } : {}),
+        ...(flags["api-client"]
+          ? { apiClient: normalizeApiClient(flags["api-client"]) }
+          : {}),
         ...(flags.title !== undefined ? { title: flags.title } : {}),
         ...(await attachFiles(conn, serverId, projectId, flags)),
       };

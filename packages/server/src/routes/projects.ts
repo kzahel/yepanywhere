@@ -779,9 +779,16 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       publishProjectsChanged(changed);
     }
     pruneVanishedRecords(metadata, projects);
-    return projects.filter(
-      (project) => !metadata.isHiddenProjectPath(project.path),
-    );
+    return projects.filter((project) => {
+      if (metadata.isHiddenProjectPath(project.path)) return false;
+      const counts = getActivityCountsForProject(activityCounts, project.id);
+      if (
+        counts.activeOwnedCount + counts.activeExternalCount === 0 &&
+        metadata.isUnaddedTemporaryProjectPath?.(project.path)
+      )
+        return false;
+      return true;
+    });
   }
 
   /** One at a time and at most once a minute, after the list has its answer. */

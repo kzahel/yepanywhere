@@ -40,7 +40,7 @@ See also: [HTTP API v0](http-api-v0.md#creation-and-retry-receipts),
 
 | Field | Form | Meaning |
 | --- | --- | --- |
-| `apiClient` | 1–64 characters from `A–Z a–z 0–9 . _ -`, starting with a letter or digit | Recorded on the session; selects its [boot home](#codex-boot-home) |
+| `apiClient` | 1–64 characters from `A–Z a–z 0–9 . _ -`, starting with a letter or digit | Recorded on the session; selects its [boot home](#codex-boot-home). Review variants (`review`, `reviewer`, `*-review`, `*-reviewer`, `*_review`, `*_reviewer`, case-insensitive) fold to `review` before recording. |
 | `bootInstructions` | absent or `null` | The provider loads the operator's user-level layer unchanged |
 | | `{"text": ""}` | Virgin: no user-level layer |
 | | `{"text": "..."}` | These instructions replace the user-level layer; at most 200,000 characters |
@@ -218,7 +218,8 @@ section takes precedence over the limited-user one. Sessions without
 The section lists the client's sessions however old they are: the sidebar's
 categorized feed includes every session with an `apiClient` or a limited-user
 creator ([session collection queries](session-collection-queries.md#sidebar-snapshots)).
-v0 session rows report `apiClient` too, so a caller can find its own sessions.
+v0 session rows report the recorded `apiClient` too (after any review-tag
+folding), so a caller can find its own sessions.
 
 Session rows carry `apiClient` as an optional field. A client that does not
 know the field, or a server that does not send it, lists the session among

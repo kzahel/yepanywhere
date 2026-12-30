@@ -1308,6 +1308,15 @@ export class ProjectScanner {
     );
   }
 
+  /** Whether a listed project is an unadded temporary folder after folding. */
+  isUnaddedTemporaryProjectPath(projectPath: string): boolean {
+    return (
+      this.projectMetadataService?.isUnaddedTemporaryProjectPath(
+        this.folding?.owningPath(projectPath) ?? projectPath,
+      ) ?? false
+    );
+  }
+
   /**
    * Get a project by ID, or create a virtual project entry if the path exists on disk
    * but hasn't been used with Claude yet.

@@ -400,6 +400,43 @@ describe("ProjectMetadataService", () => {
       expect(service.isHiddenProjectPath(gone)).toBe(false);
     });
 
+    it("hides unadded live temporary projects when enabled, while keeping added, detached, and worktree-safe paths", async () => {
+      const strict = new ProjectMetadataService({
+        dataDir: tempDir,
+        hideUnaddedTemporaryProjects: true,
+      });
+      await strict.initialize();
+      const scratch = path.join(tempDir, "scratch-live");
+      const added = path.join(tempDir, "added-live");
+      await fs.mkdir(scratch);
+      await fs.mkdir(added);
+      await strict.addProject(encodeProjectId(added), added);
+
+      expect(strict.isUnaddedTemporaryProjectPath(scratch)).toBe(true);
+      expect(strict.isHiddenProjectPath(scratch)).toBe(false);
+      expect(strict.isUnaddedTemporaryProjectPath(added)).toBe(false);
+      expect(
+        strict.isUnaddedTemporaryProjectPath("/tmp/yep-anywhere-no-project"),
+      ).toBe(false);
+
+      // Default follows whether dataDir itself lives outside a temp directory.
+      const defaultNonTmp = new ProjectMetadataService({
+        dataDir: "/nonexistent-ya-data-dir",
+      });
+      expect(defaultNonTmp.isUnaddedTemporaryProjectPath(scratch)).toBe(true);
+      expect(service.isUnaddedTemporaryProjectPath(scratch)).toBe(false);
+
+      await strict.ensureProjectCodeNames([
+        { id: encodeProjectId(scratch), name: "scratch-live" },
+        { id: encodeProjectId(added), name: "added-live" },
+      ]);
+      await strict.pruneVanishedProjects(() => true);
+      expect(
+        strict.getProjectCodeName(encodeProjectId(scratch)),
+      ).toBeUndefined();
+      expect(strict.getProjectCodeName(encodeProjectId(added))).toBeDefined();
+    });
+
     it("forgets only vanished records that nothing needs", async () => {
       const present = path.join(tempDir, "present");
       await fs.mkdir(present);

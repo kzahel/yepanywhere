@@ -53,7 +53,8 @@ export function configuredApiProviders(options: {
 }
 
 export function productionApiSources(deps: {
-  scanner: Pick<ProjectScanner, "readRetainedProjects">;
+  scanner: Pick<ProjectScanner, "readRetainedProjects"> &
+    Partial<Pick<ProjectScanner, "isUnaddedTemporaryProjectPath">>;
   sessions: Pick<RetainedSessionCollections, "read"> &
     Partial<Pick<RetainedSessionCollections, "readNativeRows">>;
   collection?: () => Pick<RetainedSessionQuery, "apiPage" | "apiStatus">;
@@ -375,7 +376,11 @@ export function productionApiSources(deps: {
       signal?.throwIfAborted();
       return {
         items: result.projects
-          .filter((p) => !isDetachedProjectPath(p.path))
+          .filter(
+            (p) =>
+              !isDetachedProjectPath(p.path) &&
+              !deps.scanner.isUnaddedTemporaryProjectPath?.(p.path),
+          )
           .map((p) => ({ id: p.id, name: p.name, path: p.path })),
         catalog: { complete: result.complete, refreshing: result.refreshing },
       };

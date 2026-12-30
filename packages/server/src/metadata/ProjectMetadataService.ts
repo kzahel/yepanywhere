@@ -105,6 +105,12 @@ function ownerField(ownerUsername: unknown): { ownerUsername?: string } {
 export interface ProjectMetadataServiceOptions {
   /** Directory to store metadata state (defaults to ~/.yep-anywhere) */
   dataDir?: string;
+  /**
+   * Hide discovered projects strictly inside a system temporary directory
+   * unless explicitly added by the user (or the detached workspace).
+   * Defaults to true unless dataDir itself is inside a temporary directory.
+   */
+  hideUnaddedTemporaryProjects?: boolean;
 }
 
 export class ProjectMetadataService {
@@ -114,6 +120,9 @@ export class ProjectMetadataService {
   private codeNamesReconciled = false;
   private dataDir: string;
   private filePath: string;
+  private readonly hideUnaddedTemporaryProjects: boolean;
+  /** One identity per explicitly added project; invalidated on state change. */
+  private addedProjectIdentities?: Set<string>;
   /** One identity per hidden project; invalidated when hidden membership changes. */
   private hiddenProjectIdentities?: Set<string>;
   /**
@@ -125,6 +134,7 @@ export class ProjectMetadataService {
   private projectOwnersByIdentity?: Map<string, string>;
   private writeState = createCoalescingSaver(() => this.doSave()).save;
   private save = () => {
+    this.addedProjectIdentities = undefined;
     this.projectOwnersByIdentity = undefined;
     return this.writeState();
   };
@@ -137,6 +147,8 @@ export class ProjectMetadataService {
         ".yep-anywhere",
       );
     this.filePath = path.join(this.dataDir, "project-metadata.json");
+    this.hideUnaddedTemporaryProjects =
+      options.hideUnaddedTemporaryProjects ?? !isTemporaryPath(this.dataDir);
     this.state = {
       projects: {},
       hiddenProjects: {},
@@ -152,6 +164,7 @@ export class ProjectMetadataService {
   async initialize(): Promise<void> {
     this.discoveryRevision++;
     this.codeNamesReconciled = false;
+    this.addedProjectIdentities = undefined;
     this.hiddenProjectIdentities = undefined;
     this.projectOwnersByIdentity = undefined;
     console.log(`[ProjectMetadataService] Initializing from: ${this.filePath}`);
@@ -490,6 +503,30 @@ export class ProjectMetadataService {
     return projectId in (this.state.hiddenProjects ?? {});
   }
 
+  private isAddedProjectPath(projectPath: string): boolean {
+    this.addedProjectIdentities ??= new Set(
+      Object.values(this.state.projects).map((metadata) =>
+        getProjectIdentityKey(metadata.path),
+      ),
+    );
+    return this.addedProjectIdentities.has(getProjectIdentityKey(projectPath));
+  }
+
+  /**
+   * Whether a discovered project sits strictly inside a system temporary
+   * directory, was not explicitly added by the user, and is not a detached
+   * workspace. Used to omit scratch `/tmp` projects from project lists without
+   * blocking worktree folding or explicit project addition.
+   */
+  isUnaddedTemporaryProjectPath(projectPath: string): boolean {
+    return (
+      this.hideUnaddedTemporaryProjects &&
+      isTemporaryPath(projectPath) &&
+      !isDetachedProjectPath(projectPath) &&
+      !this.isAddedProjectPath(projectPath)
+    );
+  }
+
   /**
    * Check whether a project path is hidden, by the user or because its
    * temporary folder was deleted, using the same identity rules as project
@@ -568,7 +605,10 @@ export class ProjectMetadataService {
       ),
       Promise.all(
         codeNames.map(async ([id, projectPath]) =>
-          (await unneeded(projectPath)) ? [id] : [],
+          this.isUnaddedTemporaryProjectPath(projectPath) ||
+          (await unneeded(projectPath))
+            ? [id]
+            : [],
         ),
       ),
     ]);

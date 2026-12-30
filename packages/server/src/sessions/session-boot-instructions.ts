@@ -33,13 +33,17 @@ export interface BootInstructionsLaunch {
   homeRoot?: string;
 }
 
-/** Validate a saved or submitted API client name; throws on anything else. */
+/** Fold `<anything>-review` / `<anything>_review` / `*-reviewer` into `review`. */
+const REVIEW_API_CLIENT_PATTERN = /^(?:.+[-_])?review(?:er)?$/i;
+
+/** Validate and normalize a saved or submitted API client name; throws on anything else. */
 export function parseApiClient(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string" || !API_CLIENT_PATTERN.test(value))
     throw new Error(
       "Invalid apiClient: use 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit",
     );
+  if (REVIEW_API_CLIENT_PATTERN.test(value)) return "review";
   return value;
 }
 

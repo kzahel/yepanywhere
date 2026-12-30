@@ -794,6 +794,55 @@ describe("Projects Routes", () => {
     }
   });
 
+  it("omits unadded live temporary projects when idle, keeping active and added ones", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "ya-live-tmp-route-"));
+    try {
+      const metadata = new ProjectMetadataService({
+        dataDir,
+        hideUnaddedTemporaryProjects: true,
+      });
+      await metadata.initialize();
+      const at = (name: string) => ({
+        ...createProject(),
+        id: toUrlProjectId(join(dataDir, name)),
+        path: join(dataDir, name),
+        name,
+      });
+      const idleScratch = at("idle-scratch");
+      const activeScratch = at("active-scratch");
+      const addedScratch = at("added-scratch");
+      await Promise.all([
+        mkdir(idleScratch.path),
+        mkdir(activeScratch.path),
+        mkdir(addedScratch.path),
+      ]);
+      await metadata.addProject(addedScratch.id, addedScratch.path);
+      const routes = createProjectsRoutes({
+        scanner: {
+          listProjects: async () => [idleScratch, activeScratch, addedScratch],
+          invalidateCache: vi.fn(),
+        } as unknown as ProjectScanner,
+        readerFactory: vi.fn(),
+        projectMetadataService: metadata,
+        supervisor: {
+          getAllProcesses: () => [createProcess(activeScratch.id)],
+          getQueueInfo: () => [],
+        } as unknown as Parameters<
+          typeof createProjectsRoutes
+        >[0]["supervisor"],
+      });
+      const body = (await (await routes.request("/")).json()) as {
+        projects: Project[];
+      };
+      expect(body.projects.map((project) => project.name)).toEqual([
+        "active-scratch",
+        "added-scratch",
+      ]);
+    } finally {
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+
   it("lists mixed-provider sessions through the shared provider resolver", async () => {
     const project = createProject();
     const summary = createSummary();

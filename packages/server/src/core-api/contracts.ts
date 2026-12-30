@@ -247,7 +247,9 @@ export const sessionSchema = z.object({
   apiClient: z
     .string()
     .optional()
-    .describe("The apiClient named when this session was created, if any."),
+    .describe(
+      "The apiClient recorded when this session was created, if any (review-suffixed tags such as *-review or *-reviewer fold to 'review').",
+    ),
   labels: z
     .array(z.string())
     .optional()

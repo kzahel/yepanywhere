@@ -16,6 +16,7 @@ import {
   filterCodexConfigToml,
   prepareCodexBootHome,
 } from "../../../src/sdk/providers/codex-boot-home.js";
+import { parseApiClient } from "../../../src/sessions/session-boot-instructions.js";
 import { closeProviderSqliteWorker } from "../../../src/storage/provider-sqlite-worker-host.js";
 import { openSqliteOrThrow } from "../../../src/storage/sqlite.js";
 
@@ -33,6 +34,21 @@ async function operatorHome(name: string): Promise<string> {
   );
   return home;
 }
+
+describe("parseApiClient", () => {
+  it("folds *-review and *-reviewer tags into review while leaving other tags intact", () => {
+    expect(parseApiClient("review")).toBe("review");
+    expect(parseApiClient("Review")).toBe("review");
+    expect(parseApiClient("reviewer")).toBe("review");
+    expect(parseApiClient("claude-review")).toBe("review");
+    expect(parseApiClient("neon-reviewer")).toBe("review");
+    expect(parseApiClient("astra-ask-review")).toBe("review");
+    expect(parseApiClient("codex_review")).toBe("review");
+    expect(parseApiClient("subagent")).toBe("subagent");
+    expect(parseApiClient("htr-listen")).toBe("htr-listen");
+    expect(parseApiClient(undefined)).toBeUndefined();
+  });
+});
 
 describe("Codex boot homes", () => {
   it("carries login, rules, rollouts and filtered config, never the operator boot", async () => {

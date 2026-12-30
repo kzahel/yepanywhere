@@ -22,6 +22,8 @@ import {
   EXIT_TRANSPORT_FAILURE,
   EXIT_UNCERTAIN,
   EXIT_USAGE,
+  isTemporaryProjectPath,
+  normalizeApiClient,
   parseWhen,
   resolveConnection,
   runCli,
@@ -2329,4 +2331,123 @@ test("roster, sessions and inputs show a growing queue as text", async (t) => {
     (await run(["--text", "inputs", "s1"])).stdout,
     "i1\tprompt\tdeferred\tqueued\tT0\tsteer-at=T1\tSkip step 2\n",
   );
+});
+
+test("normalizeApiClient folds review variants into review and leaves invalid tags untouched", () => {
+  assert.equal(normalizeApiClient("review"), "review");
+  assert.equal(normalizeApiClient("claude-review"), "review");
+  assert.equal(normalizeApiClient("neon-reviewer"), "review");
+  assert.equal(normalizeApiClient("astra-ask-review"), "review");
+  assert.equal(normalizeApiClient("codex_review"), "review");
+  assert.equal(normalizeApiClient("subagent"), "subagent");
+  assert.equal(normalizeApiClient("htr-listen"), "htr-listen");
+  assert.equal(normalizeApiClient("bad name!-review"), "bad name!-review");
+  assert.equal(normalizeApiClient(undefined), undefined);
+});
+
+test("ya-v0 new refuses temporary --cwd, allows --project, and folds review tags end-to-end", async () => {
+  assert.equal(isTemporaryProjectPath("/tmp/scratch-123"), true);
+  assert.equal(isTemporaryProjectPath("/home/graehl/ya"), false);
+
+  const refused = await runCliProc(
+    ["new", "--cwd", "/tmp/scratch-123", "--prompt", "hi"],
+    {
+      env: {
+        AGENT_YA_V0_SOCKET: "/tmp/nonexistent-ya-v0.sock",
+        AGENT_YA_V0_AUTHORIZATION: "Bearer tok",
+      },
+    },
+  );
+  assert.equal(refused.status, EXIT_USAGE);
+  assert.match(refused.stderr, /temporary_cwd/);
+
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "ya-v0-review-fold-"));
+  const sockPath = path.join(tmpDir, "ya.sock");
+  let capturedBody = null;
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = chunks.length
+      ? JSON.parse(Buffer.concat(chunks).toString("utf8"))
+      : null;
+    res.setHeader("Content-Type", "application/json");
+    if (req.method === "POST" && url.pathname.endsWith("/sessions")) {
+      capturedBody = body;
+      res.statusCode = 202;
+      return res.end(
+        JSON.stringify({
+          id: "rcpt-1",
+          kind: "createSession",
+          state: "accepted",
+          sessionId: "sess-1",
+          projectId: body.projectId,
+        }),
+      );
+    }
+    if (req.method === "GET" && url.pathname.endsWith("/sessions")) {
+      return res.end(
+        JSON.stringify({
+          items: [
+            {
+              id: "sess-1",
+              provider: "claude",
+              apiClient: "review",
+              title: "R",
+            },
+            {
+              id: "sess-2",
+              provider: "claude",
+              apiClient: "subagent",
+              title: "S",
+            },
+          ],
+        }),
+      );
+    }
+    res.statusCode = 404;
+    res.end(JSON.stringify({ error: { code: "not_found", message: "nope" } }));
+  });
+  await new Promise((resolve) => server.listen(sockPath, resolve));
+  try {
+    const created = await runCliProc(
+      [
+        "new",
+        "--project",
+        "proj-1",
+        "--cwd",
+        "/tmp/scratch-123",
+        "--api-client",
+        "claude-review",
+        "--detach",
+        "--prompt",
+        "Review this",
+      ],
+      {
+        env: {
+          AGENT_YA_V0_SOCKET: sockPath,
+          AGENT_YA_V0_AUTHORIZATION: "Bearer tok",
+        },
+      },
+    );
+    assert.equal(created.status, EXIT_SUCCESS, created.stderr);
+    assert.equal(capturedBody?.projectId, "proj-1");
+    assert.equal(capturedBody?.apiClient, "review");
+
+    const listed = await runCliProc(
+      ["sessions", "--api-client", "neon-reviewer", "--text"],
+      {
+        env: {
+          AGENT_YA_V0_SOCKET: sockPath,
+          AGENT_YA_V0_AUTHORIZATION: "Bearer tok",
+        },
+      },
+    );
+    assert.equal(listed.status, EXIT_SUCCESS, listed.stderr);
+    assert.match(listed.stdout, /sess-1\tclaude\treview\tR/);
+    assert.doesNotMatch(listed.stdout, /sess-2/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

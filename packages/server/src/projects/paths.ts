@@ -175,7 +175,19 @@ export function decodeProjectId(id: UrlProjectId): string {
 
 /** Whether a path is strictly inside a system temporary directory. */
 export function isTemporaryPath(path: string): boolean {
-  return [realTmpdir(), tmpdir(), ...(sep === "/" ? ["/tmp", "/var/tmp"] : [])]
+  const candidates = [
+    realTmpdir(),
+    tmpdir(),
+    ...(sep === "/" ? ["/tmp", "/var/tmp"] : []),
+  ];
+  const roots = new Set<string>();
+  for (const root of candidates) {
+    roots.add(root);
+    try {
+      roots.add(realpathSync(root));
+    } catch {}
+  }
+  return [...roots]
     .map((root) => (root.endsWith(sep) ? root : root + sep))
     .some((root) => path.startsWith(root) && path.length > root.length);
 }

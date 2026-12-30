@@ -58,13 +58,17 @@ afterward.
 - **Saved history does not need the folder.** Opening a saved session reads
   its transcript whether or not the project folder, or a link to it, still
   exists. A missing folder never makes a saved session "not found".
-- **A deleted temporary folder leaves the lists.** When a project's folder was
-  under the system temporary directory and is gone, the project and its
-  sessions leave the lists as if the project had been removed, unless a
-  session is still running there. Probes and tests leave many of these. It
-  returns when the folder does, and nothing is saved about it. A folder
-  missing anywhere else stays listed, since it may have moved or be on an
-  unmounted drive.
+- **Unadded temporary folders stay out of project lists.** Discovered projects
+  strictly inside the system temporary directory (other than detached workspaces
+  and projects added by hand) are omitted from `/api/projects` and v0 project
+  lists unless a session is currently running there, and do not retain code
+  names, whether or not their folder has been deleted yet. (A linked worktree
+  under `/tmp` still folds into its owning project, and a server whose own
+  `dataDir` is inside a temporary directory—such as an isolated test server—
+  keeps unadded temporary projects visible by default.) When a temporary folder
+  is deleted, it leaves the lists once idle and returns if the folder does. A
+  folder missing anywhere else stays listed, since it may have moved or be on
+  an unmounted drive.
 - **Records of vanished projects are forgotten.** After a complete project
   read, a removed-project record or code name is dropped when its folder is
   gone, no session names it, and it was not added by hand. So deleting the
