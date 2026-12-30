@@ -58,6 +58,21 @@ describe("useSecondNow", () => {
     act(() => void window.dispatchEvent(new Event("focus")));
     expect(result.current).toBe(START + 45_000);
   });
+
+  it("keeps the disabled snapshot stable if time crosses a period during render", () => {
+    const { rerender } = renderHook(
+      ({ tick }) => {
+        // Advance wall time past the 1s period inside render, as happens when
+        // a slow render crosses a second boundary between React's snapshot read
+        // and its dev-mode getSnapshot stability check.
+        vi.setSystemTime(START + 999 + tick * 2);
+        return useSecondNow(false);
+      },
+      { initialProps: { tick: 0 } },
+    );
+    rerender({ tick: 1 });
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
 
 it("freezes a template's elapsed time once creation settles", () => {

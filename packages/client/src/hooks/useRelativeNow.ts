@@ -22,6 +22,7 @@ function createSharedClock(periodMs: number) {
   const listeners = new Set<() => void>();
   let nowMs = Date.now();
   let timer: number | undefined;
+  let stopped = true;
 
   const isStale = () => Math.abs(Date.now() - nowMs) >= periodMs;
   const tick = () => {
@@ -35,15 +36,20 @@ function createSharedClock(periodMs: number) {
 
   return {
     getNow: () => {
-      // A stopped clock has nobody to notify, so a first render reads the
-      // current time. Within one period the snapshot stays stable for React.
-      if (timer === undefined && isStale()) nowMs = Date.now();
+      // A stopped clock has nobody to notify, so the first read after stopping
+      // refreshes `nowMs` once and holds that snapshot stable across React's
+      // render and dev-mode getSnapshot stability check.
+      if (timer === undefined && stopped) {
+        nowMs = Date.now();
+        stopped = false;
+      }
       return nowMs;
     },
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       if (timer === undefined) {
         nowMs = Date.now();
+        stopped = false;
         timer = window.setInterval(tick, periodMs);
         document.addEventListener("visibilitychange", resync);
         window.addEventListener("focus", resync);
@@ -53,6 +59,7 @@ function createSharedClock(periodMs: number) {
         if (listeners.size > 0 || timer === undefined) return;
         window.clearInterval(timer);
         timer = undefined;
+        stopped = true;
         document.removeEventListener("visibilitychange", resync);
         window.removeEventListener("focus", resync);
       };
@@ -63,6 +70,7 @@ function createSharedClock(periodMs: number) {
 const minuteClock = createSharedClock(60 * 1000);
 const secondClock = createSharedClock(1000);
 const subscribeNothing = () => () => {};
+const disabledNow = () => 0;
 
 /**
  * The current time, refreshed each minute by one timer shared by every
@@ -84,8 +92,8 @@ export function useMinuteNow(): number {
 export function useSecondNow(enabled = true): number {
   return useSyncExternalStore(
     enabled ? secondClock.subscribe : subscribeNothing,
-    secondClock.getNow,
-    secondClock.getNow,
+    enabled ? secondClock.getNow : disabledNow,
+    enabled ? secondClock.getNow : disabledNow,
   );
 }
 

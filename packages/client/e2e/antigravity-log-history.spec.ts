@@ -847,6 +847,14 @@ for (const hosted of [false, true]) {
         : cursor === firstReply || cursor === firstPrompt
           ? "evicted"
           : "held";
+    // Wait for the browser's post-move idle catch-up to complete (finished()
+    // only observes the server, so the client's afterMessageId response can
+    // still be in flight under CI load).
+    await expect
+      .poll(() => catchUps.some((entry) => entry.afterMove), {
+        timeout: 20_000,
+      })
+      .toBe(true);
     // Before the move a cursor may be a log row (the history the owner
     // resumed after) or BIG_TURN_1's rows; after it, only a held live row.
     expect(
@@ -857,7 +865,6 @@ for (const hosted of [false, true]) {
         .map((entry) => entry.cursor),
     ).toEqual([]);
     expect(catchUps.filter((entry) => entry.replaced)).toEqual([]);
-    expect(catchUps.some((entry) => entry.afterMove)).toBe(true);
     // Each cursor class's answer after the move, through the real route: a
     // held live row appends; a live row that left memory, or a log row before
     // the moved range, is a replacement window.
