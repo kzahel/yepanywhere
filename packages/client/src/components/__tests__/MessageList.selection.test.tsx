@@ -1168,4 +1168,103 @@ describe("MessageList selection and copy", () => {
     expect(clipboardItems[0]?.["text/html"]?.type).toBe("text/html");
     expect(clipboardItems[0]?.["text/plain"]?.type).toBe("text/plain");
   });
+
+  it("copies transcript warning, error, and goal banners alongside regular prose", () => {
+    render(
+      <MessageList
+        messages={[
+          assistantMessage("assistant-1", "Before the notice."),
+          {
+            type: "system",
+            uuid: "refusal-1",
+            subtype: "model_refusal_fallback",
+            originalModel: "claude-opus-5-6",
+            fallbackModel: "claude-opus-5-5",
+            apiRefusalCategory: "frontier_llm",
+          },
+          {
+            type: "error",
+            uuid: "error-1",
+            error: "Provider returned 503",
+          },
+          {
+            type: "system",
+            uuid: "goal-1",
+            subtype: "local_command",
+            content: "/goal",
+            details: ["Ship the banner copy fix"],
+          },
+          assistantMessage("assistant-2", "After the notices."),
+        ]}
+      />,
+    );
+
+    const before = screen.getByText("Before the notice.");
+    const after = screen.getByText("After the notices.");
+    const range = document.createRange();
+    range.setStart(before.firstChild as Node, 0);
+    range.setEnd(after.firstChild as Node, after.textContent?.length ?? 0);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+
+    const { event, setData } = dispatchCopyEvent();
+
+    expect(event.defaultPrevented).toBe(true);
+    const plainCall = setData.mock.calls.find(
+      ([type]) => type === "text/plain",
+    );
+    const htmlCall = setData.mock.calls.find(([type]) => type === "text/html");
+    expect(plainCall?.[1]).toBe(
+      [
+        "Before the notice.",
+        "A refusal moved this session to a fallback model\n\nclaude-opus-5-6 → claude-opus-5-5 · refusal: frontier_llm",
+        "Provider returned 503",
+        "Goal\nShip the banner copy fix",
+        "After the notices.",
+      ].join("\n\n"),
+    );
+    expect(htmlCall?.[1]).toContain(
+      "A refusal moved this session to a fallback model",
+    );
+    expect(htmlCall?.[1]).toContain("Provider returned 503");
+    expect(htmlCall?.[1]).toContain("Ship the banner copy fix");
+    expect(htmlCall?.[1]).not.toContain(">!<");
+  });
+
+  it("treats warning banners as literal selections without offering Markdown copy", () => {
+    render(
+      <MessageList
+        messages={[
+          {
+            type: "error",
+            uuid: "warning-1",
+            error: "Rate limit hit for **model**",
+            codexWillRetry: true,
+          },
+        ]}
+        onQuoteSelection={() => "> Rate limit hit for **model**\n"}
+      />,
+    );
+
+    const warningText = screen.getByText("Rate limit hit for **model**");
+    const range = document.createRange();
+    range.selectNodeContents(warningText);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+
+    const { event, setData } = dispatchCopyEvent();
+    expect(event.defaultPrevented).toBe(true);
+    expect(setData).toHaveBeenCalledWith(
+      "text/plain",
+      "Rate limit hit for **model**",
+    );
+
+    fireEvent.contextMenu(warningText, { clientX: 0, clientY: 0 });
+    expect(
+      screen.queryByRole("menuitem", { name: "Copy Markdown" }),
+    ).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Copy text" })).toBeTruthy();
+  });
 });

@@ -23,7 +23,10 @@ import {
 import { getSteerTiming } from "../lib/steerPlacement";
 import { getDeliveredBySession } from "../lib/deliveredBySession";
 import { logRenderSnapshot } from "../lib/diagnostics/renderSnapshot";
-import { useQuoteableTextSource } from "../hooks/useQuoteableTextSource";
+import {
+  useLiteralCopySource,
+  useQuoteableTextSource,
+} from "../hooks/useQuoteableTextSource";
 import type { CommentAnchor } from "../lib/commentAnchors";
 import type { ContentBlock } from "../types";
 import type {
@@ -210,8 +213,10 @@ function WarningNotice({
   label?: string;
   body: string;
 }) {
+  const copyRef = useLiteralCopySource<HTMLDivElement>();
   return (
     <div
+      ref={copyRef}
       className={`${styles.systemMessage} ${styles.systemMessageWarning} ${styles.warningNotice}`}
       data-system-message
       data-system-message-warning
@@ -220,6 +225,7 @@ function WarningNotice({
         <span
           className={styles.systemMessageIcon}
           data-system-message-icon
+          data-markdown-copy-ignore="true"
           aria-hidden="true"
         >
           !
@@ -286,6 +292,15 @@ function ModelRefusalFallbackNotice({ item }: { item: SystemItem }) {
   );
 }
 
+function SystemDetailPre({ text }: { text: string }) {
+  const copyRef = useLiteralCopySource<HTMLPreElement>();
+  return (
+    <pre ref={copyRef} className={styles.systemDetail}>
+      {text}
+    </pre>
+  );
+}
+
 function CollapsibleSystemMessage({
   item,
   icon,
@@ -300,14 +315,18 @@ function CollapsibleSystemMessage({
     .filter(({ text }) => Boolean(text));
   const isCompactBoundary = item.subtype === "compact_boundary";
   const isToolOutput = item.subtype === "tool_output";
-  if (
+  const notice =
     (isToolOutput || item.subtype === "informational") &&
     details.length === 1 &&
     details[0]
-  ) {
-    const notice = parseToolOutputNotice(details[0].text);
-    if (notice) return <ToolOutputNotice notice={notice} />;
-  }
+      ? parseToolOutputNotice(details[0].text)
+      : null;
+  const isFlat = !notice && !isCompactBoundary && details.length === 0;
+  const flatCopyRef = useLiteralCopySource<HTMLDivElement>(isFlat);
+  const summaryCopyRef = useLiteralCopySource<HTMLSpanElement>(
+    !notice && !isFlat,
+  );
+  if (notice) return <ToolOutputNotice notice={notice} />;
   const variantClass = isCompactBoundary
     ? styles.systemMessageCompactBoundary
     : styles.systemMessageLocalCommand;
@@ -318,16 +337,21 @@ function CollapsibleSystemMessage({
   // All compact boundaries stay outline-expandable so users can inspect what
   // was kept/summarized; local-command rows still collapse to a flat chip when
   // they have no detail body.
-  if (!isCompactBoundary && details.length === 0) {
+  if (isFlat) {
     return (
       <div
+        ref={flatCopyRef}
         className={`${styles.systemMessage} ${variantClass}`}
         data-system-message
         data-system-message-compact-boundary={isCompactBoundary || undefined}
         data-system-message-local-command={!isCompactBoundary || undefined}
       >
         {resolvedIcon && (
-          <span className={styles.systemMessageIcon} data-system-message-icon>
+          <span
+            className={styles.systemMessageIcon}
+            data-system-message-icon
+            data-markdown-copy-ignore="true"
+          >
             {resolvedIcon}
           </span>
         )}
@@ -372,7 +396,11 @@ function CollapsibleSystemMessage({
             {resolvedIcon}
           </span>
         )}
-        <span className={styles.systemMessageText} data-system-message-text>
+        <span
+          ref={summaryCopyRef}
+          className={styles.systemMessageText}
+          data-system-message-text
+        >
           <LinkifiedText text={text} />
         </span>
       </summary>
@@ -403,12 +431,10 @@ function CollapsibleSystemMessage({
               )}
             </div>
           ) : (
-            <pre
-              className={styles.systemDetail}
+            <SystemDetailPre
               key={`${item.id}-system-detail-${index}`}
-            >
-              {text}
-            </pre>
+              text={text}
+            />
           ),
         )}
       </div>
@@ -498,6 +524,7 @@ function RecapMessage({
 
 /** A one-line system row with no detail body to expand. */
 function FlatSystemMessage({ item }: { item: SystemItem }) {
+  const copyRef = useLiteralCopySource<HTMLDivElement>();
   // Different styling for compacting vs completed compaction
   const isCompacting =
     item.subtype === "status" && item.status === "compacting";
@@ -508,6 +535,7 @@ function FlatSystemMessage({ item }: { item: SystemItem }) {
   const icon = systemIconForText(systemItemIcon(item.subtype), item.content);
   return (
     <div
+      ref={copyRef}
       className={`${styles.systemMessage} ${isCompacting ? styles.systemMessageCompacting : ""} ${isError ? styles.systemMessageError : ""} ${isWarning ? styles.systemMessageWarning : ""} ${isHighlightedConfigAck ? styles.systemMessageConfigAck : ""} `}
       data-system-message
       data-system-message-compacting={isCompacting || undefined}
@@ -517,7 +545,11 @@ function FlatSystemMessage({ item }: { item: SystemItem }) {
     >
       {isCompacting && <Spinner size="small" />}
       {!isCompacting && icon && (
-        <span className={styles.systemMessageIcon} data-system-message-icon>
+        <span
+          className={styles.systemMessageIcon}
+          data-system-message-icon
+          data-markdown-copy-ignore="true"
+        >
           {icon}
         </span>
       )}

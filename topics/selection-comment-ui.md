@@ -39,11 +39,15 @@ Assistant text blocks can be quoted via selection typing, a floating selection
 `>` action, or per-paragraph `>` circles; the resulting `>` block is inserted
 into the composer and the selected source span is tinted until that quote is
 removed or sent. A selected range also exposes a full copy/quote/new-session
-context menu and independently configurable compact actions. Thinking
-summaries, user turns,
+context menu and independently configurable compact actions. Thinking summaries, user turns,
 Ran/Bash command and output text, Grep preview/content text, recap rows,
+inline transcript banners/warnings/errors/system notices/task notifications,
+shared `Banner` bodies,
 expanded Edit/Read file content, general file viewers, and session hovercard
-prompt/reply text now use the same selection pipeline. Right-mouse line-select
+prompt/reply text now use the same selection pipeline (banners and notices
+register as literal text without decorative icons or action/dismiss chrome, so
+dragging across prose and notices copies and pastes both in reading order).
+Right-mouse line-select
 and per-section quote lanes for non-assistant-prose surfaces remain
 design/follow-up work.
 

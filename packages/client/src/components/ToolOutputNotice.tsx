@@ -1,5 +1,6 @@
 import { getFilename } from "../lib/parseUserPrompt";
 import { useState } from "react";
+import { useLiteralCopySource } from "../hooks/useQuoteableTextSource";
 import type { parseToolOutputNotice } from "../lib/toolOutputNotice";
 import { SessionFilePathLink } from "./SessionFilePathLink";
 import styles from "./RenderItemComponent.module.css";
@@ -12,10 +13,11 @@ export function ToolOutputNotice({
   expanded?: boolean;
 }) {
   const [showRemainder, setShowRemainder] = useState(false);
+  const bodyRef = useLiteralCopySource<HTMLDivElement>();
   const end = notice.output.indexOf("\n");
   const first = notice.output.slice(0, end < 0 ? 320 : Math.min(end, 320));
   const body = (
-    <div className={styles.toolNoticeBody}>
+    <div ref={bodyRef} className={styles.toolNoticeBody}>
       <strong>{notice.title}</strong>
       <div>{notice.metadata}</div>
       {first && (
@@ -28,7 +30,9 @@ export function ToolOutputNotice({
         <details
           onToggle={(event) => setShowRemainder(event.currentTarget.open)}
         >
-          <summary>Show remaining preview</summary>
+          <summary data-markdown-copy-ignore="true">
+            Show remaining preview
+          </summary>
           {showRemainder && (
             <pre className={styles.systemDetail}>
               {notice.output.slice(first.length).replace(/^\r?\n/, "")}

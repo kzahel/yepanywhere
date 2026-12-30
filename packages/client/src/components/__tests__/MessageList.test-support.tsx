@@ -138,6 +138,11 @@ vi.mock("../../i18n", async (importOriginal) => ({
         imageViewerGalleryPosition: "{current} of {count}",
         imageViewerPrevious: "Previous image",
         imageViewerNext: "Next image",
+        capabilityRestrictionNoticeSession:
+          "A refusal moved this session to a fallback model",
+        capabilityRestrictionModels: "{from} → {to}",
+        capabilityRestrictionCategory: "refusal: {category}",
+        goalNoticeLabel: "Goal",
       };
       const value = translations[key] ?? key;
       return value.replace(/\{(\w+)\}/g, (_, param: string) =>

@@ -24,6 +24,7 @@
  * banner. A caller's `className` adds layout (margins, placement) only.
  */
 import type { ReactNode, Ref } from "react";
+import { useLiteralCopySource } from "../../hooks/useQuoteableTextSource";
 import styles from "./Banner.module.css";
 import { IconButton } from "./Button";
 
@@ -72,6 +73,7 @@ export function Banner({
   ref,
   ...rest
 }: BannerProps) {
+  const bodyRef = useLiteralCopySource<HTMLDivElement>();
   const resolvedRole = role ?? (tone === "error" ? "alert" : "status");
   const classes = [
     styles.banner,
@@ -89,7 +91,7 @@ export function Banner({
       role={resolvedRole === "none" ? undefined : resolvedRole}
       className={classes}
     >
-      <div className={styles.body}>
+      <div ref={bodyRef} className={styles.body}>
         {title ? <div className={styles.title}>{title}</div> : null}
         {children}
       </div>

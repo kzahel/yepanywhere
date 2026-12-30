@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { useLiteralCopySource } from "../../hooks/useQuoteableTextSource";
 import { SessionFilePathLink } from "../SessionFilePathLink";
 import { getFilename } from "../../lib/parseUserPrompt";
 import type { TaskNotificationItem } from "@yep-anywhere/shared/transcript/items";
@@ -37,13 +38,18 @@ function statusPresentation(status: string | undefined): {
 export const TaskNotificationBlock = memo(function TaskNotificationBlock({
   item,
 }: Props) {
+  const copyRef = useLiteralCopySource<HTMLDivElement>();
   const { variant, icon } = statusPresentation(item.status);
   const label = item.summary ?? item.raw.trim();
 
   return (
-    <div className={`${styles.root} ${variant ?? ""}`.trim()}>
+    <div ref={copyRef} className={`${styles.root} ${variant ?? ""}`.trim()}>
       <div className={styles.head}>
-        <span className={styles.icon} aria-hidden="true">
+        <span
+          className={styles.icon}
+          data-markdown-copy-ignore="true"
+          aria-hidden="true"
+        >
           {icon}
         </span>
         <span className={styles.summary}>{label}</span>

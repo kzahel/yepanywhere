@@ -129,6 +129,10 @@ export function registerMarkdownCopySource(
   };
 }
 
+export function registerLiteralCopySource(element: HTMLElement): () => void {
+  return registerMarkdownCopySource(element, "", undefined, "literal");
+}
+
 export function extractMarkdownSnippetsFromSelection(
   root: HTMLElement,
 ): MarkdownSelectionSnippet[] {
@@ -141,7 +145,10 @@ export function extractMarkdownSnippetsFromSelection(
   const sourceElements = [
     ...(root.hasAttribute(MARKDOWN_COPY_SOURCE_ATTR) ? [root] : []),
     ...root.querySelectorAll<HTMLElement>(`[${MARKDOWN_COPY_SOURCE_ATTR}]`),
-  ];
+  ].filter(
+    (element) =>
+      element.querySelector(`[${MARKDOWN_COPY_SOURCE_ATTR}]`) === null,
+  );
 
   for (let rangeIndex = 0; rangeIndex < selection.rangeCount; rangeIndex += 1) {
     const range = selection.getRangeAt(rangeIndex);
@@ -218,21 +225,29 @@ export function getMarkdownSnippetForElement(
   element: HTMLElement,
 ): MarkdownSelectionSnippet | null {
   const registeredSource = markdownCopySources.get(element);
-  const source = registeredSource?.source;
-  if (!source?.trim()) {
+  if (!registeredSource) {
     return null;
   }
   const range = createTextContentRange(element);
+  const visibleText = getRangeTextWithoutIgnoredContent(range);
+  const source =
+    registeredSource.mode === "literal" && !registeredSource.source.trim()
+      ? visibleText
+      : registeredSource.source;
+  if (!source.trim()) {
+    return null;
+  }
   return {
     markdown: trimBoundaryNewlines(source),
-    selectedText: element.innerText || element.textContent || source,
+    selectedText:
+      visibleText || element.innerText || element.textContent || source,
     sourceElement: element,
     range,
-    isLiteral: registeredSource?.mode === "literal",
+    isLiteral: registeredSource.mode === "literal",
     sourceLocation: getSelectionSourceLocation(
       source,
       trimBoundaryNewlines(source),
-      registeredSource?.context,
+      registeredSource.context,
     ),
   };
 }
