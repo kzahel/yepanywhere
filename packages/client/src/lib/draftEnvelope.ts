@@ -183,7 +183,7 @@ export function readDraftTextValue(raw: string | null | undefined): string {
 
 /** Text that comes back to a composer goes ahead of what was typed since. */
 export function joinDraftTexts(returned: string, next: string): string {
-  return next ? `${returned}\n\n${next}` : returned;
+  return returned && next ? `${returned}\n\n${next}` : returned || next;
 }
 
 export function readDraftAttachmentStateValue(

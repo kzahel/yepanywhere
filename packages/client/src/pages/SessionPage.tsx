@@ -66,6 +66,7 @@ import { useSessionComposerAttachments } from "../hooks/useSessionComposerAttach
 import { useSessionComposerStores } from "../hooks/useSessionComposerStores";
 import { useSessionComposerThinking } from "../hooks/useSessionComposerThinking";
 import { useSessionCorrectionDraft } from "../hooks/useSessionCorrectionDraft";
+import { useBossStarts } from "../hooks/useBossStarts";
 import { useSessionCreationView } from "../hooks/useSessionCreationView";
 import { useSessionDeliveryState } from "../hooks/useSessionDeliveryState";
 import { useSessionEffortGuard } from "../hooks/useSessionEffortGuard";
@@ -709,6 +710,18 @@ function SessionPageContent({
       quoteFromTranscript: quoting.quoteFromTranscript,
     });
 
+  const { holdBossStart, sendBossStart } = useBossStarts({
+    ...composerAttachments,
+    creationKey: creationView.creationKey,
+    creationPrincipalResolved: creationView.creationPrincipalResolved,
+    draft: { sourceKey: clientSummarySourceKey, sessionId },
+    projectId,
+    transport: sourceTransport,
+    t,
+    showToast,
+    navigate,
+    basePath,
+  });
   const { handleSend, handleQueue, queueComposerForProject } =
     createSessionComposerSend({
       ...live,
@@ -743,6 +756,7 @@ function SessionPageContent({
       setShowHandoffModal: dialogs.setShowHandoffModal,
       handleSyntheticSessionBoundary,
       clearQuoteAnchors: quoting.clearQuoteAnchors,
+      sendBossStart,
       handleFileViewCommand,
       // Declared below; each wrapper calls this render's callback when a
       // send runs.
@@ -1271,6 +1285,7 @@ function SessionPageContent({
               handleFullPaneControlsReady={handleFullPaneControlsReady}
               handleProjectQueue={handleProjectQueue}
               handleProjectQueueNewSession={handleProjectQueueNewSession}
+              holdBossStart={holdBossStart}
               handleRecallLastSubmission={handleRecallLastSubmission}
               handleToolbarSlashCommand={handleToolbarSlashCommand}
               liveBadgeModel={liveBadgeModel}

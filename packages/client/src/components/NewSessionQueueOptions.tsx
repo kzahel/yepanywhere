@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import type { SessionOptions } from "../api/sessionApiTypes";
+import type { BossStart } from "../lib/bossStarts";
 import { useProjects } from "../hooks/useProjects";
 import { getLaunchableProviders, useProviders } from "../hooks/useProviders";
 import { useServerSettings } from "../hooks/useServerSettings";
@@ -40,7 +41,10 @@ export interface ChosenNewSessionQueueTarget extends NewSessionQueueTarget {
   /** Start it under the composer's boss session, and stay on that page. */
   underBoss?: {
     options: SessionOptions;
-    onStarted: (sessionId: string) => void;
+    /** What the notices call the launch. */
+    label: string;
+    /** The draft as the press took it; set by the message box. */
+    held?: BossStart;
   };
 }
 

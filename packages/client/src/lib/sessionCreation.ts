@@ -23,6 +23,13 @@ export interface PendingCreation {
   draftAttachments?: string;
   draftFileIds?: string[];
   receipt?: SessionCreationReceipt;
+  /** Set on a start under a boss, which has a record per press. */
+  bossStart?: {
+    tab: string;
+    /** `unconfirmed`: its prompt is back in the draft, but it may have run. */
+    phase: "preparing" | "sending" | "unconfirmed";
+    label: string;
+  };
 }
 
 const listeners = new Set<() => void>();
@@ -47,7 +54,10 @@ export function readSessionCreation(key: string): string | null {
 }
 // The saved record only helps recovery. A browser that cannot store it (full
 // or unavailable storage) must still be able to send, so writes never throw.
-function saveSessionCreation(key: string, pending: PendingCreation): void {
+export function saveSessionCreation(
+  key: string,
+  pending: PendingCreation,
+): void {
   try {
     localStorage.setItem(key, JSON.stringify(pending));
   } catch {
@@ -84,9 +94,11 @@ export function pendingSessionCreation(key: string): PendingCreation | null {
 export function pendingSessionCreationPrompt(pending: PendingCreation): string {
   return pending.draftText ?? JSON.parse(pending.payload).message;
 }
-export function settleSessionCreation(key: string, requestId: string): void {
-  if (pendingSessionCreation(key)?.requestId === requestId)
-    forgetSessionCreation(key);
+/** Drops a record that is still this request's; false when it was not. */
+export function settleSessionCreation(key: string, requestId: string): boolean {
+  if (pendingSessionCreation(key)?.requestId !== requestId) return false;
+  forgetSessionCreation(key);
+  return true;
 }
 /**
  * Start fresh: drop whatever is saved under this key, readable or not, so the
@@ -110,7 +122,7 @@ function rememberReceipt(
     saveSessionCreation(key, { ...pending, receipt });
   return receipt;
 }
-function creationIntent(payload: string): string {
+export function creationIntent(payload: string): string {
   const request = JSON.parse(payload);
   const {
     clientTimestamp: _client,
@@ -163,13 +175,34 @@ export async function acceptSessionCreation(
     ...(draftFileIds !== undefined ? { draftFileIds } : {}),
   };
   if (!previous) saveSessionCreation(key, pending);
-  if (previous?.receipt)
+  try {
+    return await sendSessionCreation(transport, key, pending);
+  } catch (error) {
+    if (isRefusedCreation(error)) settleSessionCreation(key, pending.requestId);
+    throw error;
+  }
+}
+
+/** The server answered that it neither saved nor ran the request. */
+export function isRefusedCreation(error: unknown): boolean {
+  const refusal = error as { status?: number; reason?: string } | null;
+  return refusal?.status === 400 && refusal.reason === "creation-not-accepted";
+}
+
+/** Sends a saved request; sending it again gives the same session. */
+export async function sendSessionCreation(
+  transport: Pick<SourceTransport, "fetch">,
+  key: string,
+  pending: PendingCreation,
+): Promise<SessionCreationReceipt> {
+  if (pending.receipt)
     return rememberReceipt(
       key,
       pending,
       await getSessionCreation(transport, pending.requestId),
     );
   const frozen = JSON.parse(pending.payload) as {
+    projectId?: string;
     message: string;
     options: SessionOptions;
     metadata?: UserMessageMetadata;
@@ -177,8 +210,8 @@ export async function acceptSessionCreation(
   };
   try {
     const receipt = await transport.fetch<SessionCreationReceipt>(
-      projectId
-        ? `/projects/${projectId}/session-creations`
+      frozen.projectId
+        ? `/projects/${frozen.projectId}/session-creations`
         : "/session-creations",
       {
         method: "POST",
@@ -194,11 +227,7 @@ export async function acceptSessionCreation(
     );
     return rememberReceipt(key, pending, receipt);
   } catch (error) {
-    const refusal = error as { status?: number; reason?: string } | null;
-    if (refusal?.status === 400 && refusal.reason === "creation-not-accepted") {
-      settleSessionCreation(key, pending.requestId);
-      throw error;
-    }
+    if (isRefusedCreation(error)) throw error;
     // A failed HTTP reply does not establish whether the server saved input.
     try {
       const receipt = await getSessionCreation(transport, pending.requestId);

@@ -11,10 +11,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { useNavigate } from "react-router-dom";
 import { useToastContext } from "../contexts/ToastContext";
 import { getAvailableProviders, useProviders } from "../hooks/useProviders";
-import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useServerSettings } from "../hooks/useServerSettings";
 import { useTextTooltipAttributes } from "../hooks/useTooltipAppearance";
 import { useVersion } from "../hooks/useVersion";
@@ -27,7 +25,6 @@ import {
   presetKey,
   presetText,
 } from "../lib/projectBossPresets";
-import { sessionPagePath } from "../lib/sessionPagePath";
 import styles from "./BossPresetButton.module.css";
 import edgeStyles from "./ComposerEdge.module.css";
 import { LaunchModelFields } from "./LaunchModelFields";
@@ -53,8 +50,6 @@ export function BossPresetButton({
 }) {
   const { t } = useI18n();
   const { showToast } = useToastContext();
-  const navigate = useNavigate();
-  const basePath = useRemoteBasePath();
   const { settings, updateSettings } = useServerSettings();
   const { version } = useVersion();
   const { providers } = useProviders();
@@ -103,16 +98,7 @@ export function BossPresetButton({
       delivery: "now",
       underBoss: {
         options: { ...options, bossProjectId: projectId },
-        onStarted: (sessionId) =>
-          showToast(
-            t("projectBossPresetStarted", { preset: text }),
-            "success",
-            {
-              label: t("projectBossPresetOpen"),
-              onClick: () =>
-                void navigate(sessionPagePath(basePath, projectId, sessionId)),
-            },
-          ),
+        label: text,
       },
     });
     if (sent) lastBossPreset.set(presetKey(preset));

@@ -1,3 +1,5 @@
+import type { useBossStarts } from "../hooks/useBossStarts";
+import type { BossStart } from "./bossStarts";
 import type {
   PermissionMode,
   ProjectQueueStagedAttachments,
@@ -52,7 +54,6 @@ import {
   settleSessionCreation,
 } from "./sessionCreation";
 import { joinDraftTexts } from "./draftEnvelope";
-import { returnToSessionDraft } from "./sessionDraftStorage";
 import { recordSessionInteraction } from "./sessionInteractionOrder";
 import { createSessionNavigationState } from "./sessionNavigationState";
 import type { sessionResumeOverrides } from "./sessionResumeSettings";
@@ -127,6 +128,7 @@ export interface SessionComposerProjectQueueDeps {
   // Declared later in the page, so it passes a wrapper that calls this
   // render's callback when a send runs.
   clearQuoteAnchors: () => void;
+  sendBossStart: ReturnType<typeof useBossStarts>["sendBossStart"];
 }
 
 /** One submission, from the decisions that shaped it to its attachments. */
@@ -179,7 +181,12 @@ function leftCreationView(
 }
 
 /** Gives back text that was not sent, ahead of what was typed since. */
-function returnDraft(deps: SessionComposerProjectQueueDeps, text: string) {
+function returnDraft(
+  deps: SessionComposerProjectQueueDeps,
+  text: string,
+  held: BossStart | undefined,
+) {
+  if (held) return held.giveBack();
   const controls = deps.draftControlsRef.current;
   if (!controls) return;
   const next = controls.getDraft();
@@ -187,49 +194,6 @@ function returnDraft(deps: SessionComposerProjectQueueDeps, text: string) {
   // would join whichever draft is next restored after a failure.
   controls.restoreFromStorage();
   controls.setDraft(joinDraftTexts(text, next));
-}
-
-/**
- * A start under the boss leaves the user on the page, who may write, send or
- * leave before the server answers. So the press takes the draft and its files
- * for good, and only a failure brings them back (`returnBossStart`).
- */
-function takeBossStart(
-  deps: SessionComposerProjectQueueDeps,
-  submission: ProjectQueueSubmission,
-): void {
-  const controls = deps.draftControlsRef.current;
-  // Text dictated before the press can arrive once the next draft has begun,
-  // and then it is that draft which is saved.
-  const nextBegun = !!controls?.getDraft();
-  // Clearing the composer began a submission that includes the files. It ends
-  // here, and one without them begins: only what was captured can be confirmed.
-  if (nextBegun) controls?.confirmInputClear();
-  else controls?.captureSubmission?.().cancel();
-  // Collection has taken the files off the composer; the saved draft follows.
-  deps.setComposerAttachments((current) => [...current]);
-  if (!nextBegun) submission.acceptedInput = controls?.captureSubmission?.();
-}
-
-function returnBossStart(
-  deps: SessionComposerProjectQueueDeps,
-  submission: ProjectQueueSubmission,
-): void {
-  const { currentAttachments: files, text } = submission;
-  if (!leftCreationView(deps, submission)) {
-    returnDraft(deps, text);
-    deps.setComposerAttachments((current) => [
-      ...files.filter(({ id }) => !current.some((file) => file.id === id)),
-      ...current,
-    ]);
-    return;
-  }
-  submission.acceptedInput?.cancel();
-  returnToSessionDraft(
-    { sourceKey: deps.sourceRuntime.sourceKey, sessionId: deps.sessionId },
-    text,
-    splitComposerAttachmentsForSubmission(files).draftState,
-  );
 }
 
 /** Decides the submission, or restores the draft and says why it cannot go. */
@@ -244,6 +208,7 @@ function beginProjectQueueSubmission(
   newSessionTarget: ChosenNewSessionQueueTarget | undefined,
 ): ProjectQueueSubmission | null {
   const { attachmentsRef, draftControlsRef, session, showToast, t } = deps;
+  const held = newSessionTarget?.underBoss?.held;
   const command = resolveProjectQueueCommand({
     text,
     targetType,
@@ -254,7 +219,7 @@ function beginProjectQueueSubmission(
     t,
   });
   if (command.kind === "refuse") {
-    returnDraft(deps, text);
+    returnDraft(deps, text, held);
     showToast(command.message, "error");
     return null;
   }
@@ -263,6 +228,8 @@ function beginProjectQueueSubmission(
       ? command.prepared
       : prepareComposerSubmission(text);
   if (!prepared) {
+    // Its text ran as a command here or is in the composer again.
+    held?.giveBack("");
     return null;
   }
   const plan = planProjectQueue<ProviderName | undefined>({
@@ -289,7 +256,8 @@ function beginProjectQueueSubmission(
     );
   }
   if (plan.canonicalCreation && !deps.creationPrincipalResolved) {
-    draftControlsRef.current?.restoreFromStorage();
+    if (held) held.giveBack();
+    else draftControlsRef.current?.restoreFromStorage();
     return null;
   }
   const derived =
@@ -303,13 +271,13 @@ function beginProjectQueueSubmission(
         })
       : { settings: {} };
   if ("refuse" in derived) {
-    returnDraft(deps, text);
+    returnDraft(deps, text, held);
     showToast(t(derived.refuse), "error");
     return null;
   }
   const creationView = deps.captureCreationView();
   const acceptedInput =
-    plan.canonicalCreation && !newSessionTarget?.underBoss
+    plan.canonicalCreation && !held
       ? draftControlsRef.current?.captureSubmission?.()
       : undefined;
   const currentAttachments = [...attachmentsRef.current];
@@ -343,13 +311,11 @@ async function collectSubmissionAttachments(
 ): Promise<boolean> {
   const { draftControlsRef } = deps;
   const { canonicalCreation } = submission.plan;
-  const underBoss = !!submission.newSessionTarget?.underBoss;
-  const collection = deps.collectComposerAttachmentsForSubmission({
-    detach: !canonicalCreation || underBoss,
-  });
-  if (underBoss) takeBossStart(deps, submission);
-  submission.currentAttachments = await collection;
-  if (!underBoss && leftCreationView(deps, submission)) return false;
+  submission.currentAttachments =
+    await deps.collectComposerAttachmentsForSubmission({
+      detach: !canonicalCreation,
+    });
+  if (leftCreationView(deps, submission)) return false;
   if (submission.targetType !== "new-session") return true;
 
   const selected = submission.currentAttachments;
@@ -359,13 +325,6 @@ async function collectSubmissionAttachments(
     sourceProjectId: deps.projectId,
   });
   submission.currentAttachments = staged;
-  if (underBoss) {
-    submission.submittedFileIds = staged.map((file) => file.id);
-    submission.submittedAttachmentState = JSON.stringify(
-      splitComposerAttachmentsForSubmission(staged).draftState?.refs ?? [],
-    );
-    return true;
-  }
   if (!canonicalCreation) return true;
   if (leftCreationView(deps, submission)) return false;
 
@@ -492,24 +451,16 @@ function settleAcceptedCreation(
   return true;
 }
 
-/** Starts the new session at once and opens it, unless it is for a boss. */
+/** Starts the new session at once and opens it. */
 async function startNewSessionNow(
   deps: SessionComposerProjectQueueDeps,
   submission: ProjectQueueSubmission,
   endCorrection: () => void,
 ): Promise<void> {
   const { currentAttachments, plan, prepared } = submission;
-  const underBoss = submission.newSessionTarget?.underBoss;
-  if (!underBoss && leftCreationView(deps, submission)) return;
+  if (leftCreationView(deps, submission)) return;
   const started = await requestNewSession(deps, submission);
   const requestId = "requestId" in started ? started.requestId : undefined;
-  if (underBoss) {
-    submission.acceptedInput?.confirm();
-    if (requestId) settleSessionCreation(deps.creationKey, requestId);
-    revokeAttachmentPreviewUrls(currentAttachments);
-    underBoss.onStarted(started.sessionId);
-    return;
-  }
   if (plan.canonicalCreation) {
     if (!settleAcceptedCreation(deps, submission, requestId)) return;
   } else deps.draftControlsRef.current?.confirmInputClear();
@@ -663,18 +614,15 @@ function reportSubmissionFailure(
     targetType: submission.targetType,
     message: errorMsg,
   });
-  const underBoss = !!submission.newSessionTarget?.underBoss;
-  if (underBoss) returnBossStart(deps, submission);
   if (submission.plan.canonicalCreation) {
-    const left = leftCreationView(deps, submission);
-    if (left && !underBoss) return;
+    if (leftCreationView(deps, submission)) return;
     const pending = pendingSessionCreation(creationKey);
-    if (pending && !left)
+    if (pending)
       deps.setCreationRecovery({
         key: creationKey,
         requestId: pending.requestId,
       });
-    if (!underBoss && !draftControlsRef.current?.getDraft())
+    if (!draftControlsRef.current?.getDraft())
       draftControlsRef.current?.restoreFromStorage();
   } else {
     draftControlsRef.current?.restoreFromStorage();
@@ -721,9 +669,18 @@ export function createSessionComposerProjectQueue(
       newSessionTarget,
     );
     if (!submission) return;
-    if (submission.newSessionTarget?.underBoss) {
+    const held = newSessionTarget?.underBoss?.held;
+    if (held) {
       endCorrection();
       deps.clearQuoteAnchors();
+      const { plan, prepared } = submission;
+      await deps.sendBossStart(held, {
+        projectId: plan.queueProjectId,
+        message: prepared.outgoingText,
+        options: newSessionOptions(deps, submission),
+        metadata: { ...plan.metadata, deliveryIntent: "direct" },
+      });
+      return;
     }
     try {
       if (!(await collectSubmissionAttachments(deps, submission))) return;

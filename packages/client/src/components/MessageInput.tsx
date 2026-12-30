@@ -4,6 +4,7 @@ import {
   CorrectionDraftNotice,
 } from "./ComposerDraftNotices";
 import { DraftSyncNotice } from "./DraftSyncNotice";
+import type { BossStart } from "../lib/bossStarts";
 import { AudioMemoPanel } from "./AudioMemoPanel";
 import { ComposerRecallMenu } from "./ComposerRecallMenu";
 import { ComposerRecents } from "./ComposerRecents";
@@ -187,6 +188,8 @@ interface Props {
    * project, provider or model by right-click or long-press.
    */
   projectQueueNewSessionTarget?: NewSessionQueueTarget;
+  /** Takes the draft and its files for a session starting under this boss. */
+  onHoldBossStart?: (text: string, label: string) => BossStart;
   /** Lets a control outside the box send its draft to a new session. */
   newSessionDeliveryRef?: RefObject<NewSessionDelivery | null>;
   disabled?: boolean;
@@ -369,6 +372,7 @@ export function MessageInput({
   onProjectQueueNewSession,
   projectQueueNewSessionTarget,
   newSessionDeliveryRef,
+  onHoldBossStart,
   disabled,
   placeholder,
   mode = "default",
@@ -724,6 +728,7 @@ export function MessageInput({
     onDone,
     onProjectQueue,
     onProjectQueueNewSession,
+    onHoldBossStart,
     onQueue,
     onSend,
     patientQueueCompactPercent,

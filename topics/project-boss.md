@@ -277,10 +277,17 @@ reported its commands; a session's first message goes out before that, so there
   - An unavailable provider or model is refused, and nothing is substituted. An
     empty draft starts nothing, nor does a command meant for the boss itself,
     such as `/done`.
-  - Pressing it takes the draft and its files at once, so what is typed next is
-    a new draft. The start goes on if the user leaves the page. If it fails, the
-    text and files come back ahead of whatever was written since, also when the
-    boss's page is not the one showing.
+  - Pressing it takes the draft, its files and its unfinished uploads at once,
+    so what is written or attached next belongs to the next draft, and several
+    starts can be under way. Until the server answers, a start keeps them in a
+    record of its own in this browser (`lib/bossStarts.ts`), not in the draft.
+    It goes on if the user leaves the page, and after a reload it is settled
+    with the server. A start that was refused or never sent puts them back ahead
+    of the draft written since, also when the boss's page is not the one
+    showing. When the server cannot be reached they come back too, with a notice
+    that the session may have started; the same prompt pressed again is then a
+    retry. A tab that is closed leaves its start to the next one that opens the
+    boss, after two minutes.
   - The request that creates the session also names the boss's project
     (`bossProjectId`), so the session is on the roster once its creation is
     accepted, even if the reply is lost and before its process has started.

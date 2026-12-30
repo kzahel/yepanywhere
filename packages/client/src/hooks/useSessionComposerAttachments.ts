@@ -63,6 +63,7 @@ export function useSessionComposerAttachments({
     pendingUploadsRef,
     setComposerAttachments,
     uploadFiles,
+    takeFiles,
     removeAttachment: handleRemoveAttachment,
     hydrateDraftAttachments,
   } = useComposerDraftAttachments({
@@ -139,6 +140,7 @@ export function useSessionComposerAttachments({
     pendingUploadsRef,
     setComposerAttachments,
     uploadFiles,
+    takeFiles,
     handleRemoveAttachment,
     hydrateDraftAttachments,
     materializeComposerAttachments,

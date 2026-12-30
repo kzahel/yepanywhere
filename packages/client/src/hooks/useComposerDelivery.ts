@@ -1,3 +1,4 @@
+import type { BossStart } from "../lib/bossStarts";
 import type { UserMessageDeliveryIntent } from "@yep-anywhere/shared";
 import { useCallback, useMemo, useRef } from "react";
 import type { ChosenNewSessionQueueTarget } from "../components/NewSessionQueueOptions";
@@ -36,6 +37,8 @@ export interface PendingSpeechDelivery {
   route: ComposerDeliveryRoute;
   focusAfterSubmit: boolean;
   draft: string;
+  /** Set when a session under the boss starts from it. */
+  held?: BossStart;
   composition: SubmissionCompositionSnapshot;
   speechInsertionRangeRef: { current: SpeechInsertionRange | null };
   activeSpeechTargetIdRef: { current: string | null };
@@ -91,6 +94,7 @@ export interface ComposerDeliveryInputs {
         target?: ChosenNewSessionQueueTarget,
       ) => void)
     | undefined;
+  onHoldBossStart: ((text: string, label: string) => BossStart) | undefined;
   onQueue: SubmitMessage | undefined;
   onSend: SubmitMessage;
   patientQueueCompactPercent: number | undefined;
@@ -152,6 +156,7 @@ export function useComposerDelivery({
   onDone,
   onProjectQueue,
   onProjectQueueNewSession,
+  onHoldBossStart,
   onQueue,
   onSend,
   patientQueueCompactPercent,
@@ -184,6 +189,18 @@ export function useComposerDelivery({
   const runPendingSpeechDeliveryRef = useRef<() => void>(() => {});
   const smartTurnSendRef = useRef<(text: string) => boolean>(() => false);
 
+  // A start under the boss takes the files with the text, at the press.
+  const holdDraft = useCallback(
+    (route: ComposerDeliveryRoute, text: string) => {
+      const underBoss =
+        route.kind === "project-queue"
+          ? route.newSessionTarget?.underBoss
+          : undefined;
+      return underBoss && onHoldBossStart?.(text, underBoss.label);
+    },
+    [onHoldBossStart],
+  );
+
   const deferSpeechDelivery = useCallback(
     (route: ComposerDeliveryRoute, focusAfterSubmit: boolean) => {
       const voice = voiceButtonRef.current;
@@ -206,10 +223,12 @@ export function useComposerDelivery({
       // is unreviewed: final ASR revisions update this detached draft before
       // successful settlement authorizes sending it with the speech prefix.
       const draft = controls.getDraft();
+      const held = holdDraft(route, draft);
       pendingSpeechDeliveryRef.current = {
         route,
         focusAfterSubmit,
         draft,
+        held,
         composition: {
           typingStartedAt: typingStartedAtRef.current,
           lastEditedAt: lastEditedAtRef.current,
@@ -235,7 +254,8 @@ export function useComposerDelivery({
       activeSpeechTargetIdRef.current = null;
       speechInsertionRangesRef.current = new Map();
       pendingSpeechRetargetRef.current = null;
-      controls.clearInput();
+      if (held) controls.clearDraft();
+      else controls.clearInput();
       resetCompositionMetadata();
       interimTranscriptRef.current = "";
       setInterimTranscript("");
@@ -244,6 +264,7 @@ export function useComposerDelivery({
     },
     [
       controls,
+      holdDraft,
       resetCompositionMetadata,
       activeSpeechTargetIdRef,
       interimTranscriptRef,
@@ -322,12 +343,14 @@ export function useComposerDelivery({
         focusAfterSubmit = true,
         speechTriggered = false,
         setAside = false,
+        held: setAsideStart,
       }: {
         text?: string;
         snapshot?: SubmissionCompositionSnapshot;
         focusAfterSubmit?: boolean;
         speechTriggered?: boolean;
         setAside?: boolean;
+        held?: BossStart;
       } = {},
     ): boolean => {
       if (
@@ -362,8 +385,8 @@ export function useComposerDelivery({
         return true;
       }
       const plan = planComposerDelivery(route, rawText, {
-        attachmentCount: attachments.length,
-        uploadCount: uploadProgress.length,
+        attachmentCount: (setAsideStart?.files ?? attachments).length,
+        uploadCount: (setAsideStart?.uploads ?? uploadProgress).length,
         doneAvailable: !!onDone,
         bangAvailable: !!bangSupport,
         primaryActionKind: effectivePrimaryActionKind,
@@ -375,11 +398,13 @@ export function useComposerDelivery({
       });
       if (plan.kind === "ignore") return false;
 
+      let held = setAsideStart;
       // A set-aside draft owns its own text; the box may already hold the
       // next turn and must remain untouched.
       const clearComposer = () => {
         if (setAside) return;
-        controls.clearInput();
+        if (held) controls.clearDraft();
+        else controls.clearInput();
         resetCompositionMetadata();
         setInterimTranscript("");
       };
@@ -438,6 +463,7 @@ export function useComposerDelivery({
           metadata.compactAboveContextPercent = plan.compactAboveContextPercent;
         }
       }
+      held ??= holdDraft(route, rawText);
       clearComposer();
       questionAside?.onDismiss?.();
       switch (route.kind) {
@@ -453,7 +479,12 @@ export function useComposerDelivery({
             onProjectQueueNewSession?.(
               message,
               metadata,
-              route.newSessionTarget,
+              route.newSessionTarget.underBoss
+                ? {
+                    ...route.newSessionTarget,
+                    underBoss: { ...route.newSessionTarget.underBoss, held },
+                  }
+                : route.newSessionTarget,
             );
           else onProjectQueueNewSession?.(message, metadata);
           break;
@@ -470,7 +501,7 @@ export function useComposerDelivery({
     },
     [
       steerHeld,
-      attachments.length,
+      attachments,
       bangSupport,
       buildSubmissionMetadata,
       consumeSpeechAttribution,
@@ -493,7 +524,8 @@ export function useComposerDelivery({
       speechMessagePrefix,
       topicShiftCompactPercent,
       topicShiftSupported,
-      uploadProgress.length,
+      uploadProgress,
+      holdDraft,
       setInterimTranscript,
       textareaRef,
     ],
@@ -502,6 +534,10 @@ export function useComposerDelivery({
   // A set-aside draft goes back in front of whatever the user typed since.
   const restoreSetAsideDraft = useCallback(
     (pending: PendingSpeechDelivery) => {
+      if (pending.held) {
+        pending.held.giveBack(pending.draft);
+        return;
+      }
       const liveDraft = controls.getDraft();
       if (pending.draft.trim()) {
         controls.setDraft(
@@ -543,6 +579,7 @@ export function useComposerDelivery({
         focusAfterSubmit: pending.focusAfterSubmit,
         speechTriggered: true,
         setAside: true,
+        held: pending.held,
       });
     } finally {
       if (!delivered) restoreSetAsideDraft(pending);

@@ -1,18 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import { resolveClaudeSdkNativeExecutable } from "../../server/src/sdk/providers/claude-executable.js";
-import { InstallService } from "../../server/src/services/InstallService.js";
+import { PROJECT_BOSS_JOINED_TEXT } from "../../shared/src/index.js";
 import {
-  PROJECT_BOSS_JOINED_TEXT,
-  toUrlProjectId,
-} from "../../shared/src/index.js";
+  startBossModel,
+  startBossServer,
+} from "./support/project-boss-fixture.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 import {
   disposeYaServerProcess,
-  startYaServerProcess,
   type YaServerProcess,
 } from "./support/ya-server-process.js";
 
@@ -28,69 +25,6 @@ const TIDY = "Tidy the changelog";
 const desktop = { width: 1200, height: 600 };
 const phone = { width: 375, height: 812 };
 
-/**
- * A model endpoint that keeps what it was sent and answers every request with
- * the REPLY[…] its last message asks for, or a word.
- */
-async function startModel() {
-  const requests: string[] = [];
-  const server = createServer(async (req, res) => {
-    let body = "";
-    for await (const chunk of req) body += chunk;
-    if (!req.url?.includes("/messages") || req.url.includes("count_tokens")) {
-      res.setHeader("Content-Type", "application/json");
-      res.end(req.url?.includes("count_tokens") ? '{"input_tokens":9}' : "{}");
-      return;
-    }
-    requests.push(body);
-    const asked = JSON.stringify(JSON.parse(body).messages?.at(-1) ?? "");
-    const reply = /REPLY\[(.*?)\]/.exec(asked)?.[1] ?? "On it.";
-    res.setHeader("Content-Type", "text/event-stream");
-    const event = (type: string, fields: Record<string, unknown>) =>
-      res.write(
-        `event: ${type}\ndata: ${JSON.stringify({ type, ...fields })}\n\n`,
-      );
-    event("message_start", {
-      message: {
-        id: `msg_${randomUUID()}`,
-        type: "message",
-        role: "assistant",
-        content: [],
-        model: "claude-sonnet-4-6",
-        stop_reason: null,
-        stop_sequence: null,
-        usage: { input_tokens: 100, output_tokens: 0 },
-      },
-    });
-    event("content_block_start", {
-      index: 0,
-      content_block: { type: "text", text: "" },
-    });
-    event("content_block_delta", {
-      index: 0,
-      delta: { type: "text_delta", text: reply },
-    });
-    event("content_block_stop", { index: 0 });
-    event("message_delta", {
-      delta: { stop_reason: "end_turn", stop_sequence: null },
-      usage: { output_tokens: 3 },
-    });
-    event("message_stop", {});
-    res.end();
-  });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("No model port");
-  return {
-    requests,
-    url: `http://127.0.0.1:${address.port}`,
-    close: async () => {
-      server.closeAllConnections();
-      await new Promise<void>((done) => server.close(() => done()));
-    },
-  };
-}
-
 async function capture(page: Page, name: string, prepare = async () => {}) {
   await prepare();
   await recordUiCapture(page, `${name}-desktop`, desktop);
@@ -104,55 +38,16 @@ async function capture(page: Page, name: string, prepare = async () => {}) {
 test("a session gets a new boss, which hears what joins and leaves", async ({
   browser,
 }) => {
-  const model = await startModel();
+  const model = await startBossModel();
   let server: YaServerProcess | undefined;
-  let projectPath = "";
   const page = await browser.newPage({
     viewport: desktop,
     serviceWorkers: "block",
   });
   try {
-    server = await startYaServerProcess({
-      label: "project boss",
-      standalone: {},
-      serveBuiltClient: true,
-      env: {
-        USE_MOCK_SDK: "false",
-        ENABLED_PROVIDERS: "claude",
-        ANTHROPIC_API_KEY: "owned-fixture-only",
-        ANTHROPIC_BASE_URL: model.url,
-        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-        CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
-        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-        DISABLE_TELEMETRY: "1",
-        DISABLE_ERROR_REPORTING: "1",
-      },
-      async setupProfile({ profileDir, dataDir }) {
-        await mkdir(join(profileDir, "webshop"));
-        projectPath = await realpath(join(profileDir, "webshop"));
-        const install = new InstallService({ dataDir });
-        await install.initialize();
-        await install.recordSuccessfulProviders(["claude"]);
-        await writeFile(
-          join(dataDir, "onboarding.json"),
-          JSON.stringify({ complete: true }),
-        );
-      },
-    });
-    const origin = server.baseUrl;
-    const projectId = toUrlProjectId(projectPath);
-    const request = async (method: string, path: string, body?: unknown) => {
-      const response = await fetch(`${origin}/api${path}`, {
-        method,
-        headers: {
-          "Content-Type": "application/json",
-          "X-Yep-Anywhere": "true",
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-      expect(response.ok, await response.clone().text()).toBe(true);
-      return response.json();
-    };
+    const fixture = await startBossServer(model);
+    server = fixture.server;
+    const { origin, projectId, projectPath, request } = fixture;
     await request("POST", "/projects", { path: projectPath });
     const ids: Record<string, string> = {};
     for (const message of [LOGIN, QUERY, NOTES]) {
@@ -725,77 +620,6 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     await expect(composer).toHaveValue("This never arrives");
     await page.unroute("**/session-creations**");
     await startFresh.click();
-    await composer.fill("");
-
-    // While the server answers, the user writes on or leaves; what was sent
-    // goes to the new session only, and what was refused comes back.
-    const answering = async (reply?: object) => {
-      let release!: () => void;
-      const held = new Promise<void>((done) => {
-        release = done;
-      });
-      await page.route("**/session-creations", async (route) => {
-        await (reply
-          ? held.then(() => route.fulfill({ status: 400, json: reply }))
-          : route.fetch().then(async (response) => {
-              await held;
-              await route.fulfill({ response });
-            }));
-        await page.unroute("**/session-creations");
-      });
-      return release;
-    };
-    const chip = page
-      .locator("[data-attachment-list]")
-      .getByRole("button", { name: "Remove worker-only.txt" });
-    const press = async (text: string) => {
-      await page
-        .locator("input[type=file]")
-        .first()
-        .setInputFiles({
-          name: "worker-only.txt",
-          mimeType: "text/plain",
-          buffer: Buffer.from("for the worker"),
-        });
-      await expect(chip).toHaveCount(1);
-      await composer.pressSequentially(text);
-      await add.click({ button: "right" });
-      await expect(chip).toHaveCount(0);
-      await page.keyboard.type("Next");
-    };
-    const refusal = { error: "No room", reason: "creation-not-accepted" };
-    let release = await answering();
-    await press("Take this file");
-    release();
-    await expect(
-      page.getByText(/^Started under this boss/).last(),
-    ).toBeVisible();
-    await expect(composer).toHaveValue("Next");
-    await page.reload();
-    await expect(composer).toHaveValue("Next");
-    await expect(chip).toHaveCount(0);
-    await composer.fill("");
-
-    release = await answering(refusal);
-    await press("Refused here");
-    release();
-    await expect(composer).toHaveValue("Refused here\n\nNext");
-    await expect(chip).toHaveCount(1);
-    await expect(startFresh).toHaveCount(0);
-    await chip.click();
-    await expect(chip).toHaveCount(0);
-    await composer.fill("");
-
-    release = await answering(refusal);
-    await press("Refused elsewhere");
-    await sidebar.getByRole("link", { name: QUERY }).first().click();
-    await page.waitForURL(new RegExp(`/sessions/${ids[QUERY]}$`));
-    release();
-    await expect(page.getByText(/No room/).last()).toBeVisible();
-    await expect(composer).toHaveValue("");
-    await page.goBack();
-    await expect(composer).toHaveValue("Refused elsewhere\n\nNext");
-    await expect(chip).toHaveCount(1);
     await composer.fill("");
 
     await page

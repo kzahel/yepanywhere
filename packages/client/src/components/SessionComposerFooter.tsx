@@ -11,6 +11,10 @@ import {
   pendingSessionCreationPrompt,
   settleSessionCreation,
 } from "../lib/sessionCreation";
+import {
+  type useBossStarts,
+  useUnconfirmedBossStart,
+} from "../hooks/useBossStarts";
 import { SessionCreationRecovery } from "./SessionCreationRecovery";
 import styles from "../pages/SessionPage.module.css";
 import { BtwAsideStickyCards } from "./BtwAsideStickyCards";
@@ -175,6 +179,7 @@ export interface SessionComposerFooterProps {
     text: string,
     metadata?: MessageSubmissionMetadata,
   ) => Promise<void>;
+  holdBossStart: ReturnType<typeof useBossStarts>["holdBossStart"];
   handleProjectQueueNewSession: (
     text: string,
     metadata?: MessageSubmissionMetadata,
@@ -288,7 +293,8 @@ function FooterCreationRecovery({
   attachmentsRef,
   basePath,
   captureCreationView,
-  creationKey,
+  storageKey,
+  underBoss,
   draftControlsRef,
   navigate,
   ownsCreationView,
@@ -296,7 +302,11 @@ function FooterCreationRecovery({
   setComposerAttachments,
   setCreationRecovery,
   sourceTransport,
-}: SessionComposerFooterProps) {
+}: SessionComposerFooterProps & {
+  storageKey: string;
+  /** A start under this boss, whose text is in the draft already. */
+  underBoss?: boolean;
+}) {
   const { t } = useI18n();
   /** Whether the composer still holds exactly what the pending request sent. */
   const composerHoldsRequest = (
@@ -312,10 +322,11 @@ function FooterCreationRecovery({
 
   return (
     <SessionCreationRecovery
-      storageKey={creationKey}
+      storageKey={storageKey}
       className={chromeSessionComposerFooterStyles["session-creation-recovery"]}
       checkLabel={t("sessionCreationOpenSaved")}
       onStartFresh={(pending) => {
+        if (underBoss) return;
         setCreationRecovery(null);
         const controls = draftControlsRef.current;
         const saved = pendingSessionCreationPrompt(pending);
@@ -345,7 +356,7 @@ function FooterCreationRecovery({
             revokeRemovedPreviewUrls: true,
           });
         if (cleared || !stillMatches) {
-          settleSessionCreation(creationKey, receipt.requestId);
+          settleSessionCreation(storageKey, receipt.requestId);
           setCreationRecovery(null);
         }
         navigate(
@@ -623,6 +634,7 @@ function FooterMessageInput(
     handleFullPaneControlsReady,
     handleProjectQueue,
     handleProjectQueueNewSession,
+    holdBossStart,
     handleRecallLastSubmission,
     handleRemoveAttachment,
     handleSemanticComposerDefer,
@@ -684,6 +696,7 @@ function FooterMessageInput(
       }
       projectQueueNewSessionTarget={projectQueueNewSessionTarget}
       newSessionDeliveryRef={newSessionDeliveryRef}
+      onHoldBossStart={holdBossStart}
       primaryActionKind={mainComposerForAside ? "send" : primaryComposerAction}
       disabled={isSessionCreationPending(session?.creation)}
       placeholder={composerPlaceholder(props, selectionReply, t)}
@@ -831,6 +844,7 @@ export function SessionComposerFooter(props: SessionComposerFooterProps) {
   } = props;
   const { t } = useI18n();
   const newSessionDeliveryRef = useRef<NewSessionDelivery | null>(null);
+  const unconfirmedStart = useUnconfirmedBossStart(creationKey);
   const selectionReply = useMobileComposerReply(
     !mainComposerForAside && !forkSummaryDraft,
   );
@@ -880,7 +894,14 @@ export function SessionComposerFooter(props: SessionComposerFooterProps) {
       {...selectionReply.handlers}
     >
       {creationRecovery?.key === creationKey && (
-        <FooterCreationRecovery {...props} />
+        <FooterCreationRecovery {...props} storageKey={creationKey} />
+      )}
+      {unconfirmedStart && (
+        <FooterCreationRecovery
+          {...props}
+          storageKey={unconfirmedStart}
+          underBoss
+        />
       )}
       <div
         className={`${chromeSessionComposerFooterStyles["session-connection-bar"]} ${{ connected: chromeSessionComposerFooterStyles["session-connection-connected"], connecting: chromeSessionComposerFooterStyles["session-connection-connecting"], disconnected: chromeSessionComposerFooterStyles["session-connection-disconnected"], idle: chromeSessionComposerFooterStyles["session-connection-idle"] }[sessionConnectionStatus]}`}

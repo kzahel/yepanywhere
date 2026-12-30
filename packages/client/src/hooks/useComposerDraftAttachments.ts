@@ -132,6 +132,8 @@ export function useComposerDraftAttachments({
     Map<string, Promise<ComposerAttachment | null>>
   >(new Map());
   const cancelledUploadIdsRef = useRef(new Set<string>());
+  // Uploads that left with a taken draft and must not reach the next one.
+  const takenUploadIdsRef = useRef(new Set<string>());
   const mountedRef = useRef(true);
 
   // Read by callbacks that must not be rebuilt when these change.
@@ -359,7 +361,8 @@ export function useComposerDraftAttachments({
                   const { previewUrl: _previewUrl, ...ref } = attachment;
                   kept = ref;
                 }
-                setComposerAttachments((previous) => [...previous, kept]);
+                if (!takenUploadIdsRef.current.delete(uploadId))
+                  setComposerAttachments((previous) => [...previous, kept]);
                 return kept;
               },
               (err) => {
@@ -417,6 +420,21 @@ export function useComposerDraftAttachments({
     },
     [setUploads],
   );
+
+  /**
+   * Hands the draft's files and unfinished uploads to a caller that keeps
+   * them. The composer and its saved draft hold none of them afterwards.
+   */
+  const takeFiles = useCallback(() => {
+    const files = attachmentsRef.current;
+    const uploads = [...pendingUploadsRef.current.values()];
+    for (const uploadId of pendingUploadsRef.current.keys())
+      takenUploadIdsRef.current.add(uploadId);
+    pendingUploadsRef.current.clear();
+    setUploads(() => []);
+    setComposerAttachments([]);
+    return { files, uploads };
+  }, [setComposerAttachments, setUploads]);
 
   const removeAttachment = useCallback(
     (id: string) => {
@@ -572,6 +590,7 @@ export function useComposerDraftAttachments({
     ensureDraftAttachmentBatchId,
     uploadFiles,
     cancelUpload,
+    takeFiles,
     removeAttachment,
     hydrateDraftAttachments,
   };
