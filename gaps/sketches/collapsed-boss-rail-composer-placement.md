@@ -21,11 +21,11 @@ the composer's top edge or in wide-window side margins.
      visually).
    - Expanding still shifts the viewport (which already happens today when
      expanded) and opens the full roster drawer above the composer.
-2. **Secondary (initial wide-window thought; defer if clunky) — left-margin resting spot:**
+2. **Secondary (initial wide-window thought; fallback if option 1 is too clunky) — left-margin resting spot:**
    - When the viewport is wide enough that the max-width centered content has
      left/right margin, let the collapsed `"Boss of n active · m idle >"` chip
      rest in the left margin aligned near the top line of the composer.
-   - Kept as a lower-priority follow-up behind option 1.
+   - Explore later if option 1 feels too clunky visually.
 
 ## Relevant files
 
