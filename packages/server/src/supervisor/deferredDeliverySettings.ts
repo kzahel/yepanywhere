@@ -31,6 +31,8 @@ export interface DeferredDeliverySettings {
   turnTimestamps: "off" | "before" | "after";
   /** Queued input that a person's Steer from the composer takes with it. */
   composerSteerTakes: ComposerSteerTakes;
+  /** Join messages steered together into one turn; false sends each by itself. */
+  combineSteered: boolean;
 }
 
 let published: Partial<DeferredDeliverySettings> = {};
@@ -52,6 +54,7 @@ export function publishDeferredDeliverySettings(settings: {
   composeAnchorsEnabled?: boolean;
   turnTimestamps?: "off" | "before" | "after";
   composerSteerTakes?: ComposerSteerTakes;
+  combineSteeredMessages?: boolean;
 }): void {
   published = {
     joinWindowSeconds: sanitizeJoinWindowSeconds(
@@ -68,13 +71,14 @@ export function publishDeferredDeliverySettings(settings: {
         ? settings.turnTimestamps
         : undefined,
     composerSteerTakes: settings.composerSteerTakes,
+    combineSteered: settings.combineSteeredMessages,
   };
 }
 
 /** Effective settings: published server settings, then env config. */
 function resolveDeferredDeliverySettings(): Omit<
   DeferredDeliverySettings,
-  "composerSteerTakes"
+  "composerSteerTakes" | "combineSteered"
 > {
   const config = loadConfig();
   return {
@@ -103,6 +107,8 @@ export interface DeferredDeliveryOptions {
   turnTimestamps?: "off" | "before" | "after";
   /** Queued input that a composer Steer takes with it. */
   composerSteerTakes?: ComposerSteerTakes;
+  /** Join messages steered together into one turn. Default true. */
+  combineSteered?: boolean;
 }
 
 /**
@@ -121,12 +127,14 @@ export function resolveDeferredDelivery(
       overrides?.composerSteerTakes ?? published.composerSteerTakes,
       settings.joinWindowSeconds,
     ),
+    combineSteered:
+      overrides?.combineSteered ?? published.combineSteered ?? true,
   };
 }
 
 function resolveExceptComposerSteer(
   overrides: DeferredDeliveryOptions | undefined,
-): Omit<DeferredDeliverySettings, "composerSteerTakes"> {
+): Omit<DeferredDeliverySettings, "composerSteerTakes" | "combineSteered"> {
   if (
     overrides?.joinWindowSeconds !== undefined &&
     overrides?.composeAnchors !== undefined &&

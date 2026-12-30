@@ -99,6 +99,7 @@ const LIMITED_USER_SETTINGS_FIELDS = [
   "composeAnchorsEnabled",
   "turnTimestamps",
   "composerSteerTakes",
+  "combineSteeredMessages",
   "mediaGallery",
   "projectQueueQuietSeconds",
   "clearloopInactivitySeconds",

@@ -18,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   order and as one turn where they can share one. A steer from the message box can take queued messages along too,
   including those from other sessions: see **Steer With Queued Messages** in
   Message Delivery settings. By default it takes regular ones when Batch Window is
-  above 0.
+  above 0. Turn off **Combine Steered Messages** there to send each one
+  separately.
 
 ### Fixed
 - A message steered through the v0 API no longer arrives ahead of messages the

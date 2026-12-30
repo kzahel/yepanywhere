@@ -204,6 +204,50 @@ it.each([
   expect(turn.waiting()).toEqual(waiting);
 });
 
+it("sends steered messages separately, in order, when they are not combined", async () => {
+  const settings = {
+    joinWindowSeconds: 15,
+    composerSteerTakes: "all" as const,
+    combineSteered: false,
+  };
+  turn = startTurn("claude", settings);
+  turn.boss("one");
+  turn.queueOwn("two", { deliveryIntent: "patient" });
+  turn.send("mine");
+  turn.boss("three");
+  turn.boss("four");
+  turn.process.steerQueuedMessagesThrough("four");
+  expect(turn.waiting()).toEqual([]);
+  expect(
+    turn.queue
+      .drain()
+      .map(({ text, metadata }) => [text, metadata?.sourceSessionId]),
+  ).toEqual([
+    ["one", "boss"],
+    ["two", undefined],
+    ["mine", undefined],
+    ["three", "boss"],
+    ["four", "boss"],
+  ]);
+  turn.finish();
+  await turn.process.abort();
+
+  // A provider that answers each steer gets the next one after each answer.
+  turn = startTurn("codex", settings);
+  turn.boss("one");
+  turn.boss("two");
+  turn.send("mine");
+  expect(turn.waiting()).toEqual(["two", "mine"]);
+  await turn.answer();
+  expect(turn.waiting()).toEqual(["mine"]);
+  // The turn ends first: the rest starts the next one.
+  await turn.endTurn();
+  await turn.answer();
+  expect(turn.steered.map(({ text }) => text)).toEqual(["one", "two"]);
+  expect(turn.waiting()).toEqual([]);
+  expect(turn.queue.drain().map(({ text }) => text)).toEqual(["mine"]);
+});
+
 it("does not sweep the queue for a session's steer or a Send that starts a turn", async () => {
   turn = startTurn("claude", { composerSteerTakes: "all" });
   turn.queueOwn("later", { deliveryIntent: "patient" });

@@ -206,6 +206,8 @@ export interface ServerSettings {
   turnTimestamps?: "off" | "before" | "after";
   /** Queued input that a composer Steer takes with it; null restores the default. */
   composerSteerTakes?: ComposerSteerTakes | null;
+  /** Whether queued messages steered together go as one turn; default true. */
+  combineSteeredMessages?: boolean;
   /** Seconds Project Queue waits after whole-project idle before promotion. */
   projectQueueQuietSeconds?: number;
   /** Seconds of session inactivity that end one /clearloop iteration. */

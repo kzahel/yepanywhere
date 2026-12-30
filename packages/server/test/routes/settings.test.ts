@@ -875,18 +875,23 @@ describe("Settings Routes", () => {
     );
 
     it.each([
-      ["all", 200, { composerSteerTakes: "all" }],
-      [null, 200, { composerSteerTakes: undefined }],
-      ["patient", 400, undefined],
+      [{ composerSteerTakes: "all" }, 200, { composerSteerTakes: "all" }],
+      [{ composerSteerTakes: null }, 200, { composerSteerTakes: undefined }],
+      [{ composerSteerTakes: "patient" }, 400, undefined],
+      [
+        { combineSteeredMessages: false },
+        200,
+        { combineSteeredMessages: false },
+      ],
     ])(
-      "answers a composerSteerTakes of %j with %i",
-      async (composerSteerTakes, status, saved) => {
+      "answers the queued-steer setting %j with %i",
+      async (body, status, saved) => {
         const response = await createSettingsRoutes({
           serverSettingsService: mockServerSettingsService,
         }).request("/", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ composerSteerTakes }),
+          body: JSON.stringify(body),
         });
         expect(response.status).toBe(status);
         if (saved)

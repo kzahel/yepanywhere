@@ -60,21 +60,28 @@ function leadingUserSteer(
   return entries.slice(0, end === -1 ? undefined : end);
 }
 
+type JoinSettings = Pick<
+  DeferredDeliverySettings,
+  "joinWindowSeconds" | "combineSteered"
+>;
+
 /**
  * Leading run of entries whose consecutive compose times are within the
  * join window. With the default window of 0 the group is always a single
  * entry, so queued turns deliver one per boundary. A sender or mode change
  * starts a new group; otherwise a large window approximates "always join".
- * What a person steered together is one group whatever the window.
+ * What a person steered together is one group whatever the window, or one
+ * group each when steered messages are not combined.
  */
 export function leadingJoinGroup(
   entries: DeferredQueueEntry[],
-  joinWindowSeconds: number,
+  delivery: JoinSettings,
 ): DeferredQueueEntry[] {
   const steered = leadingUserSteer(entries);
-  if (steered.length > 0) return steered;
+  if (steered.length > 0)
+    return delivery.combineSteered ? steered : steered.slice(0, 1);
   const group = [entries[0]!];
-  const windowMs = joinWindowSeconds * 1000;
+  const windowMs = delivery.joinWindowSeconds * 1000;
   // 0 means never join, even for sends composed in the same millisecond.
   if (windowMs <= 0 || entries[0]!.message.metadata?.turnEffort) return group;
   for (let i = 1; i < entries.length; i++) {
@@ -91,14 +98,14 @@ export function leadingJoinGroup(
   return group;
 }
 
-/** Every turn `entries` make under the join window, in order. */
+/** Every turn `entries` make under these settings, in order. */
 export function joinGroups(
   entries: DeferredQueueEntry[],
-  joinWindowSeconds: number,
+  delivery: JoinSettings,
 ): DeferredQueueEntry[][] {
   const groups: DeferredQueueEntry[][] = [];
   for (let next = 0; next < entries.length; next += groups.at(-1)!.length)
-    groups.push(leadingJoinGroup(entries.slice(next), joinWindowSeconds));
+    groups.push(leadingJoinGroup(entries.slice(next), delivery));
   return groups;
 }
 

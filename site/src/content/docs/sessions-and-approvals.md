@@ -168,7 +168,8 @@ sends it and everything queued ahead of it into the active turn. Some agents tak
 it only after a pending approval is answered. A message that needs a turn
 of its own, such as a compaction, cannot be steered. To have a steer from the
 message box bring queued messages along, set **Steer With Queued Messages** in
-Message Delivery settings.
+Message Delivery settings. **Combine Steered Messages** there chooses whether they
+arrive as one message or separately.
 
 If you enable queued message batching, a change of sender starts a new
 batch, so your reply stays separate from messages sent by another session

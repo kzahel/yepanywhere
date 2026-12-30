@@ -654,13 +654,11 @@ export class ProcessDeferredQueue {
       return false;
     }
 
-    const { joinWindowSeconds } = resolveDeferredDelivery(
-      this.host.deferredDelivery,
-    );
+    const delivery = resolveDeferredDelivery(this.host.deferredDelivery);
     if (eligible[0]?.compact) return this.compaction.start(eligible[0]);
     const compactIndex = eligible.findIndex((entry) => entry.compact);
     const next = compactIndex < 0 ? eligible : eligible.slice(0, compactIndex);
-    const joined = leadingJoinGroup(next, joinWindowSeconds);
+    const joined = leadingJoinGroup(next, delivery);
     const sends = senderGroups(leadingSends(next))[0] ?? [];
     return this.deliverDeferredGroup(
       sends.length > joined.length ? sends : joined,
@@ -951,9 +949,7 @@ export class ProcessDeferredQueue {
     // process back in-turn for this turn, and when it finishes the Supervisor
     // re-arms this check on the fresh idle boundary (observeProcessEvents). That
     // is what makes "fully done" + "never batch" pop one message at a time.
-    const { joinWindowSeconds } = resolveDeferredDelivery(
-      this.host.deferredDelivery,
-    );
+    const delivery = resolveDeferredDelivery(this.host.deferredDelivery);
     if (eligible[0]?.compact)
       return {
         promoted: this.compaction.start(eligible[0]),
@@ -962,7 +958,7 @@ export class ProcessDeferredQueue {
     const compactIndex = eligible.findIndex((entry) => entry.compact);
     const group = leadingJoinGroup(
       compactIndex < 0 ? eligible : eligible.slice(0, compactIndex),
-      joinWindowSeconds,
+      delivery,
     );
     const promoted = this.deliverDeferredGroup(group, { allowSteer: false });
     return { promoted, nextPatienceMsRemaining };
@@ -970,8 +966,8 @@ export class ProcessDeferredQueue {
 
   /**
    * Steer a queued entry, and every entry ahead of it, into the session now
-   * instead of waiting. They join in queue order, whoever sent them and whatever
-   * the join window. `patientOnly` leaves regular entries in place.
+   * instead of waiting. They go in queue order, whoever sent them, and by
+   * default as one turn. `patientOnly` leaves regular entries in place.
    */
   steerQueuedMessagesThrough(
     tempId: string,
@@ -1021,16 +1017,14 @@ export class ProcessDeferredQueue {
     steered: number;
     error?: string;
   } {
-    const { joinWindowSeconds } = resolveDeferredDelivery(
-      this.host.deferredDelivery,
-    );
+    const delivery = resolveDeferredDelivery(this.host.deferredDelivery);
     // A subscriber that sends in reply to an echo waits for the next check.
     if (this.steeringInOrder) return { steered: 0 };
     this.steeringInOrder = true;
     let steered = 0;
     let error: string | undefined;
     try {
-      for (const batch of joinGroups(entries, joinWindowSeconds)) {
+      for (const batch of joinGroups(entries, delivery)) {
         if (this.host.delivery.steerMustWait) break;
         // A subscriber may have cancelled any of these since the last batch.
         const live = batch.filter((entry) => this.entries.includes(entry));

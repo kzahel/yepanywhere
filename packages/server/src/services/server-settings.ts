@@ -290,6 +290,8 @@ export interface ServerSettings {
    * `deferredJoinWindowSeconds` (topics/queued-messages.md § Steering queued messages).
    */
   composerSteerTakes?: ComposerSteerTakes;
+  /** Whether queued messages steered together go as one turn. Default true. */
+  combineSteeredMessages?: boolean;
   /**
    * Seconds the whole-project idle predicate must remain clear before Project
    * Queue promotes one item. Range 0-300, default 30.

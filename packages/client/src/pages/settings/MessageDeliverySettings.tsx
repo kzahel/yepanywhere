@@ -44,6 +44,7 @@ import { useVersion } from "../../hooks/useVersion";
 import { useI18n } from "../../i18n";
 import styles from "./MessageDeliverySettings.module.css";
 
+import { CombineSteeredMessagesSetting } from "./CombineSteeredMessagesSetting";
 import { ComposerSteerTakesSetting } from "./ComposerSteerTakesSetting";
 import { SettingsItem } from "./SettingsItem";
 import { ProviderSteeringSettings } from "./ProviderSteeringSettings";
@@ -186,6 +187,7 @@ interface MessageDeliveryBaseline {
   bangCommandsEnabled: boolean;
   busyComposerDefaultAction: BusyComposerDefaultAction;
   composerSteerTakes: ComposerSteerTakes | null;
+  combineSteeredMessages: boolean;
   steerNowDefault: boolean;
   steerNowDefaultByProvider: NonNullable<
     ClientDefaults["steerNowDefaultByProvider"]
@@ -391,6 +393,7 @@ export function MessageDeliverySettings() {
         busyComposerDefaultAction:
           settings.clientDefaults?.busyComposerDefaultAction ?? "steer",
         composerSteerTakes: settings.composerSteerTakes ?? null,
+        combineSteeredMessages: settings.combineSteeredMessages ?? true,
         steerNowDefault:
           settings.clientDefaults?.steerNowDefault ?? DEFAULT_STEER_NOW_ENABLED,
         steerNowDefaultByProvider:
@@ -580,8 +583,10 @@ export function MessageDeliverySettings() {
       shownBangCommands !== baseline.bangCommandsEnabled ||
       shownBusyDefaultAction !== baseline.busyComposerDefaultAction ||
       (supportsQueuedSteer &&
-        (settings?.composerSteerTakes ?? null) !==
-          baseline.composerSteerTakes) ||
+        ((settings?.composerSteerTakes ?? null) !==
+          baseline.composerSteerTakes ||
+          (settings?.combineSteeredMessages ?? true) !==
+            baseline.combineSteeredMessages)) ||
       shownSteerNowDefault !== baseline.steerNowDefault ||
       (supportsSteerNowProviderDefaults &&
         !sameProviderValues(
@@ -644,7 +649,10 @@ export function MessageDeliverySettings() {
         : {}),
       deferredJoinWindowSeconds: snapshot.joinWindowSeconds,
       ...(supportsQueuedSteer
-        ? { composerSteerTakes: snapshot.composerSteerTakes }
+        ? {
+            composerSteerTakes: snapshot.composerSteerTakes,
+            combineSteeredMessages: snapshot.combineSteeredMessages,
+          }
         : {}),
       ...{ projectQueueQuietSeconds: snapshot.projectQueueQuietSeconds },
       clearloopInactivitySeconds: snapshot.clearloopInactivitySeconds,
@@ -1025,12 +1033,20 @@ export function MessageDeliverySettings() {
         </SettingsItem>
 
         {supportsQueuedSteer && (
-          <ComposerSteerTakesSetting
-            saved={settings?.composerSteerTakes}
-            onSave={(composerSteerTakes) =>
-              updateSettings({ composerSteerTakes })
-            }
-          />
+          <>
+            <ComposerSteerTakesSetting
+              saved={settings?.composerSteerTakes}
+              onSave={(composerSteerTakes) =>
+                updateSettings({ composerSteerTakes })
+              }
+            />
+            <CombineSteeredMessagesSetting
+              saved={settings?.combineSteeredMessages}
+              onSave={(combineSteeredMessages) =>
+                updateSettings({ combineSteeredMessages })
+              }
+            />
+          </>
         )}
 
         <SettingsItem

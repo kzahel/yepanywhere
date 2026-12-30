@@ -469,6 +469,7 @@ const SETTINGS_FIELD_READERS: readonly SettingsFieldReader[] = [
     `subagentMaxDepth must be null or an integer from ${MIN_SUBAGENT_MAX_DEPTH} through ${MAX_SUBAGENT_MAX_DEPTH}`,
   ),
   lenientBoolean("composeAnchorsEnabled"),
+  lenientBoolean("combineSteeredMessages"),
   guardedField(
     "turnTimestamps",
     oneOf("off", "before", "after"),

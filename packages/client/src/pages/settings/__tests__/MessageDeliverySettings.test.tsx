@@ -304,6 +304,15 @@ describe("MessageDeliverySettings", () => {
     expect(mockUpdateSettings).toHaveBeenLastCalledWith({
       composerSteerTakes: null,
     });
+    const combine = screen.getByLabelText<HTMLInputElement>(
+      "messageDeliveryCombineSteeredTitle",
+    );
+    expect(combine.checked).toBe(true);
+    fireEvent.click(combine);
+    expect(mockUpdateSettings).toHaveBeenLastCalledWith({
+      combineSteeredMessages: false,
+    });
+    expect(combine.checked).toBe(false);
     await act(async () => {});
   });
 

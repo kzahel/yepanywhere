@@ -165,6 +165,13 @@ words, so it carries no "Sent by" link then. Some messages cannot share a turn a
 go as separate steers in the same order: another limited user's, one that starts
 with a slash command, and one with a different permission mode or visibility.
 
+Turning off **Combine Steered Messages** (`combineSteeredMessages`, default on)
+sends every message as its own steer, in the same order. It exists to test whether
+joining is needed, since some harnesses read several waiting messages in one turn.
+With it off, Claude Haiku took two boss messages, a patient one and the user's
+steer together at the next step and answered them in one reply (live run,
+2026-12-30). Codex answers every steer, so there it means one answer per message.
+
 A provider that answers each steer, such as Codex, gets one at a time. What is
 left, later composer steers included, stays queued and follows in order: once the
 turn answers, once an approval it waits for is given, or at the turn's end if that
@@ -176,8 +183,8 @@ Cancelling one message of a joined turn that the agent has not read leaves the
 others in its place. The provider's worker confirms that the turn was still unread;
 one started by an older server cannot, so there the cancel is refused.
 
-The capability `steer-queued-messages` covers the regular cards and the setting.
-With an older server only patient cards offer Steer now, and the setting is hidden.
+The capability `steer-queued-messages` covers the regular cards and both settings.
+With an older server only patient cards offer Steer now, and the settings are hidden.
 
 ## Explicit queued compaction
 

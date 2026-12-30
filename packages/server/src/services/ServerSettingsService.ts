@@ -543,6 +543,7 @@ export class ServerSettingsService {
       composeAnchorsEnabled: this.state.settings.composeAnchorsEnabled,
       turnTimestamps: this.state.settings.turnTimestamps,
       composerSteerTakes: this.state.settings.composerSteerTakes,
+      combineSteeredMessages: this.state.settings.combineSteeredMessages,
     });
   }
 
