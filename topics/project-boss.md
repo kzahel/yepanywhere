@@ -88,6 +88,17 @@ it says works (graehl, 2026-12-25):
   wording, and a running boss is then told (below).
 - `ya-v0 roster` gives the boss the sessions under it as they are now, from
   every project, including which wait for an approval or an answer.
+- With commands, it says how to reach a session that is working (graehl,
+  2026-12-30), because follow-ups once sat unread behind a turn of over 20
+  minutes while the boss took `accepted` for delivered:
+  - Check state, turn age and queued inputs before a follow-up or a judgement.
+  - `accepted` with `delivery=unknown` is not delivery.
+  - Change a working session's course with `--steer-after` or
+    `--delivery steer`.
+  - Cancel superseded queued messages and send one that says it all.
+  - A steer based on what the boss saw mid-turn names what it saw and how long
+    the turn had run, and treats the work as unfinished, not failed.
+  - Refresh a conversation file with `ya-v0 scope` before every read.
 - With no connection it says so, gives the reason and the remedy for the boss to
   pass on, and tells it not to look for another way in: a session started
   without the caller's identity is not listed under it.
