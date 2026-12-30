@@ -739,7 +739,7 @@ it("drops a cancelled steer from an open source and tells no web client", async 
   // The refused steer waits in the queue, where it can be cancelled.
   await vi.waitFor(() => expect(s.process.queueDepth).toBe(1));
   expect(turns(await s.read())).toEqual(["Start", "Refused"]);
-  expect(s.process.cancelUnconfirmedSteerMessage("temp-s1")).toBe(true);
+  expect(await s.process.cancelUnconfirmedSteerMessage("temp-s1")).toBe(true);
   expect(turns(await s.read())).toEqual(["Start"]);
   expect(
     s.process.getInputOrderedHistory().map(({ uuid }) => uuid),

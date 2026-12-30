@@ -201,8 +201,29 @@ it("buffers controller queuePush behind an active auxiliary session-turn and del
       type: "removeQueued",
       tempId: "hono-cancel-me",
     });
+    const replace = async (id: number, ...args: unknown[]) => {
+      await owner.handleControllerRequest("controller", {
+        type: "rpc",
+        id,
+        method: "replaceQueued",
+        args,
+      });
+      return controllerFrames.find(
+        (frame) => frame.type === "rpcResult" && frame.id === id,
+      )?.result;
+    };
+    // One it holds back is replaced; one its provider has read is not.
+    expect(
+      await replace(10, "hono-boss-1", {
+        uuid: "hono-boss-rest",
+        text: "boss-prompt",
+      }),
+    ).toBe(true);
+    expect(await replace(11, "hold-1", { uuid: "again", text: "hold" })).toBe(
+      false,
+    );
 
-    // 4. End aux-1; buffered hono-boss-1 must drain and run before aux-2.
+    // 4. End aux-1; what replaced hono-boss-1 must drain and run before aux-2.
     await owner.handleControllerRequest("controller", {
       type: "rpc",
       id: 2,
@@ -211,12 +232,14 @@ it("buffers controller queuePush behind an active auxiliary session-turn and del
     });
     await expect.poll(() => ledger.status("aux-2").state).toBe("terminal");
 
-    // Both auxiliary turns completed, and hono-boss-1 was yielded between them
+    // Both auxiliary turns completed, and hono-boss-rest was yielded between them
     // while hono-cancel-me was removed cleanly without ever running.
     const yieldedUuids = controllerFrames
       .filter((frame) => frame.type === "queueYielded")
       .flatMap((frame) => frame.uuids as string[]);
-    expect(yieldedUuids).toContain("hono-boss-1");
+    expect(yieldedUuids).toContain("hono-boss-rest");
+    expect(yieldedUuids).not.toContain("hono-boss-1");
+    expect(yieldedUuids).not.toContain("again");
     expect(yieldedUuids).not.toContain("hono-cancel-me");
 
     const assistantTexts = controllerFrames

@@ -307,49 +307,191 @@ it("starts one turn from a session at rest", async () => {
   expect(turn.process.state.type).toBe("in-turn");
 });
 
-it("queues a cancelled steer's other messages again, as they were", async () => {
-  await withSessionQueuePersistence(async ({ service }) => {
-    turn = startTurn(
-      "claude",
-      { composerSteerTakes: "all" },
-      { sessionQueuePersistenceService: service },
-    );
-    turn.boss("one");
-    turn.queueOwn("when done, two", { deliveryIntent: "patient" });
-    turn.boss("behind", { turnEffort: "slow" });
-    turn.send("mine");
-    expect(turn.waiting()).toEqual(["behind"]);
+it("leaves the rest of an unread turn in place when one part is cancelled", async () => {
+  turn = startTurn("claude", { composerSteerTakes: "all" });
+  turn.boss("one");
+  turn.queueOwn("when done, two", { deliveryIntent: "patient" });
+  turn.send("mine");
+  // Later steers neither pass what remains nor make YA forget its parts.
+  for (let i = 0; i < 20; i++) turn.queueOwn(`/command${i}`);
+  turn.process.steerQueuedMessagesThrough("/command19");
+  const echoes: unknown[] = [];
+  turn.process.subscribe((event) => {
+    if (event.type === "message") echoes.push(event.message.tempIds);
+  });
 
-    expect(turn.process.cancelUnconfirmedSteerMessage("mine")).toBe(true);
-    expect(turn.queue.depth).toBe(0);
-    expect(turn.waiting()).toEqual(["one", "when done, two", "behind"]);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(turn.queue.depth).toBe(0);
-    await turn.process.waitForPatientQueuePersistenceIdle();
-    expect(
-      service
-        .listSession("sess-1")
-        .map(({ message }) => [message.text, message.metadata]),
-    ).toEqual([
-      [
-        "when done, two",
-        expect.not.objectContaining({ deliveryDeadlineAt: expect.anything() }),
-      ],
-    ]);
+  expect(await turn.process.cancelUnconfirmedSteerMessage("mine")).toBe(true);
+  expect(echoes).toEqual([["one", "when done, two"]]);
+  expect(await turn.process.cancelUnconfirmedSteerMessage("one")).toBe(true);
+  expect(turn.waiting()).toEqual([]);
+  const left = turn.queue.drain();
+  expect(left.map(({ text }) => text).slice(0, 2)).toEqual([
+    "two",
+    "/command0",
+  ]);
+  expect(left).toHaveLength(21);
+});
+
+it("keeps the API ids of what is left of a turn", async () => {
+  turn = startTurn("claude", { joinWindowSeconds: 15 });
+  const cancelled: string[] = [];
+  turn.process.observeApiInputCancelled((id) => cancelled.push(id));
+  for (const id of ["a", "b"])
+    turn.queueOwn(
+      id,
+      { origin: "coordination", sourceSessionId: "boss", apiSubmissionId: id },
+      { uuid: id },
+    );
+  await turn.endTurn();
+  expect(await turn.process.cancelUnconfirmedSteerMessage("a")).toBe(true);
+  expect(cancelled).toEqual(["a"]);
+  expect(turn.process.hasAcceptedApiInput("b")).toBe(true);
+  // The next turn still has what it needs to begin.
+  await turn.queue[Symbol.asyncIterator]().next();
+  expect(turn.process.hasConsumedApiInput("b")).toBe(true);
+  expect(turn.process.hasConsumedApiInput("a")).toBe(false);
+});
+
+it.each(["none", "regular"] as const)(
+  "sends a second composer steer after an unanswered first, taking %s",
+  async (composerSteerTakes) => {
+    turn = startTurn("codex", { composerSteerTakes });
+    turn.send("first");
+    turn.send("second");
+    expect(turn.steered.map(({ text }) => text)).toEqual(["first"]);
+    expect(turn.waiting()).toEqual(["second"]);
+    await turn.answer();
+    expect(turn.steered.map(({ text }) => text)).toEqual(["first", "second"]);
+  },
+);
+
+it("steers during an approval once the turn goes on", async () => {
+  turn = startTurn("codex", {}, { permissionMode: "default" });
+  const approval = turn.process.handleToolApproval(
+    "Bash",
+    { command: "ls" },
+    { signal: new AbortController().signal },
+  );
+  turn.boss("one");
+  turn.process.steerQueuedMessagesThrough("one");
+  turn.send("mine");
+  expect(turn.queue.depth).toBe(0);
+  turn.process.respondToInput(
+    turn.process.getPendingInputRequest()!.id,
+    "approve",
+  );
+  await approval;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(turn.queue.depth).toBe(0);
+  expect(turn.steered.map(({ text }) => text)).toEqual([joined("one", "mine")]);
+});
+
+it("keeps a send freed from a compaction behind an unanswered steer", async () => {
+  turn = startTurn("codex");
+  turn.boss("one");
+  turn.queueOwn(
+    "/compact",
+    {},
+    { queuedCompact: { command: "compact", argument: "" } },
+  );
+  turn.queueOwn("held send", { deliveryIntent: "steer" });
+  turn.process.steerQueuedMessagesThrough("one");
+  turn.process.cancelDeferredMessage("/compact");
+  expect(turn.steered.map(({ text }) => text)).toEqual(["one"]);
+  await turn.answer();
+  expect(turn.steered.map(({ text }) => text)).toEqual(["one", "held send"]);
+});
+
+it("treats patient text without its prefix wherever it goes", async () => {
+  turn = startTurn("codex");
+  turn.boss("one");
+  turn.queueOwn("when done, /review", { deliveryIntent: "patient" });
+  turn.process.steerQueuedMessagesThrough("when done, /review");
+  expect(turn.steered.map(({ text }) => text)).toEqual(["one"]);
+  // The turn ends without taking either, so each begins a turn of its own.
+  await turn.endTurn();
+  await turn.answer(false);
+  const input = turn.queue[Symbol.asyncIterator]();
+  expect((await input.next()).value?.message.content).toBe("one");
+  await turn.endTurn();
+  expect((await input.next()).value?.message.content).toBe("/review");
+});
+
+it("keeps durable copies until the provider reads a refused steer", async () => {
+  await withSessionQueuePersistence(async ({ service }) => {
+    const saved = async () => {
+      await turn.process.waitForPatientQueuePersistenceIdle();
+      return service.listSession("sess-1").map(({ message }) => message.text);
+    };
+    turn = startTurn("codex", {}, { sessionQueuePersistenceService: service });
+    turn.queueOwn("patient", { deliveryIntent: "patient" });
+    turn.queueOwn("/review");
+    turn.process.steerQueuedMessagesThrough("/review");
+    // The worker takes neither the steer nor its fallback.
+    vi.spyOn(turn.queue, "push").mockImplementationOnce(() => {
+      throw new Error("Worker refused");
+    });
+    await turn.answer(false);
+    expect(await saved()).toEqual(["patient"]);
+    expect(turn.waiting()).toEqual(["patient", "/review"]);
+    expect(turn.steered).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(turn.steered).toHaveLength(2);
+    await turn.answer(false);
+    expect(turn.queue.depth).toBe(1);
+    expect(await saved()).toEqual(["patient"]);
+    await turn.queue[Symbol.asyncIterator]().next();
+    expect(await saved()).toEqual([]);
   });
 });
 
-it("still steers the user's words when a session cancels its part", async () => {
+it("steers through a card in the order shown", () => {
+  turn = startTurn("claude");
+  turn.boss("regular");
+  turn.process.deferMessage(
+    {
+      text: "resumed",
+      tempId: "resumed",
+      metadata: { deliveryIntent: "patient" },
+    },
+    { timestamp: "2001-01-01T00:00:00Z" },
+  );
+  turn.process.steerQueuedMessagesThrough("regular");
+  expect(turn.queue.drain().map(({ text }) => text)).toEqual([
+    joined("resumed", "regular"),
+  ]);
+});
+
+it("credits the user, not a session that names no id", () => {
+  turn = startTurn("claude");
+  turn.boss("boss");
+  turn.queueOwn("owner");
+  turn.queueOwn("peer", { origin: "coordination" });
+  turn.process.steerQueuedMessagesThrough("peer");
+  expect(turn.queue.drain()).toMatchObject([
+    { tempId: "owner", metadata: { origin: "user" } },
+  ]);
+});
+
+it("does not keep a send that it reports as failed", () => {
   turn = startTurn("claude", { composerSteerTakes: "regular" });
   turn.boss("one");
-  turn.boss("two");
-  turn.send("mine");
-  turn.process.cancelUnconfirmedSteerMessage("one", { keepSteering: true });
-  await vi.advanceTimersByTimeAsync(0);
-  expect(turn.queue.drain().map(({ text }) => text)).toEqual([
-    joined("two", "mine"),
-  ]);
-  expect(turn.waiting()).toEqual([]);
+  vi.spyOn(
+    (
+      turn.process as unknown as {
+        delivery: { queuePreparedMessage: () => unknown };
+      }
+    ).delivery,
+    "queuePreparedMessage",
+  ).mockImplementationOnce(() => {
+    throw new Error("Worker disconnected");
+  });
+  expect(turn.send("mine")).toEqual({
+    success: false,
+    error: "Worker disconnected",
+  });
+  expect(turn.waiting()).toEqual(["one"]);
 });
 
 it("keeps the queue as it was when a steer cannot be handed over", () => {

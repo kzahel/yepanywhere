@@ -33,6 +33,7 @@ import type {
 interface WorkerCapabilities {
   retentionReadReconciles?: boolean;
   queueHold?: boolean;
+  queueReplace?: boolean;
   consumerIdle?: boolean;
   steerConsumptionReported?: boolean;
   agentApi?: boolean;

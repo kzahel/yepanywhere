@@ -223,7 +223,7 @@ export function registerSessionQueueRoutes(
       return c.json({ error: "No active process for session" }, 404);
     }
 
-    const cancelled = process.cancelUnconfirmedSteerMessage(tempId);
+    const cancelled = await process.cancelUnconfirmedSteerMessage(tempId);
     if (!cancelled) {
       return c.json(
         { error: "Steering message already acted on or not found" },

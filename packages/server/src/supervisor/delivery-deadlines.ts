@@ -54,10 +54,13 @@ export function entriesDueForSteering(
   dueAtTurnEnd: DueAtTurnEnd,
 ): DeferredQueueEntry[] {
   const due = new Set<DeferredQueueEntry>();
+  let userSteerHeld = false;
   for (const [index, entry] of entries.entries()) {
-    // A user's steer names all that goes with it, whoever sent it.
+    // A user's steer names all that goes with it, whoever sent it. None passes
+    // another that a provider worker refused.
     if (entry.userSteer) {
-      if ((entry.steerRetryAt ?? 0) <= now) due.add(entry);
+      userSteerHeld ||= (entry.steerRetryAt ?? 0) > now;
+      if (!userSteerHeld) due.add(entry);
       continue;
     }
     const deadline = deliveryDeadlineMs(entry);

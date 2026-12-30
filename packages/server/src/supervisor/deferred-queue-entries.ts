@@ -3,7 +3,6 @@ import {
   clampPatientPatienceSeconds,
   DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS,
   type ProviderName,
-  stripPatientQueuePrefix,
 } from "@yep-anywhere/shared";
 import type { UserMessage } from "../sdk/types.js";
 
@@ -135,22 +134,11 @@ export function deliveryDeadlineMs(
  * A queued message rewritten for the steering lane with its exact text, for
  * input whose sender asked for that lane rather than a user overriding a wait.
  */
-function toSteeredMessage(message: UserMessage): UserMessage {
+export function toSteeredMessage(message: UserMessage): UserMessage {
   const {
     patienceSeconds: _patience,
     deliveryDeadlineAt: _deadline,
     ...metadata
   } = message.metadata ?? {};
   return { ...message, metadata: { ...metadata, deliveryIntent: "steer" } };
-}
-
-/**
- * What an entry says when it is steered. A person who steers patient input now
- * overrides its wait, so one recognized "when done" prefix no longer applies.
- */
-export function steeredMessageOf(entry: DeferredQueueEntry): UserMessage {
-  const message = toSteeredMessage(entry.message);
-  return entry.userSteer && hasPatientQueueIntent(entry)
-    ? { ...message, text: stripPatientQueuePrefix(message.text) }
-    : message;
 }

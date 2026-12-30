@@ -1,4 +1,7 @@
-import type { ComposerSteerTakes } from "@yep-anywhere/shared";
+import {
+  type ComposerSteerTakes,
+  stripPatientQueuePrefix,
+} from "@yep-anywhere/shared";
 import type { PermissionMode, UserMessage } from "../sdk/types.js";
 import {
   type DeferredQueueEntry,
@@ -42,7 +45,8 @@ let steers = 0;
 /**
  * Mark entries that a person chose to steer now, as one. They are due at once,
  * and what cannot go yet follows as soon as it can, in order. An entry that
- * names no permission mode runs under the standing one.
+ * names no permission mode runs under the standing one. Steering patient input
+ * overrides its wait, so one recognized "when done" prefix no longer applies.
  */
 export function steerTogether(
   entries: readonly DeferredQueueEntry[],
@@ -55,8 +59,10 @@ export function steerTogether(
       id,
       queuedAs: entry.userSteer?.queuedAs ?? entry.message,
     };
+    const { text } = entry.message;
     entry.message = {
       ...withDeadline(entry.message, now),
+      text: hasPatientQueueIntent(entry) ? stripPatientQueuePrefix(text) : text,
       mode: entry.message.mode ?? standingMode,
     };
     entry.steerRetryAt = undefined;
@@ -68,4 +74,5 @@ export function forgetUserSteer(entry: DeferredQueueEntry): void {
   if (!entry.userSteer) return;
   entry.message = entry.userSteer.queuedAs;
   entry.userSteer = undefined;
+  entry.steerRetryAt = undefined;
 }

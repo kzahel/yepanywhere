@@ -674,10 +674,7 @@ export function nativeSessionInputs(deps: NativeSessionInputDeps) {
           await deps.sessionQueuePersistenceService!.deleteItem(persisted.id);
           return { cancelled: true, inputId };
         }
-        if (
-          steer &&
-          live?.cancelUnconfirmedSteerMessage(inputId, { keepSteering: true })
-        )
+        if (steer && (await live?.cancelUnconfirmedSteerMessage(inputId)))
           return { cancelled: true, inputId };
         throw notPending();
       };

@@ -115,6 +115,28 @@ describe("ClaudeSteerBackgroundController", () => {
     },
   );
 
+  it("waits for what replaces a message that lost a joined part", async () => {
+    const queue = new MessageQueue();
+    const wait = (uuid: string) =>
+      waitForMessageYield(
+        queue,
+        { uuid, text: uuid },
+        new AbortController().signal,
+      );
+    const kept = wait("joined");
+    const dropped = wait("dropped");
+    queue.push({ uuid: "joined", text: "one two" });
+    queue.push({ uuid: "dropped", text: "dropped" });
+    queue.replaceUnread(
+      { uuid: "joined", text: "" },
+      { uuid: "rest", text: "one" },
+    );
+    queue.replaceUnread({ uuid: "dropped", text: "" });
+    await queue[Symbol.asyncIterator]().next();
+    await expect(kept).resolves.toBe(true);
+    await expect(dropped).resolves.toBe(false);
+  });
+
   it("targets only allowed foreground Bash calls", async () => {
     const backgroundTask = vi.fn(async () => true);
     const controller = new ClaudeSteerBackgroundController({

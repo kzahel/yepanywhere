@@ -164,12 +164,14 @@ the app will silently emulate mid-turn delivery. Queued text is delivered
 verbatim by default.
 
 Where steering is available, **Steer now** on a queued message sends it and
-everything queued ahead of it into the active turn. To have a steer from the
+everything queued ahead of it into the active turn. A message that needs a turn
+of its own, such as a compaction, cannot be steered. To have a steer from the
 message box bring queued messages along, set **Steer With Queued Messages** in
 Message Delivery settings.
 
 If you enable queued message batching, a change of sender starts a new
-batch. Your reply stays separate from messages sent by another session.
+batch, so your reply stays separate from messages sent by another session
+unless you steer them together.
 For a group of related sessions, a [project boss](/docs/project-boss)
 can collect progress and questions for you.
 

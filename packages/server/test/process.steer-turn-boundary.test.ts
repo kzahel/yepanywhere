@@ -157,7 +157,7 @@ describe("a turn that ends around a steer", () => {
     await turn.emit(RESULT);
     turn.answer(false);
     await waitFor(() => expect(turn.process.queueDepth).toBe(1));
-    expect(turn.process.cancelUnconfirmedSteerMessage("next")).toBe(true);
+    expect(await turn.process.cancelUnconfirmedSteerMessage("next")).toBe(true);
     expect(turn.states).toEqual(["idle"]);
   });
 

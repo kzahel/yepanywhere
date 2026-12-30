@@ -443,8 +443,8 @@ export class Process {
         observeSteerSettled: () => this.deferred.observeSteerSettled(),
         restoreRefusedInput: (message, error) =>
           this.deferred.handleRejectedPush(message, error),
-        restoreJoinedInput: (...args) =>
-          this.deferred.restoreJoinedInput(...args),
+        observeInputReplaced: (...args) =>
+          this.deferred.observeInputReplaced(...args),
       },
       options,
     );
@@ -1346,12 +1346,10 @@ export class Process {
 
   /**
    * Cancel a self-sent steering message that YA has accepted but the provider
-   * has not consumed yet. Messages it was joined with are queued again.
+   * has not consumed yet. The messages it was joined with stay in its place.
    */
-  cancelUnconfirmedSteerMessage(
-    ...args: Parameters<ProcessInputDelivery["cancelUnconfirmedSteerMessage"]>
-  ): boolean {
-    return this.delivery.cancelUnconfirmedSteerMessage(...args);
+  cancelUnconfirmedSteerMessage(tempId: string): Promise<boolean> {
+    return this.delivery.cancelUnconfirmedSteerMessage(tempId);
   }
 
   /** Get a summary of the live deferred queue for canonical server projection. */

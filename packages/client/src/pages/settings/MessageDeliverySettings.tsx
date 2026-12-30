@@ -1027,7 +1027,6 @@ export function MessageDeliverySettings() {
         {supportsQueuedSteer && (
           <ComposerSteerTakesSetting
             saved={settings?.composerSteerTakes}
-            joinWindowSeconds={shownJoinWindowSeconds}
             onSave={(composerSteerTakes) =>
               updateSettings({ composerSteerTakes })
             }

@@ -51,6 +51,8 @@ export interface ProviderSessionReadyMetadata {
     steerUsesMessageQueue?: boolean;
     /** The queue pauses native delivery during a configuration change. */
     queueHold?: boolean;
+    /** `replaceQueued` takes back one unread message and says if it did. */
+    queueReplace?: boolean;
     /** The queue's provider waits for Process to report it is idle. */
     consumerIdle?: boolean;
     /** An accepted steer is reported consumed through the queue's yield. */

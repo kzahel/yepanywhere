@@ -1277,8 +1277,7 @@ recovered-queue and steering deletion routes for agents. A dispatched
 compaction or YA-owned command returns `409 input_not_cancellable`; input no
 longer pending returns `409 input_not_pending`, both before any receipt exists.
 The receipt result is `{cancelled:true,inputId}`. Only the named input is
-removed: others joined with it in an unread turn return to the front of the queue
-and are steered again. It is a POST rather than
+removed: others joined with it in an unread turn stay in its place. It is a POST rather than
 `DELETE` so every v0 mutation keeps one retry, receipt and peer-envelope
 contract. Steer now, resuming paused items, editing, delivery changes,
 reordering and the cross-session Project Queue are not exposed.

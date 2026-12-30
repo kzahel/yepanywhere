@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
   PermissionMode,
@@ -59,6 +60,16 @@ export interface AgentMessageQueue {
   /** Remote queues use this to return the worker's authoritative drain. */
   drainAsync?(): Promise<UserMessage[]>;
   removeByTempId(tempId: string): UserMessage[];
+  /** The unread message that has this temp id, alone or joined with others. */
+  findUnread(tempId: string): UserMessage | undefined;
+  /**
+   * Take back an unread message, leaving `rest` in its place. False once the
+   * provider has read it; a remote queue asks its worker.
+   */
+  replaceUnread(
+    message: UserMessage,
+    rest?: UserMessage,
+  ): boolean | Promise<boolean>;
   /** Observe messages when the provider input iterator actually consumes them. */
   subscribeYielded?(listener: (messages: UserMessage[]) => void): () => void;
   /** Observe a remote worker rejecting a previously pushed message. */
@@ -70,6 +81,45 @@ export interface AgentMessageQueue {
   /** This provider reported taking an input to an earlier server. */
   readonly reportsTakenInputs?: boolean;
   readonly depth: number;
+}
+
+/**
+ * The messages a joined one was made of. A symbol survives a spread copy and
+ * stays out of JSON, so a worker is not sent the text and images twice.
+ */
+const JOINED = Symbol("joined messages");
+type JoinedMessage = UserMessage & {
+  [JOINED]?: { messages: UserMessage[]; preamble?: string };
+};
+
+/** Whether a message, or one joined into it, has this temp id. */
+export function carriesTempId(message: UserMessage, tempId: string): boolean {
+  return (
+    message.tempId === tempId || message.tempIds?.includes(tempId) === true
+  );
+}
+
+/**
+ * A joined message without one of its parts, as a new message, or undefined
+ * when nothing is left. The API ids of the parts that stay go with it.
+ */
+export function withoutJoinedPart(
+  turn: JoinedMessage,
+  tempId: string,
+): UserMessage | undefined {
+  const { messages = [], preamble } = turn[JOINED] ?? {};
+  const kept = messages.filter((message) => !carriesTempId(message, tempId));
+  if (kept.length === 0) return undefined;
+  const rest = concatUserMessages(kept, preamble);
+  const apiSubmissionIds = [...new Set(kept.flatMap(apiInputIds))];
+  return {
+    ...rest,
+    uuid: randomUUID(),
+    ...(turn.mode ? { mode: turn.mode } : {}),
+    ...(apiSubmissionIds.length
+      ? { metadata: { ...rest.metadata, apiSubmissionIds } }
+      : {}),
+  };
 }
 
 /**
@@ -99,7 +149,9 @@ export function concatUserMessages(
         .reverse()
         .find(
           ({ metadata, automaticSource }) =>
-            !metadata?.sourceSessionId && !automaticSource,
+            metadata?.origin === "user" &&
+            !metadata.sourceSessionId &&
+            !automaticSource,
         )) ||
     first;
   const parts: string[] = [];
@@ -121,7 +173,13 @@ export function concatUserMessages(
     if (msg.attachments?.length) allAttachments.push(...msg.attachments);
   }
 
-  const combined: UserMessage = {
+  const combined: JoinedMessage = {
+    [JOINED]: {
+      messages: messages.flatMap(
+        (message: JoinedMessage) => message[JOINED]?.messages ?? message,
+      ),
+      preamble,
+    },
     text: parts.join("\n\n"),
     uuid: first.uuid,
     tempId: lead.tempId ?? first.tempId,
@@ -293,7 +351,9 @@ export class MessageQueue
   private queue: UserMessage[] = [];
   private waiting: (() => void) | null = null;
   private depthListeners = new Set<(depth: number) => void>();
-  private removalListeners = new Set<(messages: UserMessage[]) => void>();
+  private removalListeners = new Set<
+    (messages: UserMessage[], replacement?: UserMessage) => void
+  >();
   private yieldedListeners = new Set<(messages: UserMessage[]) => void>();
   private readonly apiInputs = new Set<string>();
   /** Set when concatDrain() is called to prevent generator from yielding stale data */
@@ -364,9 +424,7 @@ export class MessageQueue
     const removed: UserMessage[] = [];
     const kept: UserMessage[] = [];
     for (const message of this.queue) {
-      const matches =
-        message.tempId === tempId || message.tempIds?.includes(tempId) === true;
-      if (matches) {
+      if (carriesTempId(message, tempId)) {
         removed.push(message);
       } else {
         kept.push(message);
@@ -378,6 +436,23 @@ export class MessageQueue
       this.emitDepth();
     }
     return removed;
+  }
+
+  findUnread(tempId: string): UserMessage | undefined {
+    return this.queue.find((message) => carriesTempId(message, tempId));
+  }
+
+  replaceUnread({ uuid }: UserMessage, rest?: UserMessage): boolean {
+    const index = this.queue.findIndex(
+      (message) => uuid !== undefined && message.uuid === uuid,
+    );
+    const replaced = this.queue[index];
+    if (!replaced) return false;
+    const replacement = rest && this.prepareInput(rest);
+    this.queue.splice(index, 1, ...(replacement ? [replacement] : []));
+    this.emitRemoved([replaced], replacement);
+    this.emitDepth();
+    return true;
   }
 
   /* ------------------------------------------------------------------ */
@@ -488,7 +563,10 @@ export class MessageQueue
     return () => this.depthListeners.delete(listener);
   }
 
-  subscribeRemoved(listener: (messages: UserMessage[]) => void): () => void {
+  /** `replacement` has taken the place of the one message removed. */
+  subscribeRemoved(
+    listener: (messages: UserMessage[], replacement?: UserMessage) => void,
+  ): () => void {
     this.removalListeners.add(listener);
     return () => this.removalListeners.delete(listener);
   }
@@ -503,9 +581,13 @@ export class MessageQueue
     for (const listener of this.depthListeners) listener(this.queue.length);
   }
 
-  private emitRemoved(messages: UserMessage[]): void {
+  private emitRemoved(
+    messages: UserMessage[],
+    replacement?: UserMessage,
+  ): void {
     if (messages.length === 0) return;
-    for (const listener of this.removalListeners) listener(messages);
+    for (const listener of this.removalListeners)
+      listener(messages, replacement);
   }
 
   hasYieldedApiInput(id: string) {

@@ -12,7 +12,7 @@ import {
   hasPatientQueueIntent,
   isCompactionGateOpen,
   patientPatienceMsForEntry,
-  steeredMessageOf,
+  toSteeredMessage,
   usesPatientDeliveryPath,
   withoutCompactionHeldPatientTail,
 } from "./deferred-queue-entries.js";
@@ -252,9 +252,14 @@ export class ProcessDeferredQueue {
     const inputError = this.host.admission.rejectionError();
     if (inputError) return { success: false, error: inputError };
     const acceptedMessage = this.host.delivery.acceptRecapResumeSignal(message);
-    if (options?.allowSteer !== false && isComposerSteer(message)) {
+    if (
+      options?.allowSteer !== false &&
+      isComposerSteer(message) &&
+      this.host.lifecycle.state.type !== "idle" &&
+      this.host.delivery.canSteer
+    ) {
       const queued = this.queuedForSteer();
-      if (queued.length > 0)
+      if (queued.length > 0 || this.host.delivery.steerMustWait)
         return this.steerWithQueued(acceptedMessage, queued);
     }
     return this.host.delivery.queuePreparedMessage(
@@ -266,17 +271,15 @@ export class ProcessDeferredQueue {
     );
   }
 
-  /** Queued input that a composer Steer sent now takes along. */
+  /** Queued input that goes ahead of a composer Steer sent now. */
   private queuedForSteer(): DeferredQueueEntry[] {
-    if (
-      this.host.lifecycle.state.type === "idle" ||
-      !this.host.delivery.canSteer
-    )
-      return [];
     const { composerSteerTakes } = resolveDeferredDelivery(
       this.host.deferredDelivery,
     );
-    return queuedForComposerSteer(this.entries, composerSteerTakes);
+    const taken = queuedForComposerSteer(this.entries, composerSteerTakes);
+    return this.entries.filter(
+      (entry) => entry.userSteer || taken.includes(entry),
+    );
   }
 
   /** Steer queued entries and then this message, joined where they can be. */
@@ -317,7 +320,7 @@ export class ProcessDeferredQueue {
     const earlier = earlierFromSender(message, this.entries, this.dueAtTurnEnd);
     if (
       earlier?.length === 0 &&
-      !this.host.delivery.steerUnsettled &&
+      !this.host.delivery.steerMustWait &&
       !this.holdsAllInput
     )
       return this.queueMessage(message);
@@ -357,15 +360,20 @@ export class ProcessDeferredQueue {
 
   /** Input that waited for a steer's outcome can follow it now. */
   observeSteerSettled(): void {
+    this.releaseUnanswered();
+    this.steerDueEntries();
+  }
+
+  /** Drop the durable copies of steered input once the provider has read it. */
+  private releaseUnanswered(): void {
     // A detaching or ended owner answers for no one: the next owner finds these.
     if (
-      !this.host.delivery.steerUnanswered &&
-      !this.host.admission.rejectionError()
-    ) {
-      this.host.persistence.deleteEntries(this.unanswered, "promoted");
-      this.unanswered = [];
-    }
-    this.steerDueEntries();
+      this.host.delivery.steerUnsettled ||
+      this.host.admission.rejectionError()
+    )
+      return;
+    this.host.persistence.deleteEntries(this.unanswered, "promoted");
+    this.unanswered = [];
   }
 
   private planDeadlines(after?: number): void {
@@ -391,6 +399,8 @@ export class ProcessDeferredQueue {
     const due = entriesDueForSteering(this.entries, now, this.dueAtTurnEnd);
     if (due.length === 0) return;
     const { steered } = this.steerInOrder(due);
+    // Input that could not be handed over is tried again later.
+    this.planDeadlines(now);
     if (steered === 0) return;
     getLogger().info(
       {
@@ -574,6 +584,7 @@ export class ProcessDeferredQueue {
     // A held turn end stays held: the caller stops this process and moves its
     // messages, so the session is not idle.
     this.host.delivery.steerHandoff.dequeued(queuedMessages);
+    this.releaseUnanswered();
     return [...queuedMessages, ...this.drainDeferredMessages(reason)];
   }
 
@@ -658,8 +669,9 @@ export class ProcessDeferredQueue {
   }
 
   /**
-   * Sends freed inside a running turn steer into it, as when first sent. Those
-   * that follow their sender's other input go with it, by their deadline.
+   * Sends freed inside a running turn steer into it, as when first sent, but
+   * behind any steer that still waits. Those that follow their sender's other
+   * input go with it, by their deadline.
    */
   private steerReleasedSends(): void {
     if (this.compactionBlocksInput || this.host.configurationHold.active)
@@ -668,7 +680,9 @@ export class ProcessDeferredQueue {
       ({ message }) => isSend(message) && !isOrderedSend(message),
     );
     for (const group of senderGroups(sends)) {
-      if (!this.deliverDeferredGroup(group, {})) break;
+      if (this.host.delivery.canSteer)
+        steerTogether(group, this.host.delivery.permissionMode);
+      else if (!this.deliverDeferredGroup(group, {})) break;
     }
   }
 
@@ -738,6 +752,7 @@ export class ProcessDeferredQueue {
       if (message.tempId) this.recentlyPromoted.delete(message.tempId);
     }
     // A refused steer that was taken no longer holds back what follows it.
+    this.releaseUnanswered();
     this.planDeadlines();
   }
 
@@ -759,7 +774,10 @@ export class ProcessDeferredQueue {
       ? restored.map((entry) => ({
           ...entry,
           steerRetryAt: Date.now() + REFUSED_RETRY_MS,
-          persistedQueueId: undefined,
+          // A durable copy that was not released yet is still its own.
+          persistedQueueId: this.unanswered.includes(entry)
+            ? entry.persistedQueueId
+            : undefined,
         }))
       : [
           {
@@ -767,37 +785,34 @@ export class ProcessDeferredQueue {
             timestamp: new Date().toISOString(),
           },
         ];
+    this.unanswered = this.unanswered.filter(
+      (entry) => !restored?.includes(entry),
+    );
     this.entries.unshift(...entries);
     for (const entry of entries) {
       this.host.persistence.persistEntry(entry);
     }
-    this.emitChange("queued", entries[0]?.message.tempId);
+    // Each is named, so that a client shows it again.
+    for (const { message } of entries)
+      this.emitChange("queued", message.tempId);
   }
 
-  /**
-   * A person or caller took back one message of a turn that the provider has
-   * not read. The turn's other messages return to the front of the queue.
-   */
-  restoreJoinedInput(
+  /** One message of an unread turn was cancelled; `rest` took its place. */
+  observeInputReplaced(
     turn: UserMessage,
     cancelledTempId: string,
-    options?: { keepSteering?: boolean },
-  ): UserMessage[] {
-    const others = (this.takePromoted(turn) ?? []).filter(
-      ({ message }) => message.tempId !== cancelledTempId,
+    rest?: UserMessage,
+  ): void {
+    const entries = this.takePromoted(turn) ?? [];
+    const isCancelled = ({ message }: DeferredQueueEntry) =>
+      message.tempId === cancelledTempId;
+    const cancelled = entries.filter(isCancelled);
+    this.host.persistence.deleteEntries(cancelled, "cancelled");
+    this.unanswered = this.unanswered.filter(
+      (entry) => !cancelled.includes(entry),
     );
-    const restored = others.map((entry) => ({
-      ...entry,
-      persistedQueueId: undefined,
-    }));
-    this.entries.unshift(...restored);
-    for (const entry of restored) {
-      if (!options?.keepSteering) forgetUserSteer(entry);
-      this.host.persistence.persistEntry(entry);
-    }
-    for (const { message } of restored)
-      this.emitChange("queued", message.tempId);
-    return restored.map(({ message }) => message);
+    const kept = entries.filter((entry) => !isCancelled(entry));
+    if (rest && kept.length > 0) this.rememberPromoted(rest, kept);
   }
 
   /** The entries a turn was made of, while its provider has not read it. */
@@ -966,13 +981,17 @@ export class ProcessDeferredQueue {
     steered?: number;
     error?: string;
   } {
-    const targetIndex = this.entries.findIndex(
+    // The queue is shown by time, which input resumed after a restart keeps.
+    const shown = [...this.entries].sort((a, b) =>
+      a.timestamp.localeCompare(b.timestamp),
+    );
+    const targetIndex = shown.findIndex(
       (entry) => entry.message.tempId === tempId,
     );
     if (targetIndex === -1) {
       return { success: false, error: "Deferred message not found" };
     }
-    const group = this.entries
+    const group = shown
       .slice(0, targetIndex + 1)
       .filter((entry) => !options?.patientOnly || hasPatientQueueIntent(entry));
     if (this.compactionBlocksInput || group.some((entry) => entry.compact)) {
@@ -1012,7 +1031,7 @@ export class ProcessDeferredQueue {
     let error: string | undefined;
     try {
       for (const batch of joinGroups(entries, joinWindowSeconds)) {
-        if (this.host.delivery.steerUnsettled) break;
+        if (this.host.delivery.steerMustWait) break;
         // A subscriber may have cancelled any of these since the last batch.
         const live = batch.filter((entry) => this.entries.includes(entry));
         if (live.length === 0) continue;
@@ -1037,7 +1056,7 @@ export class ProcessDeferredQueue {
     );
     const messages = entries.map((entry, index) =>
       this.host.delivery.prepareProviderMessage(
-        steeredMessageOf(entry),
+        toSteeredMessage(entry.message),
         anchors[index],
       ),
     );
@@ -1045,11 +1064,24 @@ export class ProcessDeferredQueue {
       messages.length === 1
         ? messages[0]!
         : this.host.delivery.concatMessages(messages);
-    const result = this.host.delivery.queuePreparedMessage(providerTurn);
-    if (!result.success) return result;
+    let result: InputDeliveryResult;
+    try {
+      result = this.host.delivery.queuePreparedMessage(providerTurn);
+    } catch (error) {
+      this.host.delivery.revertRejectedPush(providerTurn);
+      result = {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+    if (!result.success) {
+      for (const entry of entries)
+        entry.steerRetryAt = Date.now() + REFUSED_RETRY_MS;
+      return result;
+    }
     const sent = new Set(entries);
     this.entries = this.entries.filter((entry) => !sent.has(entry));
-    if (this.host.delivery.steerUnanswered) this.unanswered.push(...entries);
+    if (this.host.delivery.steerUnsettled) this.unanswered.push(...entries);
     else this.host.persistence.deleteEntries(entries, "promoted");
     this.rememberPromoted(providerTurn, entries);
     this.emitChange(

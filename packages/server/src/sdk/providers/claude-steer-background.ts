@@ -39,7 +39,7 @@ function waitForRetry(signal?: AbortSignal): Promise<void> {
 /**
  * Resolves true once the queue hands `message` to the SDK, false if it is
  * removed first. Matches by uuid: the queue may hold a prepared copy, so the
- * pushed object itself need never appear.
+ * pushed object itself need never appear. A replacement is awaited instead.
  */
 export function waitForMessageYield(
   queue: MessageQueue,
@@ -47,8 +47,9 @@ export function waitForMessageYield(
   signal: AbortSignal,
 ): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false);
+  let awaited = message;
   const isMessage = (other: UserMessage) =>
-    other === message || (!!message.uuid && other.uuid === message.uuid);
+    other === awaited || (!!awaited.uuid && other.uuid === awaited.uuid);
   return new Promise((resolve) => {
     const finish = (yielded: boolean) => {
       unsubscribeYielded();
@@ -60,9 +61,13 @@ export function waitForMessageYield(
     const unsubscribeYielded = queue.subscribeYielded((messages) => {
       if (messages.some(isMessage)) finish(true);
     });
-    const unsubscribeRemoved = queue.subscribeRemoved((messages) => {
-      if (messages.some(isMessage)) finish(false);
-    });
+    const unsubscribeRemoved = queue.subscribeRemoved(
+      (messages, replacement) => {
+        if (!messages.some(isMessage)) return;
+        if (replacement) awaited = replacement;
+        else finish(false);
+      },
+    );
     signal.addEventListener("abort", onAbort, { once: true });
   });
 }

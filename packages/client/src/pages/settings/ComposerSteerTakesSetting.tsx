@@ -1,7 +1,6 @@
 import {
   COMPOSER_STEER_TAKES,
   type ComposerSteerTakes,
-  resolveComposerSteerTakes,
 } from "@yep-anywhere/shared";
 import { useState } from "react";
 import { Select } from "../../components/ui/Field";
@@ -11,15 +10,16 @@ import { SettingsItem } from "./SettingsItem";
 /** Which queued messages a steer from the message box takes with it. */
 export function ComposerSteerTakesSetting({
   saved,
-  joinWindowSeconds,
   onSave,
 }: {
   saved: ComposerSteerTakes | null | undefined;
-  joinWindowSeconds: number;
-  onSave: (next: ComposerSteerTakes) => Promise<unknown>;
+  /** Null follows the batch window. */
+  onSave: (next: ComposerSteerTakes | null) => Promise<unknown>;
 }) {
   const { t } = useI18n();
-  const [saving, setSaving] = useState<ComposerSteerTakes | null>(null);
+  const [saving, setSaving] = useState<ComposerSteerTakes | "auto" | null>(
+    null,
+  );
   return (
     <SettingsItem
       shared
@@ -28,20 +28,22 @@ export function ComposerSteerTakesSetting({
       doc="topics/queued-messages.md#steering-queued-messages"
     >
       <Select
-        value={saving ?? resolveComposerSteerTakes(saved, joinWindowSeconds)}
+        value={saving ?? saved ?? "auto"}
         onChange={(event) => {
           const next = COMPOSER_STEER_TAKES.find(
             (choice) => choice === event.target.value,
           );
-          if (!next) return;
-          setSaving(next);
+          setSaving(next ?? "auto");
           // A failure is surfaced via the settings hook's error state.
-          void onSave(next)
+          void onSave(next ?? null)
             .catch(() => {})
             .finally(() => setSaving(null));
         }}
         aria-label={t("messageDeliveryComposerSteerTakesTitle")}
       >
+        <option value="auto">
+          {t("messageDeliveryComposerSteerTakesAuto")}
+        </option>
         <option value="none">
           {t("messageDeliveryComposerSteerTakesNone")}
         </option>

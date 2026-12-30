@@ -538,7 +538,9 @@ it("preserves batched input identities, rejects false push evidence, and tears d
     const cancelledWait = commands.follow(cancelled.id, {
       after: cancelBefore.cursor,
     });
-    expect(process.cancelUnconfirmedSteerMessage(cancelled.id)).toBe(true);
+    expect(await process.cancelUnconfirmedSteerMessage(cancelled.id)).toBe(
+      true,
+    );
     expect(await cancelledWait).toMatchObject({
       changed: true,
       receipt: { delivery: "uncertain" },

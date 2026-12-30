@@ -286,11 +286,7 @@ describe("MessageDeliverySettings", () => {
       capabilities: [SERVER_CAPABILITIES.steerQueuedMessages.name],
     };
     rerender(<MessageDeliverySettings />);
-    // Not chosen yet: it follows the batch window.
-    expect(shown()).toBe("none");
-    hookState.settings = { ...baseSettings, deferredJoinWindowSeconds: 15 };
-    rerender(<MessageDeliverySettings />);
-    expect(shown()).toBe("regular");
+    expect(shown()).toBe("auto");
 
     fireEvent.change(screen.getByLabelText(label), {
       target: { value: "all" },
@@ -299,6 +295,15 @@ describe("MessageDeliverySettings", () => {
       composerSteerTakes: "all",
     });
     expect(shown()).toBe("all");
+    await act(async () => {});
+    hookState.settings = { ...baseSettings, composerSteerTakes: "all" };
+    rerender(<MessageDeliverySettings />);
+    fireEvent.change(screen.getByLabelText(label), {
+      target: { value: "auto" },
+    });
+    expect(mockUpdateSettings).toHaveBeenLastCalledWith({
+      composerSteerTakes: null,
+    });
     await act(async () => {});
   });
 

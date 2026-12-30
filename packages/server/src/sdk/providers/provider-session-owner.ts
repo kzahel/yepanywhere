@@ -386,6 +386,7 @@ export class ProviderSessionOwner {
         queueHold: Boolean(
           (session.queue as AgentMessageQueue).setConfigurationInputHeld,
         ),
+        queueReplace: true,
         consumerIdle: Boolean(
           (session.queue as AgentMessageQueue).onConsumerIdle,
         ),
@@ -1209,6 +1210,26 @@ export class ProviderSessionOwner {
           });
         }
         return [...direct, ...buffered];
+      }
+      case "replaceQueued": {
+        const uuid = String(args[0]);
+        const rest = (args[1] ?? undefined) as UserMessage | undefined;
+        const buffered = this.deferredControllerPushes.findIndex(
+          (message) => message.uuid === uuid,
+        );
+        if (buffered < 0)
+          return session.queue.replaceUnread({ text: "", uuid }, rest);
+        this.deferredControllerPushes.splice(
+          buffered,
+          1,
+          ...(rest ? [rest] : []),
+        );
+        this.emitController({ type: "queueRemoved", uuids: [uuid] });
+        this.emitController({
+          type: "queueDepth",
+          depth: this.reportedQueueDepth(),
+        });
+        return true;
       }
       case "readProviderRetention":
         // The read itself may settle native evidence; a change is published.

@@ -10,6 +10,7 @@ import {
   concatUserMessages,
   formatUserMessageText,
   INTERRUPT_PREAMBLE,
+  withoutJoinedPart,
 } from "../sdk/messageQueue.js";
 import { expandSlashCommandEmulation } from "../sdk/slashCommandEmulation.js";
 import type {
@@ -81,17 +82,12 @@ export interface ProcessInputHost {
   observeSteerSettled(): void;
   /** Queue again a refused steer that the provider's queue did not take. */
   restoreRefusedInput(message: UserMessage, error: string): void;
-  /** Queue again the other messages of a joined turn that lost one. */
-  restoreJoinedInput(
+  /** One message of an unread turn was cancelled; `rest` is what remains. */
+  observeInputReplaced(
     turn: UserMessage,
     cancelledTempId: string,
-    options?: CancelSteerOptions,
-  ): UserMessage[];
-}
-
-export interface CancelSteerOptions {
-  /** The messages that were joined with it are still to be steered. */
-  keepSteering?: boolean;
+    rest?: UserMessage,
+  ): void;
 }
 
 export type InputDeliveryResult = {
@@ -143,11 +139,6 @@ export class ProcessInputDelivery {
     return this.options.steerFn !== undefined;
   }
 
-  /** Whether the running turn has yet to answer a steer. */
-  get steerUnanswered(): boolean {
-    return this.steerHandoff.hasUnanswered;
-  }
-
   /**
    * Whether a steer now could reach the agent ahead of an earlier one: that one
    * is still being offered to the running turn, or was refused and waits for
@@ -155,6 +146,19 @@ export class ProcessInputDelivery {
    */
   get steerUnsettled(): boolean {
     return !this.steersThroughQueue && this.steerHandoff.pending;
+  }
+
+  /**
+   * Whether a steer must wait in YA's queue: behind an unsettled one, or while
+   * the turn waits for an answer and would leave the steer to the next turn.
+   */
+  get steerMustWait(): boolean {
+    return (
+      this.steerUnsettled ||
+      (this.canSteer &&
+        !this.steersThroughQueue &&
+        this.host.lifecycle.state.type === "waiting-input")
+    );
   }
 
   /** Acceptance into a queue does not say that the running turn takes it. */
@@ -385,77 +389,19 @@ export class ProcessInputDelivery {
     );
     const { uuid } = messageWithUuid;
 
-    // Build content that matches what the SDK will write to JSONL.
-    // This ensures SSE/history messages can be deduplicated against JSONL.
-    const text = formatUserMessageText(providerMessage);
-    const content = providerUserEchoContent(
-      this.host.identity.provider,
-      text,
-      providerMessage.images,
-    );
-
-    const sdkMessage = withMessageTimestamp({
-      type: "user",
-      uuid,
-      tempId: providerMessage.tempId,
-      // Carry every bundled chunk id so the client clears all delivered queued
-      // chips by identity (a merged turn keeps only first.tempId otherwise).
-      ...(providerMessage.tempIds?.length
-        ? { tempIds: providerMessage.tempIds }
-        : {}),
-      messageMetadata: providerMessage.metadata,
-      message: { role: "user", content },
-    } as SDKMessage);
-
-    // YA-injected control messages (e.g. the `/compact` we queue for
-    // compaction) carry no user echo — native auto-compaction shows none.
-    const hidden = isHiddenInjectedMessage(providerMessage);
     // If provider supports in-turn steering, prefer that over queue-after-turn behavior.
     const steerFn =
       this.host.lifecycle.state.type === "in-turn" &&
       options?.allowSteer !== false
         ? this.options.steerFn
         : null;
-    if (steerFn && !hidden)
-      this.host.transcript.publishInputPlacement(
-        this.host.transcript.inputOrder.steerSent(uuid),
-      );
-    // Add to history for SSE replay to late-joining clients.
-    // The client-side deduplication (mergeSSEMessage, mergeJSONLMessages) handles
-    // any duplicates when JSONL is later fetched. This is especially important
-    // for the two-phase flow (createSession + queueMessage) where the client
-    // may connect before the JSONL is written.
-    if (!hidden && shouldEmitMessage(sdkMessage)) {
-      // Check for duplicates before adding
-      // This prevents duplicates if the provider echoes the message back with the same UUID
-      const isDuplicate = this.host.transcript.replay
-        .messages()
-        .some((m) => m.uuid && m.uuid === sdkMessage.uuid);
-      if (!isDuplicate) {
-        this.host.transcript.replay.append(sdkMessage);
-      }
-    }
-
-    // Emit to current SSE subscribers so other clients see it immediately
-    // Include the session ID so client can associate it correctly
-    // The provider will echo this message back, but if we ensure UUIDs match,
-    // the client will merge them.
-    if (!hidden && shouldEmitMessage(sdkMessage)) {
-      this.host.lifecycle.emit({
-        type: "message",
-        message: { ...sdkMessage, session_id: this.host.identity.sessionId },
-      });
-    }
+    this.echoInput(messageWithUuid, uuid, !!steerFn);
 
     if (steerFn) {
-      if (!hidden && shouldEmitMessage(sdkMessage))
-        this.host.transcript.publishInputPlacement(
-          this.host.transcript.inputOrder.retain(uuid, sdkMessage),
-        );
       const steerMessage: UserMessage = {
         ...messageWithUuid,
         // Mirror MessageQueue's attachment expansion for steer payloads.
-        text,
+        text: formatUserMessageText(providerMessage),
         attachments: undefined,
       };
       void this.sendSteer(steerFn, steerMessage, messageWithUuid, uuid).catch(
@@ -483,6 +429,59 @@ export class ProcessInputDelivery {
     return { success: true, position };
   }
 
+  /** Show input in the live transcript as the provider will record it. */
+  private echoInput(
+    message: UserMessage,
+    uuid: string,
+    isSteer: boolean,
+  ): void {
+    // YA-injected control messages (e.g. the `/compact` we queue for
+    // compaction) carry no user echo — native auto-compaction shows none.
+    if (isHiddenInjectedMessage(message)) return;
+    const { transcript, lifecycle, identity } = this.host;
+    // Build content that matches what the SDK will write to JSONL.
+    // This ensures SSE/history messages can be deduplicated against JSONL.
+    const sdkMessage = withMessageTimestamp({
+      type: "user",
+      uuid,
+      tempId: message.tempId,
+      // Carry every bundled chunk id so the client clears all delivered queued
+      // chips by identity (a merged turn keeps only first.tempId otherwise).
+      ...(message.tempIds?.length ? { tempIds: message.tempIds } : {}),
+      messageMetadata: message.metadata,
+      message: {
+        role: "user",
+        content: providerUserEchoContent(
+          identity.provider,
+          formatUserMessageText(message),
+          message.images,
+        ),
+      },
+    } as SDKMessage);
+    if (isSteer)
+      transcript.publishInputPlacement(transcript.inputOrder.steerSent(uuid));
+    if (!shouldEmitMessage(sdkMessage)) return;
+    // Add to history for SSE replay to late-joining clients.
+    // The client-side deduplication (mergeSSEMessage, mergeJSONLMessages) handles
+    // any duplicates when JSONL is later fetched. This is especially important
+    // for the two-phase flow (createSession + queueMessage) where the client
+    // may connect before the JSONL is written. The provider may already have
+    // echoed the message back with the same UUID.
+    if (!transcript.replay.messages().some((m) => m.uuid === uuid))
+      transcript.replay.append(sdkMessage);
+    // Emit to current SSE subscribers so other clients see it immediately, with
+    // the session ID so they can associate it. When the provider echoes it back,
+    // matching UUIDs merge the two.
+    lifecycle.emit({
+      type: "message",
+      message: { ...sdkMessage, session_id: identity.sessionId },
+    });
+    if (isSteer)
+      transcript.publishInputPlacement(
+        transcript.inputOrder.retain(uuid, sdkMessage),
+      );
+  }
+
   settleNote({ heldNote }: UserMessage, read: boolean): void {
     if (!heldNote) return;
     if (this.heldNote?.id === heldNote.id) {
@@ -498,25 +497,26 @@ export class ProcessInputDelivery {
 
   /**
    * Cancel a self-sent steering message that YA has accepted but the provider
-   * has not consumed yet. Messages it was joined with are queued again.
+   * has not consumed yet. The messages it was joined with stay in its place.
    */
-  cancelUnconfirmedSteerMessage(
-    tempId: string,
-    options?: CancelSteerOptions,
-  ): boolean {
-    const removed = this.host.messageQueue.removeByTempId(tempId);
-    if (!removed.length) return false;
-    for (const message of removed) this.settleNote(message, false);
-    const apiInputs = removed.flatMap(apiInputIds);
-    for (const id of apiInputs) this.acceptedApiInputs.delete(id);
-    const restored = removed.flatMap((turn) =>
-      this.host.restoreJoinedInput(turn, tempId, options),
-    );
-    for (const message of restored)
-      this.notifyApiInputPushRejected(message, "Queued again", true);
-    const requeued = new Set(restored.flatMap(apiInputIds));
-    for (const id of apiInputs) {
-      if (requeued.has(id)) continue;
+  async cancelUnconfirmedSteerMessage(tempId: string): Promise<boolean> {
+    const turn = this.host.messageQueue.findUnread(tempId);
+    if (!turn) return false;
+    const rest = withoutJoinedPart(turn, tempId);
+    const isSteer = this.steerHandoff.isQueuedSteer(turn);
+    // The provider may read the rest before a remote queue answers.
+    if (rest) this.steerHandoff.enqueued(rest, isSteer);
+    if (!(await this.replaceUnread(turn, rest))) {
+      if (rest) this.steerHandoff.dequeued([rest]);
+      return false;
+    }
+
+    if (turn.heldNote?.id !== rest?.heldNote?.id) this.settleNote(turn, false);
+    if (rest?.uuid && !rest.heldNote) this.behindNote?.add(rest.uuid);
+    const kept = new Set(rest ? apiInputIds(rest) : []);
+    for (const id of apiInputIds(turn)) {
+      if (kept.has(id)) continue;
+      this.acceptedApiInputs.delete(id);
       for (const listener of Array.from(this.apiInputCancelled)) {
         try {
           listener(id);
@@ -530,16 +530,34 @@ export class ProcessInputDelivery {
       .getMessageHistory()
       .filter((message) => hasTempId(message, tempId));
     this.host.transcript.replay.remove(echoed);
-    const ids = [...removed, ...echoed].flatMap(({ uuid }) => uuid ?? []);
+    const ids = [turn, ...echoed].flatMap(({ uuid }) => uuid ?? []);
     for (const id of ids) this.host.transcript.inputOrder.forget(id);
     this.host.lifecycle.emit({
       type: "inputs-cancelled",
       ids: [...new Set(ids)],
     });
-    this.steerHandoff.dequeued(removed);
+    if (rest?.uuid) this.echoInput(rest, rest.uuid, isSteer);
+    this.host.observeInputReplaced(turn, tempId, rest);
+    this.steerHandoff.dequeued([turn]);
     this.host.releaseHeldTurnBoundary();
     this.host.observeSteerSettled();
     return true;
+  }
+
+  private async replaceUnread(
+    turn: UserMessage,
+    rest: UserMessage | undefined,
+  ): Promise<boolean> {
+    try {
+      return await this.host.messageQueue.replaceUnread(turn, rest);
+    } catch (error) {
+      this.logSteerFailure(
+        "process_steer_cancel_failed",
+        error,
+        "The provider's queue did not say whether it dropped a steer",
+      );
+      return false;
+    }
   }
 
   observeApiInputCancelled(listener: (id: string) => void): () => void {

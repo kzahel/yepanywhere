@@ -1,4 +1,8 @@
-import { apiInputIds, type AgentMessageQueue } from "../messageQueue.js";
+import {
+  apiInputIds,
+  type AgentMessageQueue,
+  carriesTempId,
+} from "../messageQueue.js";
 import type { UserMessage } from "../types.js";
 import type { ProviderSessionReadyMetadata } from "./provider-session-protocol.js";
 
@@ -29,7 +33,7 @@ export class HostedMessageQueue implements AgentMessageQueue {
     private readonly assertAdmission?: () => void,
     private readonly capabilities: Pick<
       ProviderSessionReadyMetadata["capabilities"],
-      "queueHold" | "consumerIdle" | "steerConsumptionReported"
+      "queueHold" | "queueReplace" | "consumerIdle" | "steerConsumptionReported"
     > = {},
   ) {
     this.remoteDepth = initialDepth;
@@ -92,14 +96,44 @@ export class HostedMessageQueue implements AgentMessageQueue {
   }
 
   removeByTempId(tempId: string): UserMessage[] {
-    const removed = this.pending.filter(
-      (message) =>
-        message.tempId === tempId || message.tempIds?.includes(tempId) === true,
+    const removed = this.pending.filter((message) =>
+      carriesTempId(message, tempId),
     );
     this.pending = this.pending.filter((message) => !removed.includes(message));
     this.clearPushIds(removed);
     this.send({ type: "removeQueued", tempId });
     return removed;
+  }
+
+  findUnread(tempId: string): UserMessage | undefined {
+    return this.pending.find((message) => carriesTempId(message, tempId));
+  }
+
+  async replaceUnread(
+    message: UserMessage,
+    rest?: UserMessage,
+  ): Promise<boolean> {
+    const tempId = message.tempId ?? message.tempIds?.[0];
+    if (!this.capabilities.queueReplace) {
+      // An older worker does not say whether it still had the message, so the
+      // rest of a joined one could be lost or read twice.
+      if (rest || !tempId) return false;
+      return this.removeByTempId(tempId).length > 0;
+    }
+    // The worker may report `rest` read before it answers.
+    if (rest) this.pending.splice(this.pending.indexOf(message) + 1, 0, rest);
+    let gone = rest;
+    try {
+      const replaced = await this.rpc<boolean>("replaceQueued", [
+        message.uuid,
+        rest ?? null,
+      ]);
+      if (replaced) gone = message;
+      return replaced;
+    } finally {
+      this.pending = this.pending.filter((candidate) => candidate !== gone);
+      if (gone) this.clearPushIds([gone]);
+    }
   }
 
   /** Take over what the worker knew before this controller attached. */

@@ -154,7 +154,7 @@ queued messages go too.
   server answers 409 for these.
 - **A steer from the composer** takes along what **Steer With Queued Messages**
   (`composerSteerTakes`) says: nothing, regular messages, or patient ones too.
-  Unset, it follows the batch window: nothing at 0, else regular messages. A
+  Unset (**Automatic**), it follows the batch window: nothing at 0, else regular messages. A
   window of 0 asks for one turn per message, and patient messages wait by choice.
   It applies while a turn runs. A Send that starts a turn takes nothing, and an
   agent's steer keeps to its own sender's messages, as above.
@@ -165,12 +165,15 @@ words, so it carries no "Sent by" link then. Some messages cannot share a turn a
 go as separate steers in the same order: another limited user's, one that starts
 with a slash command, and one with a different permission mode or visibility.
 
-A provider that answers each steer, such as Codex, gets one at a time. The rest
-stay queued and follow in order, at the turn's end if it comes first.
+A provider that answers each steer, such as Codex, gets one at a time. What is
+left, later composer steers included, stays queued and follows in order: once the
+turn answers, once an approval it waits for is given, or at the turn's end if that
+comes first. A patient message keeps its durable copy until the provider has read
+it.
 
-Cancelling one message of a joined turn that the agent has not read puts the
-others back at the front of the queue. Cancelled from the page, they wait there as
-they were queued. Cancelled through v0, they are steered again.
+Cancelling one message of a joined turn that the agent has not read leaves the
+others in its place. The provider's worker confirms that the turn was still unread;
+one started by an older server cannot, so there the cancel is refused.
 
 The capability `steer-queued-messages` covers the regular cards and the setting.
 With an older server only patient cards offer Steer now, and the setting is hidden.

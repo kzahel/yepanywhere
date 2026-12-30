@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `send --detach` show how long a turn has run and how many messages wait.
   Project bosses are told to use them.
 - **Steer any queued message:** regular queued messages now offer **Steer now**,
-  as patient ones did. It steers the message and everything queued ahead of it as
-  one turn. A steer from the message box can take queued messages along too,
+  as patient ones did. It steers the message and everything queued ahead of it, in
+  order and as one turn where they can share one. A steer from the message box can take queued messages along too,
   including those from other sessions: see **Steer With Queued Messages** in
   Message Delivery settings. By default it takes regular ones when Batch Window is
   above 0.
@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - A message steered through the v0 API no longer arrives ahead of messages the
   same sender had already queued.
+- Two quick steers to Codex arrive in the order sent, and one sent while Codex
+  waits for an approval reaches the running turn instead of the next one.
 - Cancelling one of several queued messages that went out as one turn, before the
   agent read it, no longer drops the others.
 

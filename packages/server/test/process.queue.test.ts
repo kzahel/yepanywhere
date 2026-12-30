@@ -35,7 +35,7 @@ describe("MessageQueue", () => {
     });
     try {
       process.queueMessage({ text: "a", tempId: "a" });
-      expect(process.cancelUnconfirmedSteerMessage("a")).toBe(true);
+      expect(await process.cancelUnconfirmedSteerMessage("a")).toBe(true);
       expect(settled).toEqual(["note a lost"]);
 
       const change = process.setModelAndEffort({
@@ -166,9 +166,9 @@ describe("Process", () => {
           tempId: "cancelled-direct",
           metadata: { sourceSessionId: "sender" },
         });
-        expect(process.cancelUnconfirmedSteerMessage("cancelled-direct")).toBe(
-          true,
-        );
+        expect(
+          await process.cancelUnconfirmedSteerMessage("cancelled-direct"),
+        ).toBe(true);
         process.queueMessage({ text: "human" });
         process.queueMessage({
           text: "external",
@@ -540,10 +540,14 @@ describe("Process", () => {
       expect(
         process.getMessageHistory().map((message) => message.tempId),
       ).toEqual(["temp-steer"]);
-      expect(process.cancelUnconfirmedSteerMessage("temp-steer")).toBe(true);
+      expect(await process.cancelUnconfirmedSteerMessage("temp-steer")).toBe(
+        true,
+      );
       expect(process.queueDepth).toBe(0);
       expect(process.getMessageHistory()).toEqual([]);
-      expect(process.cancelUnconfirmedSteerMessage("temp-steer")).toBe(false);
+      expect(await process.cancelUnconfirmedSteerMessage("temp-steer")).toBe(
+        false,
+      );
       await Promise.resolve();
       expect(deliveries).not.toHaveBeenCalled();
 
@@ -582,7 +586,9 @@ describe("Process", () => {
       });
       await queue[Symbol.asyncIterator]().next();
 
-      expect(process.cancelUnconfirmedSteerMessage("temp-steer")).toBe(false);
+      expect(await process.cancelUnconfirmedSteerMessage("temp-steer")).toBe(
+        false,
+      );
       expect(process.getMessageHistory()).toHaveLength(1);
 
       resolveIterator?.();

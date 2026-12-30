@@ -390,7 +390,7 @@ it("tells of additions again when their note is lost unread", async () => {
   await bosses.addMember("another", project);
   await quiet(20_000);
   expect(sent).toHaveLength(1);
-  expect(boss.cancelUnconfirmedSteerMessage(sent[0]!)).toBe(true);
+  expect(await boss.cancelUnconfirmedSteerMessage(sent[0]!)).toBe(true);
   await bossEndsTurn();
   await quiet(10 * MINUTE);
   expect(sent).toHaveLength(2);
