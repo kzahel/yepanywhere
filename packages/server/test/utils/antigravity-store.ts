@@ -1,4 +1,5 @@
-import { mkdir, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { closeAntigravitySummaryReaders } from "../../src/sessions/antigravity-metadata.js";
@@ -25,27 +26,38 @@ export async function writeAntigravitySummaries(
 ): Promise<void> {
   await mkdir(join(store, "conversations"), { recursive: true });
   const path = join(store, "conversation_summaries.db");
-  await closeAntigravitySummaryReaders(path);
-  await rm(path, { force: true });
-  const db = loadSqliteDriver()!.open(path);
+  // Build in a private sibling file before replacing the target so a
+  // background reader opening `path` concurrently cannot hold a read lock
+  // across CREATE TABLE / INSERT and fail the write with SQLITE_BUSY.
+  const tempPath = `${path}.${randomUUID()}.tmp`;
   try {
-    db.exec(
-      "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', workspace_uris TEXT NOT NULL, step_count INTEGER, last_user_input_time TEXT, last_modified_time TEXT)",
-    );
-    const insert = db.prepare(
-      "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?)",
-    );
-    for (const row of rows)
-      insert.run(
-        row.id,
-        row.title ?? "",
-        JSON.stringify([pathToFileURL(row.cwd).href]),
-        row.stepCount ?? null,
-        row.lastUserInputTime ?? null,
-        row.lastModifiedTime ?? null,
+    const db = loadSqliteDriver()!.open(tempPath);
+    try {
+      db.exec(
+        "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', workspace_uris TEXT NOT NULL, step_count INTEGER, last_user_input_time TEXT, last_modified_time TEXT)",
       );
-    insert.finalize();
-  } finally {
-    db.close();
+      const insert = db.prepare(
+        "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?)",
+      );
+      for (const row of rows)
+        insert.run(
+          row.id,
+          row.title ?? "",
+          JSON.stringify([pathToFileURL(row.cwd).href]),
+          row.stepCount ?? null,
+          row.lastUserInputTime ?? null,
+          row.lastModifiedTime ?? null,
+        );
+      insert.finalize();
+    } finally {
+      db.close();
+    }
+    await closeAntigravitySummaryReaders(path);
+    await rm(`${path}-wal`, { force: true });
+    await rm(`${path}-shm`, { force: true });
+    await rename(tempPath, path);
+  } catch (error) {
+    await rm(tempPath, { force: true }).catch(() => undefined);
+    throw error;
   }
 }

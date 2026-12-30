@@ -279,6 +279,15 @@ describe("a limited user's project creation through the app", () => {
       })}\n`,
     );
   }
+  async function refreshProjects() {
+    // Wait out any background scan started before the test wrote to disk
+    // (createApp startup or POST /api/projects's scheduled refresh), then
+    // force a fresh scan that observes the newly written files.
+    await instance.scanner.refreshRetainedProjects();
+    instance.scanner.invalidateCache();
+    await instance.scanner.refreshRetainedProjects();
+  }
+
   async function listedPaths() {
     const response = await get("/api/projects");
     const { projects } = (await response.json()) as {
@@ -299,7 +308,7 @@ describe("a limited user's project creation through the app", () => {
 
     const sessionId = "11111111-1111-4111-8111-111111111111";
     await claudeSession(sessionId, worktree);
-    await instance.scanner.refreshRetainedProjects();
+    await refreshProjects();
     const { sessions } = (await (
       await get(`/api/projects/${toUrlProjectId(main)}/sessions`)
     ).json()) as { sessions: unknown[] };
@@ -332,7 +341,7 @@ describe("a limited user's project creation through the app", () => {
     const launched = "33333333-3333-4333-8333-333333333333";
     const all = [plain, launched, sandboxed];
     for (const sessionId of all) await claudeSession(sessionId, worktree);
-    await instance.scanner.refreshRetainedProjects();
+    await refreshProjects();
     // The superuser's own list is what files the worktree.
     expect(
       sessionMetadataService.worktreeLinks.owningProjectId(
@@ -430,11 +439,11 @@ describe("a limited user's project creation through the app", () => {
       limitedUsersService.update("archer", { viewProjects });
 
     // Neither before a scan lists the worktree, nor after.
-    await instance.scanner.refreshRetainedProjects();
+    await refreshProjects();
     await grant([mainId]);
     expect(new Set(await statuses(treeId))).toEqual(new Set([404]));
     await claudeSession(inTree, worktree, undefined, "Read secret.txt");
-    await instance.scanner.refreshRetainedProjects();
+    await refreshProjects();
     expect(new Set(await statuses(treeId))).toEqual(new Set([404]));
     const outsideMain = `/api/projects/${mainId}/files/raw?path=`;
     for (const path of [join(worktree, "secret.txt"), "../team-fix/secret.txt"])
@@ -459,7 +468,7 @@ describe("a limited user's project creation through the app", () => {
     const sharedId = toUrlProjectId(shared);
     const secretId = toUrlProjectId(secret);
     await claudeSession("11111111-1111-4111-8111-111111111111", main);
-    await instance.scanner.refreshRetainedProjects();
+    await refreshProjects();
     const grant = async (viewProjects: string[]) =>
       limitedUsersService.update("archer", { viewProjects });
     const read = async (projectId: string) => {
@@ -503,7 +512,7 @@ describe("a limited user's project creation through the app", () => {
     await claudeSession("22222222-2222-4222-8222-222222222222", tree);
     // More access to the worktree than to its project keeps it a project.
     await limitedUsersService.update("archer", { viewProjects: [treeId] });
-    await instance.scanner.refreshRetainedProjects();
+    await refreshProjects();
     const listed = async () =>
       new Set((await instance.scanner.listProjects()).map(({ path }) => path));
     expect(await listed()).toEqual(new Set([main, tree]));
@@ -612,7 +621,7 @@ describe("a limited user's project creation through the app", () => {
         isSidechain: true,
       }),
     );
-    await instance.scanner.refreshRetainedProjects();
+    await refreshProjects();
     const session = `/api/projects/${mainId}/sessions/${sessionId}`;
     const media = async () => {
       const response = await get(session);
@@ -670,7 +679,7 @@ describe("a limited user's project creation through the app", () => {
     const sessionId = "11111111-1111-4111-8111-111111111111";
     // Recent, or it would be refused for its age before its folder.
     await claudeSession(sessionId, worktree, new Date().toISOString());
-    await instance.scanner.refreshRetainedProjects();
+    await refreshProjects();
     await limitedUsersService.update("archer", {
       newSessionProjects: [mainId],
       joinProjects: [mainId],
@@ -788,7 +797,7 @@ describe("a limited user's project creation through the app", () => {
     }
     await claudeSession("11111111-1111-4111-8111-111111111111", elsewhere);
     await claudeSession("22222222-2222-4222-8222-222222222222", fromOutside);
-    await instance.scanner.refreshRetainedProjects();
+    await refreshProjects();
     // Theirs stays in reach, and the project it came from stays out of it.
     expect(await listedPaths()).toEqual(new Set([fromOutside, ofTaken]));
     const visible = await get("/api/sessions");
@@ -806,7 +815,7 @@ describe("a limited user's project creation through the app", () => {
     const worktree = await addWorktree(main, join(outside, "game-fix"), "fix");
     const sessionId = "11111111-1111-4111-8111-111111111111";
     await claudeSession(sessionId, worktree);
-    await instance.scanner.refreshRetainedProjects();
+    await refreshProjects();
     expect(
       new Set((await instance.scanner.listProjects()).map(({ path }) => path)),
     ).toEqual(new Set([main, worktree]));
