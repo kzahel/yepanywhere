@@ -162,6 +162,13 @@ export class ProcessDeferredQueue {
     );
   }
 
+  /** Durable ids of input that the turn may already have taken. */
+  get unansweredQueueIds(): string[] {
+    return this.unanswered.flatMap(
+      ({ persistedQueueId }) => persistedQueueId ?? [],
+    );
+  }
+
   /**
    * Get a summary of the live deferred queue for canonical server projection.
    */
@@ -618,10 +625,19 @@ export class ProcessDeferredQueue {
         ? providerMessages[0]!
         : this.host.delivery.concatMessages(providerMessages);
 
-    const result = this.host.delivery.queuePreparedMessage(
-      providerTurn,
-      options,
-    );
+    let result: InputDeliveryResult;
+    try {
+      result = this.host.delivery.queuePreparedMessage(providerTurn, options);
+    } catch (error) {
+      // The provider's queue is closed. The group stays here, and the turn end
+      // that offered it still settles.
+      getLogger().warn(
+        { err: error, sessionId: this.host.identity.sessionId },
+        "Queued input could not be handed to the provider; it stays queued",
+      );
+      this.host.delivery.revertRejectedPush(providerTurn);
+      result = { success: false };
+    }
     if (!result.success) {
       this.emitChange("queued", group[0]?.message.tempId);
       return false;
@@ -661,7 +677,7 @@ export class ProcessDeferredQueue {
     this.planDeadlines();
   }
 
-  /** Undo optimistic delivery and restore a rejected worker push if the process is still live. */
+  /** Undo optimistic delivery and restore input that no provider queue took, if the process is still live. */
   handleRejectedPush(message: UserMessage, error: string): void {
     this.host.delivery.revertRejectedPush(message);
     const requeued =

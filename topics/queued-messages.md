@@ -132,7 +132,8 @@ patience counts quiet time after verified idle.
   must follow it is steered for another 30 seconds.
 - Codex and others answer each steer. YA offers one at a time and keeps the rest
   in its queue, durable and cancellable, until that answer. A patient message on
-  offer stays durable until it is answered, so a server reload cannot lose it. A steer the turn
+  offer stays durable until it is answered. A server reload in between leaves it
+  paused for the user, since the turn may have taken it already. A steer the turn
   refuses goes to the provider's queue for the next turn, and what follows it
   waits until that turn has taken it.
 

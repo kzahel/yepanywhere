@@ -308,17 +308,21 @@ describe("a turn that ends around a steer", () => {
     ["refused", false],
     ["failed", new Error("connection lost")],
   ])(
-    "goes idle when a %s steer cannot be queued either",
+    "goes idle and keeps a %s steer that cannot be queued either",
     async (_name, answer) => {
       turn = startTurn();
       const push = vi.spyOn(turn.queue, "push").mockImplementation(() => {
         throw new Error("queue closed");
       });
-      turn.send("lost");
+      turn.send("kept");
       await turn.emit(RESULT);
       turn.answer(answer);
       await waitFor(() => expect(turn.states).toEqual(["idle"]));
-      expect(push).toHaveBeenCalledTimes(1);
+      // Once as the refused steer, once as the queue's next turn.
+      expect(push).toHaveBeenCalledTimes(2);
+      expect(
+        turn.process.getDeferredQueueSummary().map(({ content }) => content),
+      ).toEqual(["kept"]);
     },
   );
 

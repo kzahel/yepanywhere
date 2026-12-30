@@ -219,6 +219,22 @@ describe("orderly queue restart", () => {
     },
   );
 
+  it("keeps input paused that the surviving turn may already have taken", async () => {
+    const { process } = owner();
+    for (const text of ["offered", "waiting"])
+      process.deferMessage(
+        { text, tempId: text, metadata: { deliveryIntent: "patient" } },
+        { promoteIfReady: false },
+      );
+    await process.waitForPatientQueuePersistenceIdle();
+    const [offered, waiting] = sessions.list().map(({ id }) => id);
+    // An earlier plan to continue both does not outlive the offer.
+    handoff.rememberPatientQueues([process]);
+    vi.spyOn(process, "unansweredQueueIds", "get").mockReturnValue([offered!]);
+    await handoff.prepare([process]);
+    expect((await exitedHandoff())?.patientIds).toEqual([waiting]);
+  });
+
   it("honors saved default model and service tier over old queue launch values", async () => {
     await sessions.replaceAll([
       { ...patient("patient-1"), model: "old-model", serviceTier: "priority" },

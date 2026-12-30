@@ -441,6 +441,8 @@ export class Process {
           this.recaps.resumeRecapsAfterUserTurn(),
         releaseHeldTurnBoundary: () => this.turns.releaseHeldTurnBoundary(),
         observeSteerSettled: () => this.deferred.observeSteerSettled(),
+        restoreRefusedInput: (message, error) =>
+          this.deferred.handleRejectedPush(message, error),
       },
       options,
     );
@@ -760,6 +762,11 @@ export class Process {
 
   get queueDepth(): number {
     return this.messageQueue.depth;
+  }
+
+  /** Durable ids of queued input that the turn may already have taken. */
+  get unansweredQueueIds(): string[] {
+    return this.deferred.unansweredQueueIds;
   }
 
   hasPatientDeferredMessages(): boolean {

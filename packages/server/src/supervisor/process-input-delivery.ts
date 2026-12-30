@@ -79,6 +79,8 @@ export interface ProcessInputHost {
   releaseHeldTurnBoundary(): void;
   /** The running turn answered a steer, or one was cancelled. */
   observeSteerSettled(): void;
+  /** Queue again a refused steer that the provider's queue did not take. */
+  restoreRefusedInput(message: UserMessage, error: string): void;
 }
 
 export type InputDeliveryResult = {
@@ -692,11 +694,14 @@ export class ProcessInputDelivery {
       if (inputError) throw new Error(inputError);
       this.pushInput(message, true);
     } catch (error) {
-      this.settleNote(message, false);
       this.logSteerFailure(
-        "process_steer_lost",
+        "process_steer_not_queued",
         error,
-        "Refused steer could not be queued",
+        "The provider's queue did not take a refused steer",
+      );
+      this.host.restoreRefusedInput(
+        message,
+        error instanceof Error ? error.message : String(error),
       );
     }
   }

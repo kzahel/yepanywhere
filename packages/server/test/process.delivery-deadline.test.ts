@@ -253,9 +253,24 @@ it("keeps a patient message durable until the turn answers for it", async () => 
     await answer(true);
     expect(turn.waiting()).toEqual([]);
     expect(await durable()).toEqual(["two"]);
+    expect(turn.process.unansweredQueueIds).toEqual([service.list()[0]!.id]);
     await answer(true);
     expect(await durable()).toEqual([]);
   });
+});
+
+it("queues input again when neither the turn nor the provider's queue takes it", async () => {
+  const queue = new MessageQueue();
+  const { offered, answer } = answeredByHand({ queue });
+  turn.add("one", { from: "boss", after: MINUTE });
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  vi.spyOn(queue, "push").mockImplementationOnce(() => {
+    throw new Error("The worker is unreachable");
+  });
+  expect(turn.waiting()).toEqual([]);
+  await answer(false);
+  expect(offered).toEqual(["one"]);
+  expect(turn.waiting()).toEqual(["one"]);
 });
 
 /** A hosted worker that refuses "one", first as a steer and then as input. */

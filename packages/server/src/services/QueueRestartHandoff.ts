@@ -64,6 +64,11 @@ export interface QueueRestartRecord {
   sessionPermissions: [string, PermissionRules | null][];
 }
 
+type QueueOwner = Pick<
+  Process,
+  "sessionId" | "getDeferredQueueSummary" | "permissions" | "unansweredQueueIds"
+>;
+
 /** One-use permission to continue waiting work after an orderly owner handoff. */
 export class QueueRestartHandoff {
   private readonly filePath: string;
@@ -148,12 +153,7 @@ export class QueueRestartHandoff {
     }
   }
 
-  rememberPatientQueues(
-    owners: Pick<
-      Process,
-      "sessionId" | "getDeferredQueueSummary" | "permissions"
-    >[] = [],
-  ): void {
+  rememberPatientQueues(owners: QueueOwner[] = []): void {
     const items = this.sessions.list();
     const queuedSessions = new Set([
       ...items.map((item) => item.sessionId),
@@ -192,8 +192,12 @@ export class QueueRestartHandoff {
         )
         .map((owner) => owner.sessionId),
     );
+    // The surviving turn may have taken these, so they never replay by themselves.
+    const unanswered = new Set(
+      owners.flatMap(({ unansweredQueueIds }) => unansweredQueueIds),
+    );
     for (const item of items) {
-      if (blockedSessions.has(item.sessionId)) {
+      if (blockedSessions.has(item.sessionId) || unanswered.has(item.id)) {
         this.blockedPatientIds.add(item.id);
         this.scheduledPatientIds.delete(item.id);
       } else if (
@@ -255,12 +259,7 @@ export class QueueRestartHandoff {
   }
 
   /** Called only after admission closes, before providers detach or stop. */
-  async prepare(
-    owners: Pick<
-      Process,
-      "sessionId" | "getDeferredQueueSummary" | "permissions"
-    >[] = [],
-  ): Promise<void> {
+  async prepare(owners: QueueOwner[] = []): Promise<void> {
     this.rememberPatientQueues(owners);
     const previous = this.projects.getDispatchState();
     const resumeProjectQueue =
