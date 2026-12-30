@@ -99,6 +99,9 @@ export class ProcessInputDelivery {
 
   readonly steerHandoff = new SteerHandoff();
 
+  /** The latest steer still being offered to the running turn. */
+  private steerInFlight: Promise<boolean> | undefined;
+
   /** API submissions this process accepted, oldest first, bounded. */
   private readonly acceptedApiInputs = new Set<string>();
 
@@ -620,7 +623,12 @@ export class ProcessInputDelivery {
     }
   }
 
-  /** Offers a steer to the running turn; a refused one is the next turn. */
+  /**
+   * Offers a steer to the running turn; a refused one is the next turn. A
+   * provider may prepare one steer for longer than the next, so overlapping
+   * steers are offered one at a time, and one behind a refusal is refused too:
+   * otherwise it would reach the agent first.
+   */
   private async sendSteer(
     steerFn: NonNullable<ProcessInputOptions["steerFn"]>,
     steerMessage: UserMessage,
@@ -633,16 +641,11 @@ export class ProcessInputDelivery {
       !!this.host.messageQueue.subscribeYielded;
     if (viaQueue) this.steerHandoff.enqueued(message, true);
     else this.steerHandoff.offered(uuid);
-    let steered = false;
-    try {
-      steered = await steerFn(steerMessage);
-    } catch (error) {
-      this.logSteerFailure(
-        "process_steer_failed",
-        error,
-        "Steer failed; falling back to queued message",
-      );
-    }
+    const earlier = viaQueue ? undefined : this.steerInFlight;
+    const attempt = this.offerSteer(steerFn, steerMessage, earlier);
+    if (!viaQueue) this.steerInFlight = attempt;
+    const steered = await attempt;
+    if (this.steerInFlight === attempt) this.steerInFlight = undefined;
     this.steerHandoff.answered(uuid);
     if (!steered) {
       if (viaQueue) this.steerHandoff.dequeued([message]);
@@ -652,6 +655,24 @@ export class ProcessInputDelivery {
       this.emitNonHumanUserTurn(message, uuid);
     }
     this.host.releaseHeldTurnBoundary();
+  }
+
+  private async offerSteer(
+    steerFn: NonNullable<ProcessInputOptions["steerFn"]>,
+    message: UserMessage,
+    earlier: Promise<boolean> | undefined,
+  ): Promise<boolean> {
+    if (earlier && !(await earlier)) return false;
+    try {
+      return await steerFn(message);
+    } catch (error) {
+      this.logSteerFailure(
+        "process_steer_failed",
+        error,
+        "Steer failed; falling back to queued message",
+      );
+      return false;
+    }
   }
 
   private queueRefusedSteer(message: UserMessage): void {

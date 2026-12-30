@@ -1,3 +1,4 @@
+import { sessionBusyness } from "./session-busyness.js";
 import { inspectApiSession } from "./session-inspection.js";
 import { createSessionStateSubscriber } from "./session-follow.js";
 import { getLogger } from "../logging/logger.js";
@@ -117,6 +118,7 @@ export function productionApiSources(deps: {
       state:
         deps.sessionState?.(row.sessionId) ??
         (process ? apiSessionState(process) : "not-running"),
+      ...(process && !process.isTerminated ? sessionBusyness(process) : {}),
     };
   };
   const identityMetadata = deps.metadata?.identities

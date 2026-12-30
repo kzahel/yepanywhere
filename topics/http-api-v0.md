@@ -22,8 +22,11 @@ turn ended while a subagent still runs
 `2026-12-26.2` adds `worktreePath` to
 [session creation](#run-in-a-git-worktree) and to session reads. Revision
 `2026-12-28.1` adds
-[session waits](#session-waits) and `resolvesWaitIds` on `createInput`. The API
-remains alpha and deliberately unstable.
+[session waits](#session-waits) and `resolvesWaitIds` on `createInput`. Revision
+`2026-12-30.1` adds [`busyness`](#session-state-following) to session reads and
+[`steerAfterSeconds`](#attributed-queued-input-and-consumption) to prompt input,
+and keeps a steer behind its sender's own queued input. The API remains alpha
+and deliberately unstable.
 
 ## Inbox snapshots and following
 
@@ -575,6 +578,21 @@ automatic delivery, excluding failed/unconfirmed compaction holds and
 restart-paused items). Waiters can treat `state === "idle"` with
 `queuedInputs > 0` (for example, a `patient` input counting down its quiet
 window or a pre-compaction entry) as pending work rather than settled idle.
+
+Since revision `2026-12-30.1`, session detail and `sessions` rows carry
+`busyness` while the session has a live process, and rows carry `queuedInputs`
+too. It answers whether a queued message can be read soon, from memory, so a
+supervisor can read it for every session it lists:
+
+- `turnStartedAt` and `inTurnDurationMs` (null when no turn runs) date the
+  running turn as this server saw it. An approval or question does not end a
+  turn. The age is outside the follow cursor, so it wakes no waiter.
+- `queuedByDelivery` counts all of YA's live queue as `deferred`, `patient` and
+  `steer` (steers held behind a compaction), and `oldestQueuedAt` dates its
+  oldest entry. Unlike `queuedInputs`, it includes what a failed or unconfirmed
+  compaction holds; `compactionBlocked` says that one does.
+- `steerable` says whether a steer can reach a running turn.
+  `providerRetainingWork` says that patient input will wait past the turn's end.
 
 Since revision `2026-12-23.1`, a Codex session whose turn ended while a
 subagent still runs reports `state: "background"`, not `idle`:
@@ -1161,8 +1179,20 @@ native input queue is not exposed (no `direct` delivery):
   session to end, then on Claude Code and Antigravity also for the default
   quiet interval, and survives restart as `paused-after-restart`. `steer`
   (prompts only) joins an active turn where the provider supports steering and
-  otherwise queues after it. A session with no active turn (`idle` or
-  `background`) receives deferred and steer input at once.
+  otherwise queues after it. It takes the provider's ordinary steering lane,
+  which does not interrupt a running tool. A session with no active turn
+  (`idle` or `background`) receives deferred and steer input at once.
+- `steerAfterSeconds` (1–86,400; prompts with `deferred` or `patient` delivery;
+  revision `2026-12-30.1`, capability `inputDeliveryDeadline`) is a
+  [delivery deadline](queued-messages.md#delivery-deadline): a turn still
+  running that long after acceptance gets the input as a steer. `inputs` reports
+  it as `deliveryDeadlineAt`. A server without the capability refuses the
+  unknown field with 400 and queues nothing.
+- A steer never passes its own sender's queued input. Earlier deferred and
+  patient entries from the same session go ahead of it in order, and it waits
+  as queued behind a compaction that the same sender queued or that is due at
+  the turn's end. Other senders' queued input keeps its place. Callers without a
+  session id count as one sender.
 - `type:"compact"` is [explicit queued compaction](queued-messages.md#explicit-queued-compaction),
   never parsed from text. Claude receives `/compact <instructions>`; Codex uses
   its native compaction RPC and ignores instructions; Pi uses its own RPC and

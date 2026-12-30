@@ -44,6 +44,12 @@ const pendingInputSchema = z.object({
       "Pending text; null when the caller lacks conversation read access.",
     ),
   createdAt: z.string(),
+  deliveryDeadlineAt: z
+    .string()
+    .optional()
+    .describe(
+      "When a turn still running stops holding this input and it is steered in. Omitted without a steerAfterSeconds deadline.",
+    ),
   creator: z
     .object({
       origin: z

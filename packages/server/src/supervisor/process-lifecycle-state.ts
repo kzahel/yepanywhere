@@ -39,6 +39,7 @@ export class ProcessLifecycleState {
   private readonly listeners = new Set<Listener>();
   private stateChangedAt: Date;
   private wakeReason: SessionWakeReasonSnapshot | null = null;
+  private turnStart: Date | null;
 
   constructor(
     private readonly identity: ProcessIdentity,
@@ -48,6 +49,7 @@ export class ProcessLifecycleState {
   ) {
     this.current = initialState;
     this.stateChangedAt = startedAt;
+    this.turnStart = initialState.type === "in-turn" ? startedAt : null;
   }
 
   get state(): ProcessState {
@@ -61,6 +63,14 @@ export class ProcessLifecycleState {
   /** Timestamp of the last state transition. */
   get lastStateChangeTime(): Date {
     return this.stateChangedAt;
+  }
+
+  /**
+   * When the running turn began, as this server saw it. An approval pauses a
+   * turn without ending it; a repeated `in-turn` starts the next one.
+   */
+  get turnStartedAt(): Date | null {
+    return this.turnStart;
   }
 
   get lastWakeReason(): SessionWakeReasonSnapshot | null {
@@ -79,8 +89,14 @@ export class ProcessLifecycleState {
   }
 
   setState(state: ProcessState): void {
+    const previous = this.current.type;
     this.current = state;
     this.stateChangedAt = new Date();
+    if (state.type === "in-turn" && previous !== "waiting-input")
+      this.turnStart = this.stateChangedAt;
+    else if (state.type === "waiting-input")
+      this.turnStart ??= this.stateChangedAt;
+    else if (state.type !== "in-turn") this.turnStart = null;
     this.observer.beforePublish(state);
     this.emit({ type: "state-change", state });
     this.observer.afterPublish(state);

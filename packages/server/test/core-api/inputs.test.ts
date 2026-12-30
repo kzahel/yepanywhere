@@ -660,6 +660,68 @@ it("steers exact text without provider-command translation and releases observer
   expect(listeners.size).toBe(baseline);
 });
 
+it.each([true, false])(
+  "sends a steer after its sender's own queued input, in a running turn: %s",
+  async (inTurn) => {
+    const f = fixture({ provider: "claude" });
+    if (!inTurn) await f.event({ type: "result" });
+    const steer = { type: "prompt", delivery: "steer" };
+    // Patient input waits even at rest, for the session's quiet interval.
+    f.process.deferMessage({
+      text: "from the user",
+      tempId: "user-1",
+      metadata: { deliveryIntent: "patient", origin: "user" },
+    });
+    const first = await f.create("order-first", {
+      type: "prompt",
+      text: "when done, FIRST",
+      delivery: "patient",
+    });
+    const second = await f.create("order-second", { ...steer, text: "SECOND" });
+    expect(f.queue.drain().map(({ text }) => text)).toEqual([
+      "when done, FIRST",
+      "SECOND",
+    ]);
+    expect((await f.list()).map(({ id }) => id)).toEqual(["user-1"]);
+    for (const { id } of [first, second])
+      expect(f.store.get(id)?.input?.status).toBe("released");
+  },
+);
+
+it("holds a steer behind its sender's queued compaction", async () => {
+  const f = fixture();
+  await f.create("own-compact", { type: "compact" });
+  const steer = await f.create("steer-behind", {
+    type: "prompt",
+    text: "AFTER",
+    delivery: "steer",
+  });
+  expect(f.queue.depth).toBe(0);
+  expect(steer.input?.status).toBe("queued");
+  expect(await f.list()).toMatchObject([
+    { type: "compact" },
+    { id: steer.id, delivery: "steer" },
+  ]);
+});
+
+it("lists a delivery deadline, and refuses one on an immediate steer", async () => {
+  const f = fixture();
+  const input = { type: "prompt", text: "SOON", steerAfterSeconds: 60 };
+  const receipt = await f.create("deadline-1", input);
+  expect(await f.list()).toMatchObject([
+    {
+      id: receipt.id,
+      delivery: "deferred",
+      deliveryDeadlineAt: new Date(
+        Date.parse(receipt.createdAt) + 60_000,
+      ).toISOString(),
+    },
+  ]);
+  await expect(
+    f.create("deadline-2", { ...input, delivery: "steer" }),
+  ).rejects.toMatchObject({ code: "invalid_request" });
+});
+
 it("keeps consumed input released when unrelated queued input is cancelled", async () => {
   const f = fixture();
   const first = await f.create("joined-1", { type: "prompt", text: "ONE" });

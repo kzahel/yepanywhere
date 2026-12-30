@@ -981,6 +981,99 @@ function newTaskHeader(flags, positionals) {
   return ["/new-task", action, above].filter(Boolean).join(" ");
 }
 
+/** How and by when a sent input should reach a session that is working. */
+function sendDelivery(flags) {
+  const { delivery } = flags;
+  const steerAfter = flags["steer-after"];
+  if (delivery === undefined && steerAfter === undefined) return {};
+  const invalid = (message) =>
+    new CliError("invalid_argument", message, EXIT_USAGE);
+  if (flags["new-task"])
+    throw invalid(
+      "--new-task needs an idle session, so --delivery and --steer-after do not apply",
+    );
+  if (
+    delivery !== undefined &&
+    !["deferred", "patient", "steer"].includes(delivery)
+  )
+    throw invalid("--delivery must be deferred, patient or steer");
+  if (flags.compact && (delivery === "steer" || steerAfter !== undefined))
+    throw invalid("Compaction runs between turns and cannot be steered");
+  if (delivery === "steer" && steerAfter !== undefined)
+    throw invalid("--steer-after goes with --delivery deferred or patient");
+  const seconds =
+    steerAfter === undefined
+      ? undefined
+      : parseNumber(steerAfter, "--steer-after", { min: 1, max: 86_400 });
+  if (seconds !== undefined && !Number.isInteger(seconds))
+    throw invalid("--steer-after must be a whole number of seconds");
+  return {
+    ...(delivery ? { delivery } : {}),
+    ...(seconds === undefined ? {} : { steerAfterSeconds: seconds }),
+  };
+}
+
+/** What a caller needs to know before it counts on queued input being read. */
+function sessionLoad(session) {
+  const { busyness } = session;
+  const queued = busyness
+    ? Object.values(busyness.queuedByDelivery).reduce((a, b) => a + b, 0)
+    : session.queuedInputs;
+  return {
+    state: session.state,
+    ...(queued === undefined ? {} : { queued }),
+    ...(busyness?.inTurnDurationMs == null
+      ? {}
+      : { turnSeconds: Math.round(busyness.inTurnDurationMs / 1000) }),
+    ...(busyness?.compactionBlocked ? { compactionBlocked: true } : {}),
+  };
+}
+
+function formatAge(seconds) {
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60
+    ? `${minutes}m`
+    : `${Math.floor(minutes / 60)}h${minutes % 60}m`;
+}
+
+/** Only what is unusual: a running turn's age, a queue. */
+function formatLoad(load) {
+  return [
+    ...(load.turnSeconds === undefined
+      ? []
+      : [`turn=${formatAge(load.turnSeconds)}`]),
+    ...(load.queued ? [`queued=${load.queued}`] : []),
+    ...(load.compactionBlocked ? ["compaction-blocked"] : []),
+  ].join(" ");
+}
+
+async function assertDeliveryDeadline(conn, base) {
+  const { inputDeliveryDeadline } = await apiJson(conn, {
+    pathname: `${base}/capabilities`,
+  });
+  if (inputDeliveryDeadline !== true)
+    throw new CliError(
+      "unsupported",
+      "This server has no delivery deadlines; it needs an update or a restart. Nothing was sent. Use --delivery steer, or omit --steer-after",
+      EXIT_NOT_FOUND_OR_DENIED,
+    );
+}
+
+/** The target's load after a send; the send stands whether or not it reads. */
+async function readSessionLoad(conn, base, sessionId) {
+  try {
+    return sessionLoad(
+      await apiJson(conn, {
+        pathname: `${base}/sessions/${encode(sessionId)}`,
+        timeoutMs: 5_000,
+      }),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
 async function sendPrompt(flags, header) {
   const text = flags.prompt ?? (await readStdinText());
   if (!header) return text;
@@ -1000,7 +1093,7 @@ const VALUE_FLAGS = new Set(
   provider routing router-id router-pool-id router-account-id router-policy
   router pool account model thinking permission-mode service-tier
   worktree api-client title boot-text boot-file idle-timeout
-  prompt attach idempotency-key instructions above on-exceed
+  prompt attach idempotency-key instructions above on-exceed delivery steer-after
   wait-timeout timeout after tail-compactions
   session wait-id source label summary eta expires resource log inspect unit pid
   status outcome resolves-wait`.split(/\s+/),
@@ -1197,13 +1290,15 @@ Stdin or --prompt <text>. Provider/model fall back to saved New Session defaults
   ${TURN_HELP}
   $ ya-v0 new --prompt 'Hi'`,
   send: ` <sessionId> [--prompt <text> | --compact] [options]
-Send a prompt from stdin or --prompt. An unkeyed prompt can resume a stopped session.
-  --attach <file> (repeatable for prompts) --instructions <text> (for --compact)
+Send a prompt from stdin or --prompt. Unkeyed, it can resume a stopped session.
+  --attach <file> (repeatable) --instructions <text> (for --compact)
   --new-task [--above <150k|60%|always>] [--on-exceed compact|clear]
-  --resolves-wait <waitId> (repeatable; completes the wait this input answers)
+  --resolves-wait <waitId> (repeatable; completes the wait it answers)
+  --delivery deferred|patient|steer (turn end, all work done, now)
+  --steer-after <s> (steer if the turn still runs then)
   ${TURN_HELP}
-Compaction waits for its delivery receipt. --new-task prepends a /new-task line.
-  $ ya-v0 send s1 --prompt 'Add tests' --new-task --above 60%`,
+delivery=unknown is accepted, not read. --compact waits for its receipt.
+  $ ya-v0 send s1 --prompt 'Skip step 2' --steer-after 60 --detach`,
   follow: ` <sessionId> [--after <cursor>] [--timeout <s>] [--no-block-exit]
 Wait for a turn to settle. Resume from a conversation cursor with --after.
 Default timeout is 1800s (0 is unlimited). --no-block-exit waits through requests.
@@ -1269,7 +1364,8 @@ Switch a session's router account or move to direct login. Waits for the receipt
 ${KEY_HELP}
   $ ya-v0 router-account s1 --pool p1 --account a1`,
   inputs: ` <sessionId>
-List queued inputs and their IDs for a session. Use cancel-input to remove a pending input.
+List inputs the session has not been given yet, with their IDs, delivery and
+deadline. Use cancel-input to remove one that a newer message supersedes.
   $ ya-v0 inputs s1 --text`,
   "cancel-input": ` <sessionId> <inputId> ${KEY_HELP}
 Cancel a queued input and print its receipt. Use receipt --follow to wait for it.
@@ -1302,8 +1398,8 @@ Writes accept ${KEY_HELP}; use RFC 3339 times with it, so a retry is identical.
 Same as 'ya-v0 wait list'.
   $ ya-v0 waits --session s1 --text`,
   roster: `
-List sessions managed by the calling project boss, across projects. Exits 11 if
-the catalog is incomplete.
+List sessions managed by the calling project boss, across projects, with state,
+running turn age and queued inputs. Exits 11 if the catalog is incomplete.
   $ ya-v0 roster --text`,
   adopt: ` <sessionId> ${KEY_HELP}
 Put a session under the calling project boss. Use roster to inspect membership.
@@ -2007,7 +2103,15 @@ export async function runCli(argv, env = process.env) {
           }
           emit(
             item,
-            `${item.id}\t${item.provider ?? ""}\t${item.apiClient ?? "-"}\t${item.title ?? ""}`,
+            [
+              item.id,
+              item.provider ?? "",
+              item.apiClient ?? "-",
+              item.title ?? "",
+              [item.state ?? "", formatLoad(sessionLoad(item))]
+                .filter(Boolean)
+                .join(" "),
+            ].join("\t"),
           );
         }
         incomplete ||= data.catalog?.complete === false;
@@ -2164,6 +2268,8 @@ export async function runCli(argv, env = process.env) {
           "--attach goes with a prompt, not --compact",
           EXIT_USAGE,
         );
+      const delivery = sendDelivery(flags);
+      if (delivery.steerAfterSeconds) await assertDeliveryDeadline(conn, base);
       const resolvesWaitIds = flags["resolves-wait"];
       if (resolvesWaitIds) await assertSessionWaits(conn, base);
 
@@ -2214,6 +2320,7 @@ export async function runCli(argv, env = process.env) {
       let resumed = false;
       const initialReceipt = await post("inputs", {
         ...body,
+        ...delivery,
         ...(resolvesWaitIds ? { resolvesWaitIds } : {}),
       }).catch(async (error) => {
         // Nothing was accepted: the session has no process, so its next
@@ -2251,6 +2358,10 @@ export async function runCli(argv, env = process.env) {
         resumed && resolvesWaitIds
           ? await resolveAnsweredWaits(conn, base, sessionId, resolvesWaitIds)
           : {};
+      const load =
+        flags.detach && !resumed
+          ? await readSessionLoad(conn, base, settled.sessionId || sessionId)
+          : undefined;
 
       emit(
         {
@@ -2260,12 +2371,17 @@ export async function runCli(argv, env = process.env) {
           idempotencyKey,
           delivery: settled.delivery,
           completion: settled.completion,
+          ...load,
           ...unresolved,
         },
         flags.detach || flags.compact
-          ? `accepted receipt=${settled.id} delivery=${settled.delivery} completion=${settled.completion}`
+          ? `accepted receipt=${settled.id} delivery=${settled.delivery} completion=${settled.completion}${load ? [` state=${load.state}`, formatLoad({ ...load, queued: undefined }), `queued=${load.queued ?? "unknown"}`].filter(Boolean).join(" ") : ""}`
           : null,
       );
+      if (load?.turnSeconds !== undefined && load.queued > 1)
+        process.stderr.write(
+          `# ${load.queued} inputs wait behind this turn. List them with 'ya-v0 inputs ${sessionId}' and drop superseded ones with 'ya-v0 cancel-input ${sessionId} <inputId>'\n`,
+        );
       if (flags.detach || flags.compact) return EXIT_SUCCESS;
 
       return await followSessionTurn(
@@ -2352,7 +2468,13 @@ export async function runCli(argv, env = process.env) {
         for (const item of data.items ?? []) {
           emit(
             item,
-            `${item.id}\t${item.state ?? ""}\t${item.provider ?? ""}\t${item.title ?? ""}`,
+            [
+              item.id,
+              item.state ?? "",
+              item.provider ?? "",
+              item.title ?? "",
+              ...[formatLoad(sessionLoad(item))].filter(Boolean),
+            ].join("\t"),
           );
         }
         cursor = data.nextCursor ?? undefined;
@@ -2530,7 +2652,20 @@ export async function runCli(argv, env = process.env) {
         pathname: `${base}/sessions/${encode(sessionId)}/inputs`,
       });
       for (const item of data.items ?? []) {
-        emit(item, `${item.id}\t${item.type ?? ""}\t${item.state ?? ""}`);
+        emit(
+          item,
+          [
+            item.id,
+            item.type,
+            item.delivery ?? "-",
+            item.status,
+            item.createdAt,
+            item.deliveryDeadlineAt
+              ? `steer-at=${item.deliveryDeadlineAt}`
+              : "-",
+            (item.text ?? "").replace(/\s+/g, " ").slice(0, 80),
+          ].join("\t"),
+        );
       }
       return EXIT_SUCCESS;
     }

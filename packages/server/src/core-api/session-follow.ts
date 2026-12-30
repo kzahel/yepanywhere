@@ -41,7 +41,8 @@ const RELEVANT_BUS_EVENTS = new Set<BusEvent["type"]>([
 
 /**
  * Hash stable session detail fields (excluding volatile updatedAt timestamps so
- * transcript file writes during a turn do not wake state followers spuriously),
+ * transcript file writes during a turn do not wake state followers spuriously,
+ * and the running turn's age, which only repeats its start time),
  * with a revision of what the detail only summarizes.
  */
 function sessionFollowCursor(
@@ -49,7 +50,11 @@ function sessionFollowCursor(
   session: Record<string, unknown>,
   revision: string | undefined,
 ): string {
-  const { updatedAt: _updatedAt, ...stable } = session;
+  const { updatedAt: _updatedAt, busyness, ...rest } = session;
+  const stable =
+    busyness && typeof busyness === "object"
+      ? { ...rest, busyness: { ...busyness, inTurnDurationMs: undefined } }
+      : rest;
   return (
     "s1." +
     createHash("sha256")

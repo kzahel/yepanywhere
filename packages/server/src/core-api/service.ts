@@ -641,6 +641,7 @@ export class CoreApi {
       sessionLabelFilter: true,
       createSessionWorktree: true,
       sessionBossFilter: this.sources.sessionsUnderBoss !== undefined,
+      inputDeliveryDeadline: true,
       ...(this.sources.sessionWaits ? { sessionWaits: true as const } : {}),
       ...(this.sources.peerAuthentication?.()
         ? { peerAuthentication: "refresh-v1" as const }

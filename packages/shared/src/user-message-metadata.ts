@@ -145,6 +145,12 @@ export interface UserMessageMetadata {
    * mutate already queued items.
    */
   patienceSeconds?: number;
+  /**
+   * ISO time from which a queued deferred or patient item no longer waits for
+   * the running turn to end: YA steers it in, with its sender's earlier queued
+   * input. Server-stamped from the v0 `steerAfterSeconds`.
+   */
+  deliveryDeadlineAt?: string;
   /** Entry point that created a patient item; absent on older items. */
   patientSource?: PatientQueueSource;
   /**

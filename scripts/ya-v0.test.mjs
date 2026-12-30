@@ -135,6 +135,8 @@ test("help is compact and all three spellings show focused command help", async 
       "--detach",
       "--attach",
       "--resolves-wait",
+      "--delivery",
+      "--steer-after",
     ],
     models: [
       "--provider",
@@ -2093,6 +2095,8 @@ test("send names the waits it answers, also when it has to resume", async (t) =>
     res.setHeader("Content-Type", "application/json");
     if (url.pathname.endsWith("/capabilities"))
       return res.end(JSON.stringify({ sessionWaits }));
+    if (url.pathname.endsWith("/sessions/s1"))
+      return res.end(JSON.stringify({ id: "s1", state: "idle" }));
     assert.equal(req.method, "POST");
     posts.push([url.pathname.split("/sessions/s1/")[1], body]);
     const fail = (status, code) => {
@@ -2202,4 +2206,127 @@ test("a peer's stopped session is not resumed when its waits could not settle", 
     "resume",
     "waits/group%2Fjob/resolve",
   ]);
+});
+
+test("send states how and by when input should arrive, and shows what still waits", async (t) => {
+  const posts = [];
+  let inputDeliveryDeadline = true;
+  let session = {
+    id: "s1",
+    state: "in-turn",
+    queuedInputs: 0,
+    busyness: {
+      inTurnDurationMs: 22 * 60_000,
+      queuedByDelivery: { deferred: 2, patient: 1, steer: 0 },
+      compactionBlocked: true,
+    },
+  };
+  const run = await cliAgainst(t, ({ req, res, url, body }) => {
+    res.setHeader("Content-Type", "application/json");
+    const answer = (value) => res.end(JSON.stringify(value));
+    if (url.pathname.endsWith("/capabilities"))
+      return answer({ inputDeliveryDeadline });
+    if (req.method === "GET") return answer(session);
+    posts.push(body);
+    answer({ id: "r1", kind: "input", state: "accepted", delivery: "unknown" });
+  });
+  const send = (...args) => run(["send", "s1", "--prompt", "Go", ...args]);
+  const prompt = { type: "prompt", text: "Go" };
+
+  const sent = await send("--detach", "--steer-after", "60");
+  assert.equal(sent.status, EXIT_SUCCESS, sent.stderr);
+  assert.deepEqual(posts.splice(0), [{ ...prompt, steerAfterSeconds: 60 }]);
+  const [accepted] = parseJsonl(sent.stdout);
+  assert.equal(accepted.delivery, "unknown");
+  assert.equal(accepted.state, "in-turn");
+  assert.equal(accepted.queued, 3);
+  assert.equal(accepted.turnSeconds, 1320);
+  assert.equal(accepted.compactionBlocked, true);
+  assert.match(sent.stderr, /3 inputs wait behind this turn.*cancel-input s1/);
+
+  const text = await run([
+    ...["--text", "send", "s1", "--prompt", "Go"],
+    ...["--detach", "--delivery", "steer"],
+  ]);
+  assert.deepEqual(posts.splice(0), [{ ...prompt, delivery: "steer" }]);
+  assert.match(
+    text.stdout,
+    /delivery=unknown .*state=in-turn turn=22m compaction-blocked queued=3\n$/,
+  );
+
+  // An older server says less, and must not drop a deadline unsaid.
+  session = { id: "s1", state: "idle", queuedInputs: 1 };
+  const older = await send("--detach");
+  const [record] = parseJsonl(older.stdout);
+  assert.deepEqual([record.state, record.queued], ["idle", 1]);
+  assert.equal(older.stderr, "");
+  posts.length = 0;
+  inputDeliveryDeadline = undefined;
+  assert.equal(
+    (await send("--detach", "--steer-after", "60")).status,
+    EXIT_NOT_FOUND_OR_DENIED,
+  );
+  for (const args of [
+    ["--delivery", "direct"],
+    ["--delivery", "steer", "--steer-after", "5"],
+    ["--steer-after", "0"],
+    ["--steer-after", "1.5"],
+    ["--new-task", "--steer-after", "5"],
+  ])
+    assert.equal((await send(...args)).status, EXIT_USAGE, args.join(" "));
+  assert.equal(
+    (await run(["send", "s1", "--compact", "--delivery", "steer"])).status,
+    EXIT_USAGE,
+  );
+  assert.deepEqual(posts, []);
+});
+
+test("roster, sessions and inputs show a growing queue as text", async (t) => {
+  const row = { provider: "claude", title: "Fix it" };
+  const run = await cliAgainst(t, ({ res, url }) => {
+    res.setHeader("Content-Type", "application/json");
+    const answer = (value) => res.end(JSON.stringify(value));
+    if (url.pathname.endsWith("/capabilities"))
+      return answer({ sessionBossFilter: true });
+    if (url.pathname.endsWith("/inputs"))
+      return answer({
+        items: [
+          {
+            id: "i1",
+            type: "prompt",
+            delivery: "deferred",
+            status: "queued",
+            createdAt: "T0",
+            deliveryDeadlineAt: "T1",
+            text: "Skip\nstep 2",
+          },
+        ],
+      });
+    answer({
+      items: [
+        {
+          ...row,
+          id: "s1",
+          state: "in-turn",
+          busyness: {
+            inTurnDurationMs: 4_000_000,
+            queuedByDelivery: { deferred: 8, patient: 0, steer: 0 },
+          },
+        },
+        { ...row, id: "s2", state: "idle", queuedInputs: 0 },
+      ],
+    });
+  });
+  assert.equal(
+    (await run(["--text", "roster"])).stdout,
+    "s1\tin-turn\tclaude\tFix it\tturn=1h6m queued=8\ns2\tidle\tclaude\tFix it\n",
+  );
+  assert.equal(
+    (await run(["--text", "sessions"])).stdout,
+    "s1\tclaude\t-\tFix it\tin-turn turn=1h6m queued=8\ns2\tclaude\t-\tFix it\tidle\n",
+  );
+  assert.equal(
+    (await run(["--text", "inputs", "s1"])).stdout,
+    "i1\tprompt\tdeferred\tqueued\tT0\tsteer-at=T1\tSkip step 2\n",
+  );
 });

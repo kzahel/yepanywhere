@@ -181,6 +181,7 @@ describe("v0 followSession", () => {
   it("wakes when queuedInputs changes even while session state stays idle", async () => {
     vi.useFakeTimers();
     let queuedInputs = 1;
+    let inTurnDurationMs = 1;
     const listeners = new Set<() => void>();
     const core = new CoreApi("A", {
       projects: async () => ({ items: [] }),
@@ -209,6 +210,15 @@ describe("v0 followSession", () => {
         },
         routing: { mode: "direct" },
         queuedInputs,
+        busyness: {
+          turnStartedAt: "2026-12-14T08:00:00.000Z",
+          inTurnDurationMs: inTurnDurationMs++,
+          steerable: true,
+          queuedByDelivery: { deferred: 0, patient: queuedInputs, steer: 0 },
+          oldestQueuedAt: null,
+          compactionBlocked: false,
+          providerRetainingWork: false,
+        },
       }),
       subscribeSession: (_sessionId, onChange) => {
         listeners.add(onChange);
@@ -237,6 +247,11 @@ describe("v0 followSession", () => {
       sessionId: "s1",
       query: { after: initial.cursor, waitMs: "4000" },
     });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(listeners.size).toBe(1);
+
+    // The turn's age alone, which differs at every read, wakes nobody.
+    for (const listener of [...listeners]) listener();
     await vi.advanceTimersByTimeAsync(10);
     expect(listeners.size).toBe(1);
 

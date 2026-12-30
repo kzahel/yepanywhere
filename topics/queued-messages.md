@@ -101,6 +101,38 @@ minutes.
   that resolution commits. It neither consumes a patient/regular queue
   position nor exposes provider-queue edit, steer, or cancel actions.
 
+## Delivery deadline
+
+Queued input waits for the running turn to end, and one turn can run for 40
+minutes. An agent's queued message can therefore carry a deadline (v0
+`steerAfterSeconds`, stored as the message's `deliveryDeadlineAt`). It is
+separate from the two older waits: the batch window compares compose times, and
+patience counts quiet time after verified idle.
+
+- When the deadline passes during a turn, YA steers the entry into it by the
+  provider's ordinary steering lane, never the one that aborts a response or a
+  tool. Its text is unchanged.
+- Earlier queued entries from the same sender go first, in queue order, whether
+  regular or patient. Later ones and other senders' entries keep their places.
+  With a batch window above 0, adjacent entries from one sender join into one
+  steer; with 0 each is its own steer.
+- It holds while the session waits for an approval or answer, and behind a
+  compaction that the same sender queued or that is due at the turn's end. It is
+  steered once that clears, if a turn is still running.
+- A turn that ends first delivers it the usual way. The deadline never starts a
+  turn, so patient input still waits for background work in a session at rest.
+- Where the provider cannot steer, the entry stays in YA's queue, editable, until
+  the turn ends.
+- One timer per process serves the earliest deadline, only while a turn can take
+  input. Input that a provider worker refuses is queued again and not steered for
+  another 30 seconds.
+
+The composer sets no deadlines. A v0 `steer` follows the same order rule at once;
+a user's Send may still pass their queued messages, as below.
+
+Overlapping steers to one provider are offered one at a time. If one is refused,
+those behind it are queued after it instead of reaching the agent first.
+
 ## Explicit queued compaction
 
 On a server advertising `queued-session-compaction`, Queueing `/compact`

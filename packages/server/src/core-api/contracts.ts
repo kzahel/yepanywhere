@@ -70,7 +70,7 @@ import {
   updateSessionMetadataBody,
 } from "./session-metadata-contracts.js";
 
-export const API_REVISION = "2026-12-28.1";
+export const API_REVISION = "2026-12-30.1";
 const paginationQuery = z.object({
   cursor: z
     .string()
@@ -264,6 +264,8 @@ export const sessionSchema = z.object({
       "Observed session state. A reserved v0 creation may report launching in session detail. Other examples include idle, in-turn, waiting-input, background (the turn ended while Antigravity background work or a Codex subagent still runs), compacting (a YA-queued compaction is running) and not-running. Use the conversation to verify a turn has completed.",
     ),
   pendingWaitCount: pendingWaitCountSchema,
+  queuedInputs: sessionInspectionSchema.shape.queuedInputs,
+  busyness: sessionInspectionSchema.shape.busyness,
 });
 export type ApiProject = z.infer<typeof projectSchema>;
 export type ApiProvider = z.infer<typeof providerSchema>;
@@ -271,7 +273,6 @@ export const sessionDetailSchema = sessionSchema.extend({
   // Optional so existing configured peers can still return their older summary.
   settings: sessionInspectionSchema.shape.settings.optional(),
   routing: sessionInspectionSchema.shape.routing.optional(),
-  queuedInputs: sessionInspectionSchema.shape.queuedInputs,
   asyncQuestions: z
     .object({
       questions: z.array(
@@ -390,6 +391,10 @@ const capabilitiesSchema = z.object({
     .boolean()
     .optional()
     .describe("Require true before passing boss=caller to sessions."),
+  inputDeliveryDeadline: z
+    .literal(true)
+    .optional()
+    .describe("Require true before passing steerAfterSeconds to createInput."),
   sessionWaits: z
     .literal(true)
     .optional()

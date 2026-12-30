@@ -267,6 +267,55 @@ export const routingSchema = z.object({
   observedAt: z.string().optional(),
   claudeAiConnectors: z.boolean().optional(),
 });
+const sessionBusynessSchema = z.object({
+  turnStartedAt: z
+    .string()
+    .nullable()
+    .describe(
+      "When the running turn began, as this server saw it; null when no turn runs. An approval or question does not end a turn.",
+    ),
+  inTurnDurationMs: z
+    .number()
+    .int()
+    .min(0)
+    .nullable()
+    .describe(
+      "Age of the running turn at this read. session follow does not wake for it.",
+    ),
+  steerable: z
+    .boolean()
+    .describe(
+      "Whether steer, or a steerAfterSeconds deadline, can reach a running turn.",
+    ),
+  queuedByDelivery: z
+    .object({
+      deferred: z.number().int().min(0),
+      patient: z.number().int().min(0),
+      steer: z
+        .number()
+        .int()
+        .min(0)
+        .describe("Steers held behind a queued compaction."),
+    })
+    .describe(
+      "Everything in YA's live queue by requested delivery, including compactions and what a failed one holds, which queuedInputs leaves out.",
+    ),
+  oldestQueuedAt: z
+    .string()
+    .nullable()
+    .describe("When the longest-waiting of those was accepted."),
+  compactionBlocked: z
+    .boolean()
+    .describe(
+      "A failed or unconfirmed compaction holds all queued input until it is cancelled or settles.",
+    ),
+  providerRetainingWork: z
+    .boolean()
+    .describe(
+      "The provider keeps background work, which patient input waits for even after the turn ends.",
+    ),
+});
+export type ApiSessionBusyness = z.infer<typeof sessionBusynessSchema>;
 export const sessionInspectionSchema = z.object({
   settings: effectiveSettingsSchema,
   routing: routingSchema,
@@ -277,6 +326,11 @@ export const sessionInspectionSchema = z.object({
     .optional()
     .describe(
       "Count of active queued inputs on the live owner awaiting automatic delivery (excludes failed/unconfirmed compaction holds and restart-paused items). Absent on launching stubs or older peers.",
+    ),
+  busyness: sessionBusynessSchema
+    .optional()
+    .describe(
+      "Whether queued input can reach the session soon. Queued deferred and patient input waits while a turn runs, which can take many minutes. Present only while the session has a live process.",
     ),
 });
 export type ApiSessionInspection = z.infer<typeof sessionInspectionSchema>;

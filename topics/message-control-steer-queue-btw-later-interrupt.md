@@ -84,7 +84,9 @@ Rationale:
   preserve the user's typed order while making patient rows visibly distinct
   (for example by offset, tone, status text, and age) so the display does not
   imply one strict FIFO when patient rows are waiting for the quiet threshold.
-- Queueing remains in-session and avoids immediate active-turn injection.
+- Queueing remains in-session and avoids immediate active-turn injection, except
+  for an agent's message with a
+  [delivery deadline](queued-messages.md#delivery-deadline).
 - Patient mode is a persistent queue setting, not a replacement for the queue
   action. The status-bar appearance setting for queue controls gates only the
   regular/patient switch, defaults hidden for new users, and should be labeled

@@ -4,7 +4,7 @@ import type { DeferredDeliverySettings } from "./deferredDeliverySettings.js";
 import { composeTimeAnchors } from "./composeTimeAnchor.js";
 
 /** A delivered turn has one sender and one set of visibility metadata. */
-function sameSender(a: UserMessage, b: UserMessage): boolean {
+export function sameSender(a: UserMessage, b: UserMessage): boolean {
   return (
     a.metadata?.sourceSessionId === b.metadata?.sourceSessionId &&
     a.metadata?.sentByUser === b.metadata?.sentByUser &&

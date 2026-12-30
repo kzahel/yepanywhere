@@ -1,3 +1,4 @@
+import { sessionBusyness } from "./session-busyness.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { Process } from "../supervisor/Process.js";
@@ -74,6 +75,7 @@ export function ownedApiSessions(
             : metadata?.inboxVisibility,
         updatedAt: info.startedAt,
         state: apiSessionState(process),
+        ...sessionBusyness(process),
       };
     });
 }

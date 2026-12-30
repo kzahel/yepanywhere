@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Reach a working session through `ya-v0`:** `send --steer-after SECONDS` gives
+  a queued message to a turn that is still running by then, and
+  `send --delivery steer` does so at once. `roster`, `sessions` and
+  `send --detach` show how long a turn has run and how many messages wait.
+  Project bosses are told to use them.
+
+### Fixed
+- A message steered through the v0 API no longer arrives ahead of messages the
+  same sender had already queued.
+
 ## [0.16.0] - 2026-12-28
 
 ### Added

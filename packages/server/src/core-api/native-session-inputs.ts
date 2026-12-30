@@ -52,6 +52,13 @@ function inputMessage(request: InputRequest, receipt: ApiReceipt): UserMessage {
     ...(request.delivery === "patient"
       ? { patienceSeconds: DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS }
       : {}),
+    ...(request.type === "prompt" && request.steerAfterSeconds !== undefined
+      ? {
+          deliveryDeadlineAt: new Date(
+            Date.parse(receipt.createdAt) + request.steerAfterSeconds * 1000,
+          ).toISOString(),
+        }
+      : {}),
     apiSubmissionId: receipt.id,
     origin: "coordination",
     ...(receipt.creator.principal.kind !== "peer" && receipt.creator.sessionId
@@ -518,7 +525,7 @@ export function nativeSessionInputs(deps: NativeSessionInputDeps) {
           // Synchronous after the authority check, and never parsed as a
           // provider command: steer delivers exact text.
           mayHaveQueued = true;
-          const result = process.queueMessage(message);
+          const result = process.queueMessageInSenderOrder(message);
           if (!result.success) {
             mayHaveQueued = false;
             observer.release();
@@ -586,6 +593,9 @@ export function nativeSessionInputs(deps: NativeSessionInputDeps) {
               metadata?.serverReceivedAt ??
               summary.createdAt ??
               summary.timestamp,
+            ...(metadata?.deliveryDeadlineAt
+              ? { deliveryDeadlineAt: metadata.deliveryDeadlineAt }
+              : {}),
             creator: {
               origin: command ? "ya" : (metadata?.origin ?? "user"),
               ...(metadata?.sourceSessionId

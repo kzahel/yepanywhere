@@ -336,6 +336,9 @@ export const resumeSessionRequest = resumeFields
   .refine(hasResumeInput, "Resume prompt or attachments required");
 export type ResumeSessionRequest = z.infer<typeof resumeSessionRequest>;
 
+/** Longest delivery deadline a caller may ask for: one day. */
+const MAX_STEER_AFTER_SECONDS = 86_400;
+
 const promptInput = z
   .object({
     type: z.literal("prompt"),
@@ -350,7 +353,16 @@ const promptInput = z
       .enum(["deferred", "patient", "steer"])
       .default("deferred")
       .describe(
-        "deferred: YA's regular queue, delivered at the next turn boundary. patient: waits until the turn and any background work holding the session (state background) have ended, then on Claude Code and Antigravity also for a short quiet interval; survives restart paused. steer: joins the active turn where the provider supports steering, otherwise queues after it. A session with no active turn receives deferred and steer input at once, also while its background work runs.",
+        "deferred: YA's regular queue, delivered at the next turn boundary. patient: waits until the turn and any background work holding the session (state background) have ended, then on Claude Code and Antigravity also for a short quiet interval; survives restart paused. steer: joins the active turn at its next safe point, without interrupting a running tool, where the provider supports steering; otherwise queues after it. Your own earlier queued input goes ahead of it, and it waits behind a compaction you queued or one due at the turn's end. A session with no active turn receives deferred and steer input at once, also while its background work runs.",
+      ),
+    steerAfterSeconds: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_STEER_AFTER_SECONDS)
+      .optional()
+      .describe(
+        "Delivery deadline for deferred or patient input. If a turn is still running this many seconds after acceptance, YA delivers the input as steer would, with your own earlier queued input ahead of it. An approval or question being waited on delays that until it is answered. No effect where the provider cannot steer: the input waits for the turn's end. Not valid with delivery=steer. Requires the target's inputDeliveryDeadline capability.",
       ),
     resolvesWaitIds,
   })
@@ -397,6 +409,13 @@ export const inputRequest = z
       input.type === "compact" ||
       Boolean(input.text.trim() || input.attachmentIds?.length),
     "Prompt text or attachments required",
+  )
+  .refine(
+    (input) =>
+      input.type === "compact" ||
+      input.steerAfterSeconds === undefined ||
+      input.delivery !== "steer",
+    "steerAfterSeconds goes with delivery deferred or patient; steer is immediate",
   );
 export type InputRequest = z.infer<typeof inputRequest>;
 const inputProgressSchema = z.object({

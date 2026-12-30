@@ -299,6 +299,7 @@ export class Process {
           this.viewerLifecycle.observeProcessState(state),
         afterPublish: (state) => {
           this.keepalive.schedule();
+          this.deferred.observeStateChange();
           if (state.type === "idle") this.messageQueue.onConsumerIdle?.();
         },
       },
@@ -1267,6 +1268,18 @@ export class Process {
     options?: { allowSteer?: boolean; composeAnchor?: string | null },
   ): ReturnType<ProcessDeferredQueue["queueMessage"]> {
     return this.deferred.queueMessage(message, options);
+  }
+
+  /** Send a message now, after its sender's own input that is still queued. */
+  queueMessageInSenderOrder(
+    message: UserMessage,
+  ): ReturnType<ProcessDeferredQueue["queueMessageInSenderOrder"]> {
+    return this.deferred.queueMessageInSenderOrder(message);
+  }
+
+  /** When the running turn began, as this server saw it. */
+  get turnStartedAt(): Date | null {
+    return this.lifecycle.turnStartedAt;
   }
 
   /** Hold a message, still editable, until a delivery boundary. */

@@ -1,5 +1,6 @@
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
+import { sessionBusyness } from "./session-busyness.js";
 import {
   sessionInspectionSchema,
   type ApiSessionInspection,
@@ -16,15 +17,6 @@ export function inspectApiSession(
   const candidate = supervisor?.getProcessForSession(sessionId);
   const live = candidate && !candidate.isTerminated ? candidate : undefined;
   const binding = saved?.routerBinding;
-  const queue = live?.getDeferredQueueSummary?.() ?? [];
-  const blocked = queue.some(
-    (entry) =>
-      entry.compactionGate?.state === "failed" ||
-      entry.compactionGate?.state === "unconfirmed",
-  );
-  const queuedInputs = blocked
-    ? 0
-    : queue.filter((entry) => entry.status !== "paused-after-restart").length;
   return sessionInspectionSchema.parse({
     settings: {
       source: live ? "live" : settings ? "saved" : "unavailable",
@@ -46,6 +38,6 @@ export function inspectApiSession(
     routing: binding
       ? { ...binding, mode: "aar" }
       : { mode: saved || live ? "direct" : "unknown" },
-    queuedInputs,
+    ...(live ? sessionBusyness(live) : { queuedInputs: 0 }),
   });
 }

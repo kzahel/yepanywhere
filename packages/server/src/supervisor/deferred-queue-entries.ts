@@ -116,6 +116,27 @@ export function patientPatienceMsForEntry(entry: DeferredQueueEntry): number {
   return patienceSeconds * 1000;
 }
 
+/** Epoch ms from which this entry is steered in, or null without a deadline. */
+export function deliveryDeadlineMs(
+  entry: Pick<DeferredQueueEntry, "message">,
+): number | null {
+  const deadline = Date.parse(entry.message.metadata?.deliveryDeadlineAt ?? "");
+  return Number.isFinite(deadline) ? deadline : null;
+}
+
+/**
+ * A queued message rewritten for the steering lane with its exact text, for
+ * input whose sender asked for that lane rather than a user overriding a wait.
+ */
+export function toSteeredMessage(message: UserMessage): UserMessage {
+  const {
+    patienceSeconds: _patience,
+    deliveryDeadlineAt: _deadline,
+    ...metadata
+  } = message.metadata ?? {};
+  return { ...message, metadata: { ...metadata, deliveryIntent: "steer" } };
+}
+
 /**
  * A queued patient message rewritten for immediate steering: the steer
  * delivery intent replaces the patient one (and its now-moot patience),
@@ -123,10 +144,8 @@ export function patientPatienceMsForEntry(entry: DeferredQueueEntry): number {
  * wording no longer applies to an immediate send.
  */
 export function toSteeredPatientMessage(message: UserMessage): UserMessage {
-  const { patienceSeconds: _patience, ...metadata } = message.metadata ?? {};
   return {
-    ...message,
+    ...toSteeredMessage(message),
     text: stripPatientQueuePrefix(message.text),
-    metadata: { ...metadata, deliveryIntent: "steer" },
   };
 }

@@ -240,6 +240,19 @@ and provider jobs and keepalive leases to finish before it stops the process.
 With the cache cap, YA allows up to a minute for a viewer to reconnect
 after the cache expires, within the server limit.
 
+A follow-up from `ya-v0 send ID` waits until the session's current turn ends,
+which can take many minutes. To reach a working session sooner:
+
+- `--steer-after 60` gives the message to the turn if it is still running
+  after 60 seconds, without interrupting a running tool.
+- `--delivery steer` does so at once.
+
+Your earlier queued messages go first, in order. Providers that cannot steer
+keep the message until the turn ends. `ya-v0 roster` and `ya-v0 sessions` show
+how long each turn has run and how many messages wait. List them with
+`ya-v0 inputs ID`, and drop one a newer message replaces with
+`ya-v0 cancel-input ID INPUT_ID`.
+
 For a distinct assignment, use `ya-v0 send ID --new-task --prompt "Check mobile layout"`.
 Add `--above 60%` or `--on-exceed clear` to change the
 [task boundary](/docs/sessions-and-approvals#give-an-idle-session-a-new-task).

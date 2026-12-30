@@ -3,6 +3,7 @@ import type {
   SessionQueuedMessageSummary,
   SessionQueuedYaCommand,
 } from "@yep-anywhere/shared";
+import { getLogger } from "../logging/logger.js";
 import type { ProviderRetentionSnapshot, UserMessage } from "../sdk/types.js";
 import {
   type DeferredQueueEntry,
@@ -11,6 +12,7 @@ import {
   hasPatientQueueIntent,
   isCompactionGateOpen,
   patientPatienceMsForEntry,
+  toSteeredMessage,
   toSteeredPatientMessage,
   usesPatientDeliveryPath,
   withoutCompactionHeldPatientTail,
@@ -25,6 +27,12 @@ import {
   type DeferredDeliveryOptions,
   resolveDeferredDelivery,
 } from "./deferredDeliverySettings.js";
+import {
+  DeliveryDeadlineTimer,
+  earlierFromSender,
+  entriesDueForSteering,
+  postponeDeadline,
+} from "./delivery-deadlines.js";
 import type { ConfigurationHold } from "./configurationHold.js";
 import {
   isSend,
@@ -76,6 +84,10 @@ export class ProcessDeferredQueue {
 
   /** Patient entry whose pending compaction gate last held a delivery. */
   private dueCompactionGateEntry: DeferredQueueEntry | null = null;
+
+  private readonly deadlines = new DeliveryDeadlineTimer(() =>
+    this.steerDueEntries(),
+  );
 
   /** Recently promoted groups kept briefly so a rejected worker push can restore them. */
   private recentlyPromoted = new Map<string, DeferredQueueEntry[]>();
@@ -223,6 +235,64 @@ export class ProcessDeferredQueue {
         options?.composeAnchor,
       ),
       { allowSteer: options?.allowSteer },
+    );
+  }
+
+  /**
+   * Send a message now without passing its sender's own queued input: earlier
+   * entries go first, in order, by the same lane. It waits behind them when one
+   * of them needs a turn boundary, such as a compaction.
+   */
+  queueMessageInSenderOrder(message: UserMessage): InputDeliveryResult {
+    const earlier = earlierFromSender(message, this.entries);
+    if (earlier?.length === 0) return this.queueMessage(message);
+    // At rest a promoted message would start the turn ahead of `earlier`.
+    const deferred = this.deferMessage(message, { promoteIfReady: !earlier });
+    const entry = this.entries.at(-1);
+    if (deferred.deferred && earlier && entry && !this.holdsAllInput)
+      this.steerEntries([...earlier, entry], toSteeredMessage);
+    return deferred;
+  }
+
+  private get holdsAllInput(): boolean {
+    return this.compactionBlocksInput || this.host.configurationHold.active;
+  }
+
+  /** Deadlines count only while a turn can take input. */
+  observeStateChange(): void {
+    this.planDeadlines();
+  }
+
+  private planDeadlines(after?: number): void {
+    if (
+      this.host.lifecycle.state.type === "in-turn" &&
+      this.host.delivery.canSteer &&
+      !this.host.admission.rejectionError()
+    )
+      this.deadlines.plan(this.entries, after);
+    else this.deadlines.clear();
+  }
+
+  private steerDueEntries(): void {
+    const now = Date.now();
+    this.planDeadlines(now);
+    if (
+      this.host.lifecycle.state.type !== "in-turn" ||
+      this.holdsAllInput ||
+      this.host.admission.rejectionError()
+    )
+      return;
+    const due = entriesDueForSteering(this.entries, now);
+    if (due.length === 0) return;
+    const { steered } = this.steerEntries(due, toSteeredMessage);
+    getLogger().info(
+      {
+        event: "delivery_deadline_steered",
+        sessionId: this.host.identity.sessionId,
+        due: due.length,
+        steered,
+      },
+      "Steered queued input whose delivery deadline passed",
     );
   }
 
@@ -410,6 +480,7 @@ export class ProcessDeferredQueue {
     tempId?: string,
     yaCommand?: SessionQueuedYaCommand,
   ): void {
+    this.planDeadlines();
     this.host.lifecycle.emit({
       type: "deferred-queue",
       reason,
@@ -555,7 +626,7 @@ export class ProcessDeferredQueue {
     if (key) this.recentlyPromoted.delete(key);
     const entries: DeferredQueueEntry[] = restored
       ? restored.map((entry) => ({
-          ...entry,
+          ...postponeDeadline(entry, Date.now()),
           persistedQueueId: undefined,
         }))
       : [
@@ -752,19 +823,32 @@ export class ProcessDeferredQueue {
             : "Effort modifiers require a new turn and remain queued",
       };
     }
-    const anchors = deferredComposeAnchors(
+    const { steered, error } = this.steerEntries(
       group,
-      resolveDeferredDelivery(this.host.deferredDelivery),
+      toSteeredPatientMessage,
     );
+    return steered === 0
+      ? { success: false, error: error ?? "Failed to steer message" }
+      : { success: true, steered };
+  }
+
+  /**
+   * Hand queued entries to the running turn in the given order. A join window
+   * makes one steer of each run of adjacent entries from one sender; without
+   * one every entry is its own steer. Entries after a refusal stay queued.
+   */
+  private steerEntries(
+    group: DeferredQueueEntry[],
+    toMessage: (message: UserMessage) => UserMessage,
+  ): { steered: number; error?: string } {
+    const settings = resolveDeferredDelivery(this.host.deferredDelivery);
+    const { joinWindowSeconds } = settings;
+    const anchors = deferredComposeAnchors(group, settings);
     const steerMessages = group.map((entry, index) =>
       this.host.delivery.prepareProviderMessage(
-        toSteeredPatientMessage(entry.message),
+        toMessage(entry.message),
         anchors[index],
       ),
-    );
-
-    const { joinWindowSeconds } = resolveDeferredDelivery(
-      this.host.deferredDelivery,
     );
     const batches =
       joinWindowSeconds > 0
@@ -800,13 +884,11 @@ export class ProcessDeferredQueue {
       steered += turn.entries.length;
     }
 
-    if (steered === 0) {
-      return { success: false, error: error ?? "Failed to steer message" };
-    }
-    this.emitChange(
-      "promoted",
-      steered === 1 ? group[0]!.message.tempId : undefined,
-    );
-    return { success: true, steered };
+    if (steered > 0)
+      this.emitChange(
+        "promoted",
+        steered === 1 ? group[0]!.message.tempId : undefined,
+      );
+    return { steered, error };
   }
 }

@@ -511,7 +511,11 @@ it("distinguishes live applied controls, durable selections, unknown history and
     effort: "max",
     permissionMode: "default",
     serviceTier: undefined,
-  } as Process;
+    canSteer: true,
+    turnStartedAt: null,
+    getDeferredQueueSummary: () => [],
+    getProviderRetentionSnapshot: () => ({ retained: false, reasons: [] }),
+  } as unknown as Process;
   const supervisor = { getProcessForSession: () => live };
   expect(inspectApiSession("s", metadata, supervisor).settings).toMatchObject({
     source: "live",
@@ -530,6 +534,42 @@ it("distinguishes live applied controls, durable selections, unknown history and
       getProcessForSession: () => ({ ...live, isTerminated: true }) as Process,
     }).settings.source,
   ).toBe("saved");
+
+  // How long a turn has run, and what waits unread behind it.
+  const queued = (deliveryIntent: string, at: string, gate?: string) => ({
+    tempId: at,
+    content: "",
+    timestamp: at,
+    metadata: { deliveryIntent },
+    ...(gate ? { compactionGate: { state: gate } } : {}),
+  });
+  const waiting = {
+    ...live,
+    turnStartedAt: new Date(Date.now() - 60_000),
+    getDeferredQueueSummary: () => [
+      queued("patient", "2026-12-30T04:05:00.000Z"),
+      queued("deferred", "2026-12-30T03:52:49.000Z", "failed"),
+      queued("deferred", "2026-12-30T04:06:03.000Z"),
+    ],
+  } as unknown as Process;
+  const inspected = inspectApiSession("s", metadata, {
+    getProcessForSession: () => waiting,
+  });
+  // A failed compaction holds all of it, so none will arrive by itself.
+  expect(inspected).toMatchObject({
+    queuedInputs: 0,
+    busyness: {
+      steerable: true,
+      queuedByDelivery: { deferred: 2, patient: 1, steer: 0 },
+      oldestQueuedAt: "2026-12-30T03:52:49.000Z",
+      compactionBlocked: true,
+      providerRetainingWork: false,
+    },
+  });
+  expect(inspected.busyness?.inTurnDurationMs).toBeGreaterThanOrEqual(60_000);
+  expect(inspectApiSession("s", metadata, undefined)).not.toHaveProperty(
+    "busyness",
+  );
 
   // queuedInputs counts active queued entries and excludes failed holds & paused items
   expect(
