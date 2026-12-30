@@ -30,9 +30,9 @@
       "count": 2,
       "reason": "Synchronous removal of the oldest rotated log archive during infrequent log rotation."
     },
-    "packages/server/src/projects/paths.ts::realTmpdir::realpathSync": {
+    "packages/server/src/projects/paths.ts::realPathOrSame::realpathSync": {
       "count": 1,
-      "reason": "Process-cached canonicalization of os.tmpdir() for macOS /var -> /private/var matching."
+      "reason": "Process-cached canonicalization of the system temporary directories, for macOS /var -> /private/var matching."
     },
     "packages/server/src/projects/projectPathTrieModel.ts::readDirectoryIdentitySync::statSync": {
       "count": 1,

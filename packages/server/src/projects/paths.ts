@@ -91,20 +91,20 @@ const CLAUDE_DIR =
   join(homedir(), ".claude");
 export const CLAUDE_PROJECTS_DIR =
   process.env.CLAUDE_SESSIONS_DIR ?? join(CLAUDE_DIR, "projects");
+function realPathOrSame(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
 /**
  * Resolve the temp dir so the project path matches the cwd providers record.
  * macOS tmpdir() is under the /var symlink, but Claude stores /private/var;
  * two spellings would bind one transcript to two project ids.
  */
-function realTmpdir(): string {
-  try {
-    return realpathSync(tmpdir());
-  } catch {
-    return tmpdir();
-  }
-}
 export const DETACHED_PROJECT_PATH = join(
-  realTmpdir(),
+  realPathOrSame(tmpdir()),
   "yep-anywhere-no-project",
 );
 const DETACHED_PROJECT_NAME = "No project";
@@ -173,23 +173,21 @@ export function decodeProjectId(id: UrlProjectId): string {
   return Buffer.from(id, "base64url").toString("utf-8");
 }
 
+/** Read once: a project list asks about every one of its paths. */
+const TEMPORARY_ROOTS = [
+  ...new Set(
+    [tmpdir(), ...(sep === "/" ? ["/tmp", "/var/tmp"] : [])].flatMap((root) => [
+      root,
+      realPathOrSame(root),
+    ]),
+  ),
+].map((root) => (root.endsWith(sep) ? root : root + sep));
+
 /** Whether a path is strictly inside a system temporary directory. */
 export function isTemporaryPath(path: string): boolean {
-  const candidates = [
-    realTmpdir(),
-    tmpdir(),
-    ...(sep === "/" ? ["/tmp", "/var/tmp"] : []),
-  ];
-  const roots = new Set<string>();
-  for (const root of candidates) {
-    roots.add(root);
-    try {
-      roots.add(realpathSync(root));
-    } catch {}
-  }
-  return [...roots]
-    .map((root) => (root.endsWith(sep) ? root : root + sep))
-    .some((root) => path.startsWith(root) && path.length > root.length);
+  return TEMPORARY_ROOTS.some(
+    (root) => path.startsWith(root) && path.length > root.length,
+  );
 }
 
 /**
