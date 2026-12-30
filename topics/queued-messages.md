@@ -168,8 +168,9 @@ with a slash command, and one with a different permission mode or visibility.
 A provider that answers each steer, such as Codex, gets one at a time. What is
 left, later composer steers included, stays queued and follows in order: once the
 turn answers, once an approval it waits for is given, or at the turn's end if that
-comes first. A patient message keeps its durable copy until the provider has read
-it.
+comes first. A patient message on offer to such a provider keeps its durable copy
+until it is answered and, if refused, until the provider reads it. After an offer
+fails, the message waits 30 seconds, but a new steer by the user retries it at once.
 
 Cancelling one message of a joined turn that the agent has not read leaves the
 others in its place. The provider's worker confirms that the turn was still unread;

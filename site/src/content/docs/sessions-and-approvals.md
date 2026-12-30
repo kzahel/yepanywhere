@@ -163,8 +163,9 @@ The UI reflects provider differences. A missing steering control does not mean
 the app will silently emulate mid-turn delivery. Queued text is delivered
 verbatim by default.
 
-Where steering is available, **Steer now** on a queued message sends it and
-everything queued ahead of it into the active turn. A message that needs a turn
+While an agent that can be steered is working, **Steer now** on a queued message
+sends it and everything queued ahead of it into the active turn. Some agents take
+it only after a pending approval is answered. A message that needs a turn
 of its own, such as a compaction, cannot be steered. To have a steer from the
 message box bring queued messages along, set **Steer With Queued Messages** in
 Message Delivery settings.

@@ -532,9 +532,10 @@ export class HostedAgentSession {
       this.options.assertResumeAdmission?.();
     const id = this.nextRpcId++;
     return new Promise<unknown>((resolve, reject) => {
-      // A compaction runs unbounded, as in process; disconnect rejects it.
+      // A compaction runs unbounded, as in process; disconnect rejects it. An
+      // answer about unread input must not be missed: it says what is queued.
       const timeout =
-        method === "runProviderCommand"
+        method === "runProviderCommand" || method === "replaceQueued"
           ? undefined
           : setTimeout(() => {
               this.pendingRpc.delete(id);

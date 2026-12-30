@@ -2,6 +2,7 @@ import {
   apiInputIds,
   type AgentMessageQueue,
   carriesTempId,
+  withJoinedParts,
 } from "../messageQueue.js";
 import type { UserMessage } from "../types.js";
 import type { ProviderSessionReadyMetadata } from "./provider-session-protocol.js";
@@ -92,7 +93,7 @@ export class HostedMessageQueue implements AgentMessageQueue {
     this.pending = this.pending.filter((message) => !drained.has(message));
     this.clearPushIds([...drained]);
     this.remoteDepth = this.pending.length;
-    return remote;
+    return withJoinedParts(remote, [...drained]);
   }
 
   removeByTempId(tempId: string): UserMessage[] {

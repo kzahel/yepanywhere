@@ -231,6 +231,7 @@ export function registerSessionQueueRoutes(
       );
     }
 
+    await process.waitForPatientQueuePersistenceIdle();
     return c.json({ cancelled: true });
   });
 

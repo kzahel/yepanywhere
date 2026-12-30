@@ -982,16 +982,16 @@ export class ProcessDeferredQueue {
     error?: string;
   } {
     // The queue is shown by time, which input resumed after a restart keeps.
-    const shown = [...this.entries].sort((a, b) =>
+    this.entries = [...this.entries].sort((a, b) =>
       a.timestamp.localeCompare(b.timestamp),
     );
-    const targetIndex = shown.findIndex(
+    const targetIndex = this.entries.findIndex(
       (entry) => entry.message.tempId === tempId,
     );
     if (targetIndex === -1) {
       return { success: false, error: "Deferred message not found" };
     }
-    const group = shown
+    const group = this.entries
       .slice(0, targetIndex + 1)
       .filter((entry) => !options?.patientOnly || hasPatientQueueIntent(entry));
     if (this.compactionBlocksInput || group.some((entry) => entry.compact)) {

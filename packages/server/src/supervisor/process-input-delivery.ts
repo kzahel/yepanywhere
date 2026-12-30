@@ -503,6 +503,7 @@ export class ProcessInputDelivery {
     const turn = this.host.messageQueue.findUnread(tempId);
     if (!turn) return false;
     const rest = withoutJoinedPart(turn, tempId);
+    if (rest === null) return false;
     const isSteer = this.steerHandoff.isQueuedSteer(turn);
     // The provider may read the rest before a remote queue answers.
     if (rest) this.steerHandoff.enqueued(rest, isSteer);

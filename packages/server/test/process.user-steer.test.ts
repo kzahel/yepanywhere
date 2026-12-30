@@ -446,6 +446,26 @@ it("keeps durable copies until the provider reads a refused steer", async () => 
   });
 });
 
+it("keeps the shown order of a card's steer that has to wait", async () => {
+  turn = startTurn("codex");
+  turn.send("unanswered");
+  turn.boss("regular");
+  turn.process.deferMessage(
+    {
+      text: "resumed",
+      tempId: "resumed",
+      metadata: { deliveryIntent: "patient" },
+    },
+    { timestamp: "2001-01-01T00:00:00Z" },
+  );
+  turn.process.steerQueuedMessagesThrough("regular");
+  await turn.answer();
+  expect(turn.steered.map(({ text }) => text)).toEqual([
+    "unanswered",
+    joined("resumed", "regular"),
+  ]);
+});
+
 it("steers through a card in the order shown", () => {
   turn = startTurn("claude");
   turn.boss("regular");
@@ -463,16 +483,19 @@ it("steers through a card in the order shown", () => {
   ]);
 });
 
-it("credits the user, not a session that names no id", () => {
-  turn = startTurn("claude");
-  turn.boss("boss");
-  turn.queueOwn("owner");
-  turn.queueOwn("peer", { origin: "coordination" });
-  turn.process.steerQueuedMessagesThrough("peer");
-  expect(turn.queue.drain()).toMatchObject([
-    { tempId: "owner", metadata: { origin: "user" } },
-  ]);
-});
+it.each([true, false])(
+  "credits the user, not a session that names no id (boss: %s)",
+  (boss) => {
+    turn = startTurn("claude");
+    if (boss) turn.boss("boss");
+    turn.queueOwn("owner");
+    turn.queueOwn("peer", { origin: "coordination" });
+    turn.process.steerQueuedMessagesThrough("peer");
+    expect(turn.queue.drain()).toMatchObject([
+      { tempId: "owner", metadata: { origin: "user" } },
+    ]);
+  },
+);
 
 it("does not keep a send that it reports as failed", () => {
   turn = startTurn("claude", { composerSteerTakes: "regular" });

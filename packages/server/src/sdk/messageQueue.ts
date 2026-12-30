@@ -92,6 +92,17 @@ type JoinedMessage = UserMessage & {
   [JOINED]?: { messages: UserMessage[]; preamble?: string };
 };
 
+/** Copies of messages that a worker returned, with what its JSON left out. */
+export function withJoinedParts(
+  copies: readonly UserMessage[],
+  originals: readonly UserMessage[],
+): UserMessage[] {
+  return copies.map((copy) => ({
+    ...originals.find(({ uuid }) => uuid !== undefined && uuid === copy.uuid),
+    ...copy,
+  }));
+}
+
 /** Whether a message, or one joined into it, has this temp id. */
 export function carriesTempId(message: UserMessage, tempId: string): boolean {
   return (
@@ -101,13 +112,16 @@ export function carriesTempId(message: UserMessage, tempId: string): boolean {
 
 /**
  * A joined message without one of its parts, as a new message, or undefined
- * when nothing is left. The API ids of the parts that stay go with it.
+ * when nothing is left. The API ids of the parts that stay go with it. Null
+ * when its other parts are not known, so that they would be lost.
  */
 export function withoutJoinedPart(
   turn: JoinedMessage,
   tempId: string,
-): UserMessage | undefined {
-  const { messages = [], preamble } = turn[JOINED] ?? {};
+): UserMessage | null | undefined {
+  if (!turn[JOINED])
+    return turn.tempIds?.some((id) => id !== tempId) ? null : undefined;
+  const { messages, preamble } = turn[JOINED];
   const kept = messages.filter((message) => !carriesTempId(message, tempId));
   if (kept.length === 0) return undefined;
   const rest = concatUserMessages(kept, preamble);
@@ -139,21 +153,13 @@ export function concatUserMessages(
   const first = messages[0]!;
   // Where several senders share a turn, it is the user's if they wrote any of
   // it, so that their words are not shown as another session's.
-  const shared = messages.some(
-    ({ metadata }) =>
-      metadata?.sourceSessionId !== first.metadata?.sourceSessionId,
+  const own = messages.filter(
+    ({ metadata, automaticSource }) =>
+      metadata?.origin === "user" &&
+      !metadata.sourceSessionId &&
+      !automaticSource,
   );
-  const lead =
-    (shared &&
-      [...messages]
-        .reverse()
-        .find(
-          ({ metadata, automaticSource }) =>
-            metadata?.origin === "user" &&
-            !metadata.sourceSessionId &&
-            !automaticSource,
-        )) ||
-    first;
+  const lead = (own.length < messages.length && own.at(-1)) || first;
   const parts: string[] = [];
   const allImages: string[] = [];
   const allDocs: string[] = [];
@@ -207,7 +213,7 @@ export function concatUserMessages(
   // the queued chips by identity (the merged text is time-marked and would not
   // match the originally-typed chunk text).
   const tempIds = messages
-    .map((msg) => msg.tempId)
+    .flatMap((msg) => msg.tempIds ?? msg.tempId)
     .filter((id): id is string => Boolean(id));
   if (tempIds.length) combined.tempIds = tempIds;
   const heldNote = messages.find((message) => message.heldNote)?.heldNote;

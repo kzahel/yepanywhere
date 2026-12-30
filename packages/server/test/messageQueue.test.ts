@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { MessageQueue, concatUserMessages } from "../src/sdk/messageQueue.js";
+import {
+  MessageQueue,
+  concatUserMessages,
+  withJoinedParts,
+  withoutJoinedPart,
+} from "../src/sdk/messageQueue.js";
 import type { UserMessage } from "../src/sdk/types.js";
 import { prepareClaudeInput } from "../src/sdk/providers/claude-delivery.js";
 
@@ -9,6 +14,26 @@ const msg = (text: string, tempId?: string): UserMessage => ({
 });
 
 describe("concatUserMessages", () => {
+  it("takes one part out of a join, also after a worker's JSON and an interrupt", () => {
+    const join = {
+      ...concatUserMessages([msg("a", "1"), msg("b", "2")]),
+      uuid: "join",
+    };
+    const returned: UserMessage[] = JSON.parse(JSON.stringify([join]));
+    expect(withoutJoinedPart(returned[0]!, "1")).toBeNull();
+
+    const interrupted = concatUserMessages(
+      [...withJoinedParts(returned, [join]), msg("c", "3")],
+      "stopped:",
+    );
+    expect(interrupted.tempIds).toEqual(["1", "2", "3"]);
+    expect(withoutJoinedPart(interrupted, "1")).toMatchObject({
+      text: "stopped:\n\n--------\n\nb\n\n--------\n\nc",
+      tempIds: ["2", "3"],
+    });
+    expect(withoutJoinedPart(msg("alone", "1"), "1")).toBeUndefined();
+  });
+
   it("records every chunk's tempId so the echo can clear chips by identity", () => {
     const combined = concatUserMessages([
       msg("first", "temp-1"),
