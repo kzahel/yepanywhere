@@ -43,20 +43,21 @@ export function queuedForComposerSteer(
 let steers = 0;
 
 /**
- * Mark entries that a person chose to steer now, as one. They are due at once,
- * and what cannot go yet follows as soon as it can, in order. An entry that
+ * Mark entries to steer now, as one turn or each by itself. They are due at
+ * once, and what cannot go yet follows as soon as it can, in order. An entry that
  * names no permission mode runs under the standing one. Steering patient input
  * overrides its wait, so one recognized "when done" prefix no longer applies.
  */
-export function steerTogether(
+export function markSteered(
   entries: readonly DeferredQueueEntry[],
   standingMode: PermissionMode,
+  combine: boolean,
 ): void {
-  const id = ++steers;
+  steers++;
   const now = Date.now();
   for (const entry of entries) {
     entry.userSteer = {
-      id,
+      id: combine ? steers : ++steers,
       queuedAs: entry.userSteer?.queuedAs ?? entry.message,
     };
     const { text } = entry.message;

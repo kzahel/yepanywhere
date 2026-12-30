@@ -50,7 +50,7 @@ import {
   forgetUserSteer,
   isComposerSteer,
   queuedForComposerSteer,
-  steerTogether,
+  markSteered,
 } from "./user-steers.js";
 import {
   type QueuedCompactionHost,
@@ -271,8 +271,16 @@ export class ProcessDeferredQueue {
     );
   }
 
+  /** The queue is shown by time, which input resumed after a restart keeps. */
+  private sortAsShown(): void {
+    this.entries = [...this.entries].sort((a, b) =>
+      a.timestamp.localeCompare(b.timestamp),
+    );
+  }
+
   /** Queued input that goes ahead of a composer Steer sent now. */
   private queuedForSteer(): DeferredQueueEntry[] {
+    this.sortAsShown();
     const { composerSteerTakes } = resolveDeferredDelivery(
       this.host.deferredDelivery,
     );
@@ -304,7 +312,10 @@ export class ProcessDeferredQueue {
     steered: number;
     error?: string;
   } {
-    steerTogether(entries, this.host.delivery.permissionMode);
+    const { combineSteered } = resolveDeferredDelivery(
+      this.host.deferredDelivery,
+    );
+    markSteered(entries, this.host.delivery.permissionMode, combineSteered);
     const result = this.steerInOrder(entries);
     if (result.steered === 0 && result.error !== undefined)
       for (const entry of entries) forgetUserSteer(entry);
@@ -654,11 +665,13 @@ export class ProcessDeferredQueue {
       return false;
     }
 
-    const delivery = resolveDeferredDelivery(this.host.deferredDelivery);
+    const { joinWindowSeconds } = resolveDeferredDelivery(
+      this.host.deferredDelivery,
+    );
     if (eligible[0]?.compact) return this.compaction.start(eligible[0]);
     const compactIndex = eligible.findIndex((entry) => entry.compact);
     const next = compactIndex < 0 ? eligible : eligible.slice(0, compactIndex);
-    const joined = leadingJoinGroup(next, delivery);
+    const joined = leadingJoinGroup(next, joinWindowSeconds);
     const sends = senderGroups(leadingSends(next))[0] ?? [];
     return this.deliverDeferredGroup(
       sends.length > joined.length ? sends : joined,
@@ -679,7 +692,7 @@ export class ProcessDeferredQueue {
     );
     for (const group of senderGroups(sends)) {
       if (this.host.delivery.canSteer)
-        steerTogether(group, this.host.delivery.permissionMode);
+        markSteered(group, this.host.delivery.permissionMode, true);
       else if (!this.deliverDeferredGroup(group, {})) break;
     }
   }
@@ -949,7 +962,9 @@ export class ProcessDeferredQueue {
     // process back in-turn for this turn, and when it finishes the Supervisor
     // re-arms this check on the fresh idle boundary (observeProcessEvents). That
     // is what makes "fully done" + "never batch" pop one message at a time.
-    const delivery = resolveDeferredDelivery(this.host.deferredDelivery);
+    const { joinWindowSeconds } = resolveDeferredDelivery(
+      this.host.deferredDelivery,
+    );
     if (eligible[0]?.compact)
       return {
         promoted: this.compaction.start(eligible[0]),
@@ -958,7 +973,7 @@ export class ProcessDeferredQueue {
     const compactIndex = eligible.findIndex((entry) => entry.compact);
     const group = leadingJoinGroup(
       compactIndex < 0 ? eligible : eligible.slice(0, compactIndex),
-      delivery,
+      joinWindowSeconds,
     );
     const promoted = this.deliverDeferredGroup(group, { allowSteer: false });
     return { promoted, nextPatienceMsRemaining };
@@ -966,8 +981,8 @@ export class ProcessDeferredQueue {
 
   /**
    * Steer a queued entry, and every entry ahead of it, into the session now
-   * instead of waiting. They go in queue order, whoever sent them, and by
-   * default as one turn. `patientOnly` leaves regular entries in place.
+   * instead of waiting. They go in queue order, whoever sent them, one each
+   * unless the settings combine them. `patientOnly` leaves regular entries in place.
    */
   steerQueuedMessagesThrough(
     tempId: string,
@@ -977,10 +992,7 @@ export class ProcessDeferredQueue {
     steered?: number;
     error?: string;
   } {
-    // The queue is shown by time, which input resumed after a restart keeps.
-    this.entries = [...this.entries].sort((a, b) =>
-      a.timestamp.localeCompare(b.timestamp),
-    );
+    this.sortAsShown();
     const targetIndex = this.entries.findIndex(
       (entry) => entry.message.tempId === tempId,
     );
@@ -1017,14 +1029,16 @@ export class ProcessDeferredQueue {
     steered: number;
     error?: string;
   } {
-    const delivery = resolveDeferredDelivery(this.host.deferredDelivery);
+    const { joinWindowSeconds } = resolveDeferredDelivery(
+      this.host.deferredDelivery,
+    );
     // A subscriber that sends in reply to an echo waits for the next check.
     if (this.steeringInOrder) return { steered: 0 };
     this.steeringInOrder = true;
     let steered = 0;
     let error: string | undefined;
     try {
-      for (const batch of joinGroups(entries, delivery)) {
+      for (const batch of joinGroups(entries, joinWindowSeconds)) {
         if (this.host.delivery.steerMustWait) break;
         // A subscriber may have cancelled any of these since the last batch.
         const live = batch.filter((entry) => this.entries.includes(entry));

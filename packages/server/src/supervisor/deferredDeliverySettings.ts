@@ -107,7 +107,7 @@ export interface DeferredDeliveryOptions {
   turnTimestamps?: "off" | "before" | "after";
   /** Queued input that a composer Steer takes with it. */
   composerSteerTakes?: ComposerSteerTakes;
-  /** Join messages steered together into one turn. Default true. */
+  /** Join messages steered together into one turn. Default false. */
   combineSteered?: boolean;
 }
 
@@ -128,7 +128,7 @@ export function resolveDeferredDelivery(
       settings.joinWindowSeconds,
     ),
     combineSteered:
-      overrides?.combineSteered ?? published.combineSteered ?? true,
+      overrides?.combineSteered ?? published.combineSteered ?? false,
   };
 }
 

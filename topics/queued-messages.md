@@ -159,18 +159,18 @@ queued messages go too.
   It applies while a turn runs. A Send that starts a turn takes nothing, and an
   agent's steer keeps to its own sender's messages, as above.
 
-The messages go as one turn joined by `--------`, whatever the join window, with
-the composer's text last. The turn counts as the user's when any part is their own
-words, so it carries no "Sent by" link then. Some messages cannot share a turn and
-go as separate steers in the same order: another limited user's, one that starts
-with a slash command, and one with a different permission mode or visibility.
+Each message goes as its own steer, in order, with the composer's text last
+(2026-12-30). Some harnesses read several waiting messages in one turn: Claude
+Haiku took two boss messages, a patient one and the user's steer together at the
+next step and answered them in one reply (live run, 2026-12-30). Codex answers every
+steer, so there it means one answer per message.
 
-Turning off **Combine Steered Messages** (`combineSteeredMessages`, default on)
-sends every message as its own steer, in the same order. It exists to test whether
-joining is needed, since some harnesses read several waiting messages in one turn.
-With it off, Claude Haiku took two boss messages, a patient one and the user's
-steer together at the next step and answered them in one reply (live run,
-2026-12-30). Codex answers every steer, so there it means one answer per message.
+**Combine Steered Messages** (`combineSteeredMessages`, default off) joins them into
+one turn with `--------`, whatever the join window. That turn counts as the user's
+when any part is their own words, so it carries no "Sent by" link then. Some
+messages cannot share a turn and still go separately, in the same order: another
+limited user's, one that starts with a slash command, and one with a different
+permission mode or visibility.
 
 A provider that answers each steer, such as Codex, gets one at a time. What is
 left, later composer steers included, stays queued and follows in order: once the

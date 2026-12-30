@@ -4157,7 +4157,7 @@
   "messageDeliveryComposerSteerTakesRegular": "Regular",
   "messageDeliveryComposerSteerTakesAll": "All",
   "messageDeliveryCombineSteeredTitle": "Combine Steered Messages",
-  "messageDeliveryCombineSteeredDescription": "When several queued messages are steered together, send them as one message with -------- between them. Off sends each separately, in the same order.",
+  "messageDeliveryCombineSteeredDescription": "When several queued messages are steered together, send them as one message with -------- between them. Off sends each separately, in order.",
   "messageDeliverySteersWhereReceivedTitle": "Show Steers Where the Agent Received Them",
   "messageDeliverySteersWhereReceivedDescription": "In Claude sessions, a message you send mid-turn appears directly above the reply that could first answer it, with a timing tag that shows when you sent it and what you had just seen. In other providers' sessions, messages stay where you sent them.",
   "messageDeliveryKeepMobileKeyboardOpenTitle": "Keep Mobile Keyboard Open After Delivery",

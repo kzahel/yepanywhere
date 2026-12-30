@@ -43,6 +43,8 @@ function startTurn(
     queue,
     permissionMode: "bypassPermissions",
     deferredDelivery: {
+      // Most cases here are about joined steers, which a setting turns on.
+      combineSteered: true,
       joinWindowSeconds: 0,
       composeAnchors: false,
       turnTimestamps: "off",
@@ -208,7 +210,8 @@ it("sends steered messages separately, in order, when they are not combined", as
   const settings = {
     joinWindowSeconds: 15,
     composerSteerTakes: "all" as const,
-    combineSteered: false,
+    // Unset, as in a server with no saved settings.
+    combineSteered: undefined,
   };
   turn = startTurn("claude", settings);
   turn.boss("one");
@@ -510,8 +513,8 @@ it("keeps the shown order of a card's steer that has to wait", async () => {
   ]);
 });
 
-it("steers through a card in the order shown", () => {
-  turn = startTurn("claude");
+it.each(["card", "composer"])("steers in the order shown (%s)", (from) => {
+  turn = startTurn("claude", { composerSteerTakes: "all" });
   turn.boss("regular");
   turn.process.deferMessage(
     {
@@ -521,9 +524,10 @@ it("steers through a card in the order shown", () => {
     },
     { timestamp: "2001-01-01T00:00:00Z" },
   );
-  turn.process.steerQueuedMessagesThrough("regular");
+  if (from === "card") turn.process.steerQueuedMessagesThrough("regular");
+  else turn.send("mine");
   expect(turn.queue.drain().map(({ text }) => text)).toEqual([
-    joined("resumed", "regular"),
+    joined("resumed", "regular", ...(from === "card" ? [] : ["mine"])),
   ]);
 });
 

@@ -393,7 +393,7 @@ export function MessageDeliverySettings() {
         busyComposerDefaultAction:
           settings.clientDefaults?.busyComposerDefaultAction ?? "steer",
         composerSteerTakes: settings.composerSteerTakes ?? null,
-        combineSteeredMessages: settings.combineSteeredMessages ?? true,
+        combineSteeredMessages: settings.combineSteeredMessages ?? false,
         steerNowDefault:
           settings.clientDefaults?.steerNowDefault ?? DEFAULT_STEER_NOW_ENABLED,
         steerNowDefaultByProvider:
@@ -585,7 +585,7 @@ export function MessageDeliverySettings() {
       (supportsQueuedSteer &&
         ((settings?.composerSteerTakes ?? null) !==
           baseline.composerSteerTakes ||
-          (settings?.combineSteeredMessages ?? true) !==
+          (settings?.combineSteeredMessages ?? false) !==
             baseline.combineSteeredMessages)) ||
       shownSteerNowDefault !== baseline.steerNowDefault ||
       (supportsSteerNowProviderDefaults &&

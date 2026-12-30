@@ -15,11 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Project bosses are told to use them.
 - **Steer any queued message:** regular queued messages now offer **Steer now**,
   as patient ones did. It steers the message and everything queued ahead of it, in
-  order and as one turn where they can share one. A steer from the message box can take queued messages along too,
+  order. A steer from the message box can take queued messages along too,
   including those from other sessions: see **Steer With Queued Messages** in
   Message Delivery settings. By default it takes regular ones when Batch Window is
-  above 0. Turn off **Combine Steered Messages** there to send each one
-  separately.
+  above 0. Each arrives as its own message; turn on **Combine Steered
+  Messages** there to join them into one.
 
 ### Fixed
 - A message steered through the v0 API no longer arrives ahead of messages the

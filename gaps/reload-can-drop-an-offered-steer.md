@@ -10,6 +10,8 @@ in between, usually well under a second.
 - Hosted Claude steers through the worker's queue, so
   `ProcessInputDelivery.steerUnanswered` is false for them, and a patient message's
   durable copy goes before the worker has replied.
+- A patient message handed over at a turn's end loses its durable copy then, before
+  the worker has read it, with any provider.
 
 This holds for the user's own steers too. Refusing to detach is not the fix: the
 server would then stop the worker and its turn.

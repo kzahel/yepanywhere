@@ -27,8 +27,8 @@ export type DeferredQueueEntry = {
   /** Epoch ms before which input that a provider worker refused is not steered. */
   steerRetryAt?: number;
   /**
-   * Set once a person chose to steer this entry now: which entries that steer
-   * holds, and the message as it was queued, should the steer be taken back.
+   * Set once a person chose to steer this entry now: entries with one id
+   * go as one turn; and the message as it was queued, should the steer be taken back.
    */
   userSteer?: { id: number; queuedAs: UserMessage };
   persistedQueueId?: string;

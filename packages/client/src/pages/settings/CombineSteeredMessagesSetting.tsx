@@ -22,7 +22,7 @@ export function CombineSteeredMessagesSetting({
       doc="topics/queued-messages.md#steering-queued-messages"
     >
       <Switch
-        checked={saving ?? saved ?? true}
+        checked={saving ?? saved ?? false}
         onCheckedChange={(next) => {
           setSaving(next);
           // A failure is surfaced via the settings hook's error state.
