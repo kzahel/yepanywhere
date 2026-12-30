@@ -5,6 +5,7 @@ import type { ZodError } from "zod";
 import { useSchemaValidationContext } from "../../../contexts/SchemaValidationContext";
 import { validateToolResult } from "../../../lib/validateToolResult";
 import { SchemaWarning } from "../../SchemaWarning";
+import { IssueLinkedText } from "../../IssueMentionText";
 import { Badge } from "../../ui/Badge";
 import styles from "./AskUserQuestionRenderer.module.css";
 import type {
@@ -36,8 +37,12 @@ function QuestionDisplay({
   return (
     <div className={styles.item}>
       <div className={styles.header}>
-        <Badge size="small">{question.header}</Badge>
-        <span className={styles.text}>{question.question}</span>
+        <Badge size="small">
+          <IssueLinkedText text={question.header} />
+        </Badge>
+        <span className={styles.text}>
+          <IssueLinkedText text={question.question} />
+        </span>
       </div>
       <ul className={styles.options}>
         {question.options.map((option) => {
@@ -57,10 +62,12 @@ function QuestionDisplay({
                     : "○"}
               </span>
               <div className={styles.optionContent}>
-                <span className={styles.optionLabel}>{option.label}</span>
+                <span className={styles.optionLabel}>
+                  <IssueLinkedText text={option.label} />
+                </span>
                 {option.description && (
                   <span className={styles.optionDesc}>
-                    {option.description}
+                    <IssueLinkedText text={option.description} />
                   </span>
                 )}
               </div>
@@ -77,7 +84,9 @@ function QuestionDisplay({
             </span>
             <div className={styles.optionContent}>
               <span className={styles.optionLabel}>Other</span>
-              <span className={styles.optionDesc}>{answer}</span>
+              <span className={styles.optionDesc}>
+                <IssueLinkedText text={answer} />
+              </span>
             </div>
           </li>
         ))}

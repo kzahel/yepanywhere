@@ -17,7 +17,7 @@ import type {
   IssueReadSegment,
   IssueTextBatch,
 } from "./issue-text-types.js";
-import { normalizeIssueEntries } from "./normalization.js";
+import { normalizeIssueEntries, normalizeIssueText } from "./normalization.js";
 import { readAppendSourceBatch } from "./transcript-append-source.js";
 
 function decodeClaude(value: unknown): ClaudeSessionEntry {
@@ -97,7 +97,12 @@ export async function readIssueTextBatch(
     }
     kept.push(entries.length);
   }
-  const messages = normalizeIssueEntries(provider, entries, codexUserEvents);
+  const { messages, questions } = normalizeIssueText(
+    provider,
+    entries,
+    codexUserEvents,
+    options.questions,
+  );
   const anchors = new Map<number, string | undefined>();
   const diagnostics = batch.diagnostics.map((diagnostic) => {
     const path = segments[diagnostic.segment]?.path ?? "";
@@ -122,6 +127,7 @@ export async function readIssueTextBatch(
   });
   return {
     messages,
+    ...(questions.length ? { questions } : {}),
     cursor: JSON.stringify([
       batch.cursor,
       messages.at(-1)?.id ?? lastMessageId ?? null,

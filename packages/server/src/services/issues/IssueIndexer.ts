@@ -8,6 +8,7 @@ import type {
 import type { VisibleMessageText } from "../../sessions/message-text.js";
 import type { Message } from "../../supervisor/types.js";
 import { visibleMessageTextWithSourceId } from "../../sessions/normalization.js";
+import { toolQuestionTexts } from "../../sessions/tool-question-text.js";
 import type {
   AdmittedJob,
   IssueStore,
@@ -357,15 +358,19 @@ export class IssueIndexer {
         partial = true;
         break;
       }
-      const text = visibleMessageTextWithSourceId(message);
-      if (!text) continue;
-      const size = text.text.length * 2 + 512;
-      if (bytes + size + this.viewBytes > 8 * 1024 * 1024) {
-        partial = true;
-        continue;
+      for (const text of [
+        visibleMessageTextWithSourceId(message),
+        ...toolQuestionTexts(message),
+      ]) {
+        if (!text) continue;
+        const size = text.text.length * 2 + 512;
+        if (bytes + size + this.viewBytes > 8 * 1024 * 1024) {
+          partial = true;
+          continue;
+        }
+        selected.push(text);
+        bytes += size;
       }
-      selected.push(text);
-      bytes += size;
     }
     this.viewBytes += bytes;
     const task = (async () => {
@@ -431,7 +436,11 @@ export class IssueIndexer {
     }
     this.store.markJob(row.sessionId, "indexing");
     try {
-      const batch = await this.deps.read(row, { cursor: job.cursor, signal });
+      const batch = await this.deps.read(row, {
+        cursor: job.cursor,
+        signal,
+        questions: true,
+      });
       if (signal.aborted) return "fenced";
       if (!batch) {
         this.store.markJob(
@@ -447,7 +456,7 @@ export class IssueIndexer {
           this.deps.projectForSession?.(row.sessionId) ?? row.projectId,
         sourceVersion: job.sourceVersion,
       };
-      for (const message of batch.messages) {
+      for (const message of [...batch.messages, ...(batch.questions ?? [])]) {
         if (signal.aborted) return "fenced";
         await this.captureChunked(source, message, signal);
         if (signal.aborted) return "fenced";

@@ -23,9 +23,10 @@ async function fixture(text: string) {
   await writeFile(path, text);
   return {
     path,
-    read: (cursor?: string) =>
+    read: (cursor?: string, questions?: boolean) =>
       readIssueTextBatch("claude", [{ path }], {
         cursor,
+        questions,
         signal: new AbortController().signal,
         maxRecords: 4,
       }),
@@ -106,4 +107,96 @@ it("keeps Codex context rows out of search when they are appended later", async 
       record("event_msg", { type: "token_count" }),
   );
   expect((await read(first.cursor)).messages).toEqual([]);
+});
+
+it("returns a question tool's text apart from the searchable messages", async () => {
+  const assistant = (uuid: string, content: unknown[]) =>
+    JSON.stringify({
+      type: "assistant",
+      uuid,
+      timestamp: "2026-12-30T12:00:00Z",
+      message: { role: "assistant", content },
+    });
+  const { read } = await fixture(
+    `${assistant("ask", [
+      { type: "text", text: "One decision." },
+      {
+        type: "tool_use",
+        id: "t1",
+        name: "AskUserQuestion",
+        input: {
+          questions: [
+            {
+              header: "ABC-1",
+              question: "Close ABC-2?",
+              options: [
+                { label: "Fold into ABC-3", description: "ABC-4 waits" },
+                { label: "No", preview: "ABC-5 sample output" },
+              ],
+            },
+          ],
+        },
+      },
+    ])}\n${assistant("bash", [
+      {
+        type: "tool_use",
+        id: "t2",
+        name: "Bash",
+        input: { command: "echo ABC-9" },
+      },
+    ])}\n`,
+  );
+  expect((await read()).questions).toBeUndefined();
+  const batch = await read(undefined, true);
+  expect(batch.messages.map(({ text }) => text)).toEqual(["One decision."]);
+  expect(batch.questions?.map(({ id, text }) => [id, text])).toEqual([
+    ["ask", "ABC-1"],
+    ["ask", "Close ABC-2?"],
+    ["ask", "Fold into ABC-3"],
+    ["ask", "ABC-4 waits"],
+    ["ask", "No"],
+  ]);
+});
+
+it("returns Codex question text its saved transcript carries", async () => {
+  const record = (type: string, payload: unknown) =>
+    `${JSON.stringify({ timestamp: "2026-12-30T00:00:00.000Z", type, payload })}\n`;
+  const { path } = await fixture(
+    record("response_item", {
+      type: "function_call",
+      name: "request_user_input",
+      call_id: "call-1",
+      arguments: JSON.stringify({
+        questions: [
+          { id: "q", header: "Scope", question: "Do ABC-1?", options: null },
+        ],
+      }),
+    }) +
+      record("event_msg", {
+        type: "item_completed",
+        thread_id: "thread",
+        turn_id: "turn",
+        item: {
+          type: "AgentMessage",
+          id: "async-1",
+          delivery: "async",
+          content: [{ type: "Text", text: "Next is ABC-2?" }],
+          questions: [
+            { title: "Next is ABC-2?", options: ["Do ABC-3", "ABC"] },
+          ],
+        },
+      }),
+  );
+  const batch = await readIssueTextBatch("codex", [{ path }], {
+    signal: new AbortController().signal,
+    questions: true,
+  });
+  expect(batch.messages.map(({ text }) => text)).toEqual(["Next is ABC-2?"]);
+  expect(batch.questions?.map(({ text }) => text)).toEqual([
+    "Scope",
+    "Do ABC-1?",
+    "Do ABC-3",
+    // Part of ABC-2 in the prose, but not said there itself.
+    "ABC",
+  ]);
 });

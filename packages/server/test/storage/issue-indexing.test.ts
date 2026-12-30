@@ -268,6 +268,42 @@ it("automatic viewed windows need no registered issues and disable fences delaye
   ]);
   await indexer.settled();
   expect(store.list()[0]?.key).toBe("ABC-123");
+  const asked = {
+    type: "assistant",
+    uuid: "ask",
+    message: {
+      content: [
+        { type: "text", text: "ASK-1" },
+        {
+          type: "tool_use",
+          id: "t",
+          name: "AskUserQuestion",
+          input: {
+            questions: [
+              {
+                question: "ASK-1",
+                options: [{ label: "~~~" }, { label: "ASK-2" }],
+              },
+            ],
+          },
+        },
+      ],
+    },
+  };
+  // The same key at the same offset in prose and question is two mentions,
+  // and viewing the window again adds none.
+  for (let view = 0; view < 2; view++) {
+    indexer.observe({ sessionId: "asked", projectId: "p" }, [asked]);
+    await indexer.settled();
+  }
+  expect(
+    storedRows(
+      service.getDatabase(),
+      "SELECT message_id FROM session_issue_evidence WHERE ref_key='ASK-1'",
+    ),
+  ).toEqual([{ message_id: "ask" }, { message_id: "ask" }]);
+  // A fence in one option does not hide the next.
+  expect(store.list("ASK-2")).toHaveLength(1);
   indexer.observe({ sessionId: "two", projectId: "p" }, [
     { type: "user", uuid: "m", message: { content: "SECRET-123" } },
   ]);

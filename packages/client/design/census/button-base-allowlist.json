@@ -83,6 +83,10 @@
     "count": 1,
     "reason": "Collapsed rich code preview opens the complete write result; retain the code-card surface."
   },
+  "components/ui/LinkableCard.tsx": {
+    "count": 1,
+    "reason": "Invisible button stretched over a card whose text holds links, which HTML forbids inside a button; the card frame draws the look."
+  },
   "extension/sidepanel/SiteAccess.tsx": {
     "count": 1,
     "reason": "Extension site-access disclosure includes origin, permission state and instructions; rich settings row."

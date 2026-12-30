@@ -13,10 +13,14 @@ export interface IssueReadOptions {
   cursor?: string;
   signal: AbortSignal;
   maxRecords?: number;
+  /** Also return `questions`, which only issue capture reads. */
+  questions?: boolean;
 }
 
 export interface IssueTextBatch {
   messages: VisibleMessageText[];
+  /** Questions put to the user through a tool; see `toolQuestionTexts`. */
+  questions?: VisibleMessageText[];
   cursor: string;
   done: boolean;
   partial: boolean;

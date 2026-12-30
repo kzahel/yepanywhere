@@ -32,6 +32,27 @@ its bounded discovery rechecks update already displayed mentions without reload,
 including on phones where the header control is in the session menu. The same
 latest-reference page (up to 100 items) supplies both surfaces.
 
+Questions the agent asks are linked the same way: `[YA-ASK]` and Codex async
+question cards, the blocking question panel, and answered questions in the
+transcript, in the question, header, option labels and descriptions. A link in
+an option opens the issue and neither chooses nor sends the option; clicking
+elsewhere on the option does. The link is a separate tab stop after its
+option, and Enter on it opens it instead of submitting. In the blocking panel,
+Tab moves focus while the current question shows links or when no question
+lies that way, and otherwise changes the question. A header is a tab there, so
+an issue only it names is linked above the question. An option's code preview
+stays as written.
+
+Question text is also captured, so an issue named only there gets its link.
+`[YA-ASK]` blocks are ordinary assistant text; the question tool's headers,
+questions, labels and descriptions, and any async question part missing from
+its message's text, are captured beside it. Content search does not read them.
+Transcripts indexed before this rule are read for questions only when viewed
+again.
+A live question that is the first to name an issue waits for the next capture
+like any live text; see the
+[gap](../gaps/live-session-text-not-captured-for-issues.md).
+
 Slack message links are also references. Each names its thread, so the
 thread's root link, any reply's link (which carries `thread_ts`) and a pasted
 `<seconds>.<micros>` thread timestamp all find the same item and the sessions
@@ -222,7 +243,8 @@ learned aliases and reconciles bare-key evidence without rescanning transcripts
 or changing explicit associations. Self-hosted Jira context paths remain
 distinct. Query strings, fragments and URL credentials never enter a mapping.
 Tool-call commands/arguments, tool output,
-reasoning, and setup remain excluded. Command-only tool evidence is deferred.
+reasoning, and setup remain excluded, apart from the
+[questions a tool puts to the user](#user-contract). Command-only tool evidence is deferred.
 
 Mappings persist in `jira_project_sites`, independently of the originating
 session or issue. Settings lists the learned prefix/site pairs. One known site

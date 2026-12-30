@@ -1,0 +1,19 @@
+/* The text size ButtonBase gives a card that is a button. */
+:where(.frame) {
+  font-size: var(--font-size-base);
+}
+.frame {
+  position: relative;
+  isolation: isolate;
+}
+/* Covers the frame's 1px border too, so the whole card is the target. */
+.action {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+}
+.frame a,
+.frame [data-card-raised] {
+  position: relative;
+  z-index: 1;
+}

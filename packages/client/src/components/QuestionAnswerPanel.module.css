@@ -94,6 +94,9 @@
   background: var(--bg-code);
   border: 1px solid var(--border-input);
   border-radius: var(--radius-md);
+  /* Drawn on a div and, for Other, a button; both use the button's text. */
+  font-size: var(--font-size-base);
+  line-height: normal;
   text-align: left;
   cursor: pointer;
   transition: all 0.15s;
@@ -170,7 +173,7 @@
   white-space: pre;
   overflow: auto;
   max-height: 14rem;
-  /* Selectable/copyable even though it lives inside the option button. */
+  /* Raised above the option's button, so it can be selected and copied. */
   cursor: text;
   user-select: text;
 }

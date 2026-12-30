@@ -59,7 +59,9 @@ interface AsyncQuestionsState {
   quote(question: AsyncQuestion): void;
 }
 
-const AsyncQuestionsContext = createContext<AsyncQuestionsState | null>(null);
+export const AsyncQuestionsContext = createContext<AsyncQuestionsState | null>(
+  null,
+);
 export const useAsyncQuestions = () => useContext(AsyncQuestionsContext);
 
 export function AsyncQuestionsProvider({

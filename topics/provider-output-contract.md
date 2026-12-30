@@ -214,7 +214,8 @@ Each supplied option is a clickable, wrapping bullet row with a filled,
 bordered button treatment and hover feedback matching the blocking interview
 panel. Async options send immediately; they are not multi-select checkboxes.
 A deliberate click
-sends that exact option; no suggested selection submits itself. Selecting a
+sends that exact option, except on an
+[issue link](issue-session-associations.md#user-contract) or URL in it, which opens; no suggested selection submits itself. Selecting a
 question from its menu reveals the original transcript context, highlights
 the question, opens a separate inline free-form composer, and focuses it once.
 Focus remains free to leave. Stream updates and transcript virtualization

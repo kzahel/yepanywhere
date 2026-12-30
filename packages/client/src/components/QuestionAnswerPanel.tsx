@@ -1,17 +1,22 @@
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
+  useContext,
   useEffect,
+  useId,
   useRef,
   useState,
 } from "react";
 import { useQuestionOtherDrafts } from "../hooks/useDrafts";
 import { useI18n } from "../i18n";
+import type { IssueMentionLinks } from "../lib/issueMentionLinks";
 import type { InputRequest, UserQuestionAnswers } from "../types";
 import type { AskUserQuestionInput, Question } from "./renderers/tools/types";
 import styles from "./QuestionAnswerPanel.module.css";
+import { IssueLinkedText, IssueMentionLinksContext } from "./IssueMentionText";
 import { Button } from "./ui/Button";
 import { TextInput } from "./ui/Field";
+import { LinkableCard } from "./ui/LinkableCard";
 import { Tabs } from "./ui/Tabs";
 
 const OTHER_ANSWER = "__other__";
@@ -19,6 +24,10 @@ const OTHER_ANSWER = "__other__";
 function cx(...classNames: (string | false | undefined)[]): string {
   return classNames.filter(Boolean).join(" ");
 }
+function issueMentions(text: string, links: IssueMentionLinks): string[] {
+  return [...text.matchAll(links.pattern)].map(([key]) => key);
+}
+
 type SelectedAnswers = Record<string, string[]>;
 
 function getSelections(
@@ -72,6 +81,9 @@ export function QuestionAnswerPanel({
   const [submitting, setSubmitting] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
 
+  const optionId = useId();
+  const contentRef = useRef<HTMLDivElement>(null);
+  const issueLinks = useContext(IssueMentionLinksContext);
   const otherInputRef = useRef<HTMLInputElement>(null);
 
   const currentQuestion = questions[currentTab];
@@ -223,8 +235,9 @@ export function QuestionAnswerPanel({
         return;
       }
 
-      // Enter behavior depends on context
-      if (e.key === "Enter" && !e.shiftKey) {
+      // Enter behavior depends on context; on a link it opens the link.
+      const onLink = e.target instanceof Element && e.target.closest("a");
+      if (e.key === "Enter" && !e.shiftKey && !onLink) {
         // If "other" is selected and has text, or a regular option is selected
         if (currentQuestionAnswered) {
           e.preventDefault();
@@ -236,14 +249,18 @@ export function QuestionAnswerPanel({
         }
       }
 
-      // Tab/Shift+Tab to navigate between question tabs (when not in input)
-      if (e.key === "Tab" && !isOtherSelected) {
+      // Tab/Shift+Tab to navigate between question tabs (when not in input).
+      // It moves focus as usual when no question lies that way, or when this
+      // one shows links, which the keyboard could not reach otherwise.
+      const nextTab = currentTab + (e.shiftKey ? -1 : 1);
+      if (
+        e.key === "Tab" &&
+        !isOtherSelected &&
+        questions[nextTab] &&
+        !contentRef.current?.querySelector("a[href]")
+      ) {
         e.preventDefault();
-        if (e.shiftKey) {
-          setCurrentTab((prev) => Math.max(0, prev - 1));
-        } else {
-          setCurrentTab((prev) => Math.min(questions.length - 1, prev + 1));
-        }
+        setCurrentTab(nextTab);
       }
     },
     [
@@ -252,12 +269,23 @@ export function QuestionAnswerPanel({
       isLastQuestion,
       allAnswered,
       isOtherSelected,
-      questions.length,
+      currentTab,
+      questions,
       handleDeny,
       handleSubmit,
       advanceToNext,
     ],
   );
+
+  // A tab is a button and a lone question has no tab, so an issue only the
+  // header names gets its link above the question.
+  const headerAddsMention =
+    issueLinks !== null &&
+    !!currentQuestion?.header &&
+    issueMentions(currentQuestion.header, issueLinks).some(
+      (key) =>
+        !issueMentions(currentQuestion.question, issueLinks).includes(key),
+    );
 
   if (!questions.length) {
     return (
@@ -329,31 +357,33 @@ export function QuestionAnswerPanel({
 
           {/* Current question */}
           {currentQuestion && (
-            <div className={styles.content}>
-              <div className={styles.text}>{currentQuestion.question}</div>
+            <div className={styles.content} ref={contentRef}>
+              {headerAddsMention && (
+                <div className={styles.text}>
+                  <IssueLinkedText text={currentQuestion.header} />
+                </div>
+              )}
+              <div className={styles.text}>
+                <IssueLinkedText text={currentQuestion.question} />
+              </div>
 
               <div className={styles.optionsList}>
-                {currentQuestion.options.map((option) => {
+                {currentQuestion.options.map((option, index) => {
                   const isSelected = currentSelections.includes(option.label);
                   return (
-                    <button
+                    <LinkableCard
                       key={option.label}
-                      type="button"
                       className={cx(
                         styles.option,
                         isSelected && styles.selected,
                         isSelected && !!option.preview && styles.hasPreview,
                       )}
+                      aria-label={option.label}
+                      aria-describedby={
+                        option.description ? `${optionId}-${index}` : undefined
+                      }
                       aria-pressed={isSelected}
-                      onClick={(event) => {
-                        if (
-                          event.target instanceof HTMLElement &&
-                          event.target.closest("[data-option-preview]")
-                        ) {
-                          return;
-                        }
-                        handleSelectOption(option.label);
-                      }}
+                      onClick={() => handleSelectOption(option.label)}
                     >
                       <span className={styles.optionRadio}>
                         {currentQuestion.multiSelect
@@ -366,24 +396,24 @@ export function QuestionAnswerPanel({
                       </span>
                       <div className={styles.optionText}>
                         <span className={styles.optionLabel}>
-                          {option.label}
+                          <IssueLinkedText text={option.label} />
                         </span>
                         {option.description && (
-                          <span className={styles.optionDesc}>
-                            {option.description}
+                          <span
+                            id={`${optionId}-${index}`}
+                            className={styles.optionDesc}
+                          >
+                            <IssueLinkedText text={option.description} />
                           </span>
                         )}
                       </div>
                       {/* Preview is revealed for the focused (selected) option. */}
                       {isSelected && option.preview && (
-                        <div
-                          className={styles.optionPreview}
-                          data-option-preview
-                        >
+                        <div className={styles.optionPreview} data-card-raised>
                           {option.preview}
                         </div>
                       )}
-                    </button>
+                    </LinkableCard>
                   );
                 })}
 

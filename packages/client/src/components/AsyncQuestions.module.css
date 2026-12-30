@@ -119,9 +119,6 @@
   text-align: start;
   overflow-wrap: anywhere;
 }
-.option:disabled {
-  cursor: default;
-}
 .replyForm {
   margin-block-start: 8px;
 }

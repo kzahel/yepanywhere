@@ -181,7 +181,7 @@
       "reason": "Completion listbox options driven by the composer's text field: plan 182's composer control swaps."
     },
     "components/QuestionAnswerPanel.tsx": {
-      "count": 2,
+      "count": 1,
       "reason": "The answer list, single- or multi-select with previews and an Other field inside: its own pattern, not a SegmentedControl."
     },
     "components/SpeechControlMenu.tsx": {

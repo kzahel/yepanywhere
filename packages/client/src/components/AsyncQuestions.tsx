@@ -1,5 +1,12 @@
-import { SelectableCard } from "./ui/SelectableCard";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { LinkableSelectableCard } from "./ui/SelectableCard";
+import {
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ProjectPathLinkTarget } from "@yep-anywhere/shared";
 import { proseWithoutYaAsks } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import { usePublicShareContext } from "../contexts/PublicShareContext";
@@ -10,7 +17,9 @@ import { useAsyncQuestions } from "../contexts/AsyncQuestionsContext";
 import { isQuestionAnswered } from "../lib/asyncQuestionRecords";
 import { useI18n } from "../i18n";
 import type { AsyncQuestion } from "../lib/asyncQuestions";
+import { annotateIssueMentionsHtml } from "../lib/issueMentionLinks";
 import styles from "./AsyncQuestions.module.css";
+import { IssueLinkedText, IssueMentionLinksContext } from "./IssueMentionText";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
@@ -30,6 +39,7 @@ function InlineQuestion({
   const { projectPaths } = useProjectPathLinkSettings();
   const publicShare = usePublicShareContext();
   const basePath = useRemoteBasePath();
+  const issueLinks = useContext(IssueMentionLinksContext);
   const root = useRef<HTMLDivElement>(null);
   const [error, setError] = useState(false);
   const record = state.records[question.id];
@@ -39,19 +49,22 @@ function InlineQuestion({
   const update = state.update;
   const titleHtml = useMemo(
     () =>
-      renderFixedFontRichContent(question.title, {
-        diffAware: false,
-        linkifyUrls: true,
-        projectId:
-          sessionMetadata?.files.projectId ??
-          publicShare?.projectId ??
-          undefined,
-        projectPath: sessionMetadata?.files.projectPath ?? undefined,
-        basePath,
-        publicShare,
-        projectPathLinks:
-          projectPaths || publicShare ? projectPathLinks : undefined,
-      }).html,
+      annotateIssueMentionsHtml(
+        renderFixedFontRichContent(question.title, {
+          diffAware: false,
+          linkifyUrls: true,
+          projectId:
+            sessionMetadata?.files.projectId ??
+            publicShare?.projectId ??
+            undefined,
+          projectPath: sessionMetadata?.files.projectPath ?? undefined,
+          basePath,
+          publicShare,
+          projectPathLinks:
+            projectPaths || publicShare ? projectPathLinks : undefined,
+        }).html,
+        issueLinks,
+      ),
     [
       question.title,
       sessionMetadata?.files.projectId,
@@ -60,6 +73,7 @@ function InlineQuestion({
       publicShare,
       projectPathLinks,
       projectPaths,
+      issueLinks,
     ],
   );
   useEffect(() => {
@@ -129,14 +143,17 @@ function InlineQuestion({
           <ul className={styles.options}>
             {question.options.map((option, index) => (
               <li key={`${index}:${option}`}>
-                <SelectableCard
+                <LinkableSelectableCard
                   className={styles.option}
+                  aria-label={option}
                   disabled={busy || answered}
                   onClick={() => void send(option)}
                 >
                   <span aria-hidden="true">•</span>
-                  <span>{option}</span>
-                </SelectableCard>
+                  <span>
+                    <IssueLinkedText text={option} />
+                  </span>
+                </LinkableSelectableCard>
               </li>
             ))}
           </ul>

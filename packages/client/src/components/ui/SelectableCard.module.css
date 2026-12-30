@@ -16,7 +16,7 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .card:hover:not(:disabled) {
+  .card:hover:not(:disabled, .disabled) {
     background: var(--bg-hover);
     border-color: var(--text-muted);
   }
@@ -37,7 +37,8 @@
   min-height: 36px;
   padding: var(--space-2);
 }
-.card:disabled {
+.card:disabled,
+.card.disabled {
   color: var(--text-muted);
   cursor: not-allowed;
 }

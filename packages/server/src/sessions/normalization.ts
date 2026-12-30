@@ -9,6 +9,7 @@ import { collectVisibleClaudeEntries } from "./claude-messages.js";
 import { convertCodexEntries } from "./codex-entry-normalization.js";
 import { getCodexMessageSourceId } from "./codex-message-identity.js";
 import { type VisibleMessageText, visibleMessageText } from "./message-text.js";
+import { toolQuestionTexts } from "./tool-question-text.js";
 import { convertOpenCodeEntries } from "./opencode-entry-normalization.js";
 import { stampTurnIndexes } from "./turn-index.js";
 import type { LoadedSession } from "./types.js";
@@ -145,10 +146,19 @@ export function detachSessionMessageProjection(messages: Message[]): Message[] {
 export function normalizeIssueEntries(
   provider: "claude" | "codex",
   entries: Array<ClaudeSessionEntry | CodexSessionEntry>,
-  /** The Codex session had user-message events, also before these entries. */
   codexUserEvents = false,
 ): VisibleMessageText[] {
-  const messages =
+  return normalizeIssueText(provider, entries, codexUserEvents).messages;
+}
+
+export function normalizeIssueText(
+  provider: "claude" | "codex",
+  entries: Array<ClaudeSessionEntry | CodexSessionEntry>,
+  /** The Codex session had user-message events, also before these entries. */
+  codexUserEvents = false,
+  withQuestions = false,
+): { messages: VisibleMessageText[]; questions: VisibleMessageText[] } {
+  const normalized =
     provider === "claude"
       ? (entries as ClaudeSessionEntry[]).map((entry, index) =>
           convertClaudeMessage(entry, index, new Set()),
@@ -158,10 +168,14 @@ export function normalizeIssueEntries(
           "issue-index",
           codexUserEvents,
         );
-  return messages.flatMap((message) => {
+  const messages: VisibleMessageText[] = [];
+  const questions: VisibleMessageText[] = [];
+  for (const message of normalized) {
     const text = visibleMessageTextWithSourceId(message);
-    return text ? [text] : [];
-  });
+    if (text) messages.push(text);
+    if (withQuestions) questions.push(...toolQuestionTexts(message));
+  }
+  return { messages, questions };
 }
 
 /** The normalized message's visible text, carrying the source id the normalizer
