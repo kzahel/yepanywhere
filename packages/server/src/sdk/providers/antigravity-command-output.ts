@@ -10,8 +10,14 @@ const TRANSCRIPT_TAIL_BYTES = 1024 * 1024;
 /** A record missing this often will not appear; stop reading for it. */
 const LOCATE_ATTEMPTS = 3;
 
-/** `agy` logs whole seconds, and logs a command before announcing it. */
-const START_SLACK_MS = 5_000;
+/** `agy` logs whole seconds; allow brief clock/rounding slack before ACP start. */
+const START_SLACK_MS = 2_000;
+
+/** `WaitMsBeforeAsync` is at most 10 s; a background record lands soon after. */
+const BACKGROUND_WINDOW_MS = 20_000;
+
+/** Bound remembered retired log paths per session. */
+const MAX_RETIRED_LOGS = 512;
 
 /** Greedy, because a command line may itself contain the closing words. */
 const TASK_STARTED =
@@ -43,6 +49,7 @@ interface TaskLog {
 export class AntigravityCommandOutput {
   private readonly logs = new Map<RunningCommand, TaskLog>();
   private readonly attempts = new Map<RunningCommand, number>();
+  private readonly retired = new Set<string>();
   private readonly root: string;
 
   constructor(
@@ -68,9 +75,17 @@ export class AntigravityCommandOutput {
     nowMs: number,
   ): Promise<Map<RunningCommand, Date>> {
     const current = new Set(running);
-    for (const known of [this.logs, this.attempts])
-      for (const command of known.keys())
-        if (!current.has(command)) known.delete(command);
+    for (const [command, log] of this.logs) {
+      if (current.has(command)) continue;
+      this.retired.add(log.path);
+      if (this.retired.size > MAX_RETIRED_LOGS) {
+        const oldest = this.retired.values().next().value;
+        if (oldest !== undefined) this.retired.delete(oldest);
+      }
+      this.logs.delete(command);
+    }
+    for (const command of this.attempts.keys())
+      if (!current.has(command)) this.attempts.delete(command);
     await this.locate(running, nowMs);
     const outputs = new Map<RunningCommand, Date>();
     for (const [command, log] of this.logs) {
@@ -106,7 +121,10 @@ export class AntigravityCommandOutput {
         (this.attempts.get(command) ?? 0) < LOCATE_ATTEMPTS,
     );
     if (!due.length) return;
-    const claimed = new Set([...this.logs.values()].map(({ path }) => path));
+    const claimed = new Set([
+      ...this.retired,
+      ...[...this.logs.values()].map(({ path }) => path),
+    ]);
     const tasks = (await this.readRunningTasks()).filter(
       ({ path }) => !claimed.has(path),
     );
@@ -118,7 +136,8 @@ export class AntigravityCommandOutput {
       const [task, ...others] = tasks.filter(
         ({ commandLine, createdAtMs }) =>
           commandLine === command.commandLine &&
-          createdAtMs >= command.startedAtMs - START_SLACK_MS,
+          createdAtMs >= command.startedAtMs - START_SLACK_MS &&
+          createdAtMs <= command.startedAtMs + BACKGROUND_WINDOW_MS,
       );
       if (task && !others.length && claimants.length === 1)
         this.logs.set(command, { path: task.path });

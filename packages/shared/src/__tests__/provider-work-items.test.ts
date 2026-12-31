@@ -37,6 +37,7 @@ it("accepts only a full ISO time as progress", () => {
     "2026-12-31",
     "2026-12-31T12:00:00",
     "2026-99-31T12:00:00Z",
+    `2026-12-31T12:00:00.${"0".repeat(600)}Z`,
     1_798_700_000_000,
   ];
   const items = normalizeProviderWorkItems(
@@ -49,6 +50,6 @@ it("accepts only a full ISO time as progress", () => {
   );
   expect(items?.map((item) => item.lastProgressAt)).toEqual([
     ...times.slice(0, 2),
-    ...Array(5).fill(undefined),
+    ...Array(6).fill(undefined),
   ]);
 });

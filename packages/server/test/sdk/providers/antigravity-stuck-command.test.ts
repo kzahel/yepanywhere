@@ -270,6 +270,39 @@ describe("Antigravity command output", () => {
     ]);
   });
 
+  it("never re-claims a retired log or claims a much later run's log", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now });
+    try {
+      start(background, "first", { CommandLine: "make" });
+    } finally {
+      vi.useRealTimers();
+    }
+    const firstAt = new Date(now);
+    await backgrounded(2, "make", firstAt);
+    await sweep(now + MINUTE);
+    expect(waits().map((item) => item.lastProgressAt)).toEqual([
+      firstAt.toISOString(),
+    ]);
+
+    // First run finishes without an end record in the transcript yet; rerun
+    // starts within the slack window before its own log exists.
+    finish("first");
+    vi.useFakeTimers({ toFake: ["Date"], now: now + 1_000 });
+    try {
+      start(background, "second", { CommandLine: "make" });
+    } finally {
+      vi.useRealTimers();
+    }
+    await sweep(now + 2 * MINUTE);
+    expect(waits().map((item) => item.lastProgressAt)).toEqual([undefined]);
+
+    // A much later log (e.g. from a newer run) must not attach to an older
+    // command outside the backgrounding window.
+    await backgrounded(9, "make", new Date(now + 90_000));
+    await sweep(now + 3 * MINUTE);
+    expect(waits().map((item) => item.lastProgressAt)).toEqual([undefined]);
+  });
+
   it("matches a command that contains the record's closing words", async () => {
     const command = "cat <<E\nTask logs are available at: here\nE\nsleep 600";
     start(background, "quoting", { CommandLine: command });

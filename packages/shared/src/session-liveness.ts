@@ -132,11 +132,12 @@ function boundedText(value: unknown): string | undefined {
 }
 
 const ISO_TIMESTAMP =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /** `Date.parse` alone also accepts strings such as "12". */
 function isoTimestamp(value: unknown): string | undefined {
   return typeof value === "string" &&
+    value.length <= 64 &&
     ISO_TIMESTAMP.test(value) &&
     Number.isFinite(Date.parse(value))
     ? value
