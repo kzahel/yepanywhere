@@ -2104,6 +2104,14 @@ test("wait commands use the calling session and send the API's fields", async (t
       ["GET", "s1/waits?status=all&limit=50"],
     ],
     [
+      ["wait", "add", "--label", "Eval", "--keep-alive"],
+      [
+        "POST",
+        "own/waits",
+        { source: "custom", label: "Eval", keepAlive: true },
+      ],
+    ],
+    [
       ["wait", "update", "job/1", "--eta", at],
       ["POST", "own/waits/job%2F1/update", { expectedAt: at }],
     ],

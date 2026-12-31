@@ -191,6 +191,7 @@ export function createLocalAgentApi(
     sources: coreSources,
     eventBus: options.eventBus,
     lifetime: sessionReadLifetime.signal,
+    supervisor,
   });
   const scheduleRuntime = startScheduleRuntime({
     database: discoverySqlite.getDatabase(),

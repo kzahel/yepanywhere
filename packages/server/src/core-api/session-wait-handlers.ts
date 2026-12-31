@@ -83,6 +83,7 @@ const summarize = (wait: SessionWait): SessionWaitSummary => ({
   expectedAt: wait.expectedAt,
   expiresAt: wait.expiresAt,
   overdue: wait.overdue,
+  keepAlive: wait.keepAlive,
 });
 
 /** v0 session waits over the durable store. */

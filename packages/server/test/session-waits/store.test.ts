@@ -387,3 +387,38 @@ it("revises on every pending edit, also within one millisecond", () => {
   store.put("other", job);
   expect(seen).toContain(store.pendingRevision("s"));
 });
+
+it("keeps a session alive only while a wait that asks to is pending", () => {
+  const dead = Object.assign(new Error("gone"), { code: "ESRCH" });
+  let running = true;
+  const store = open({
+    probe: () => {
+      if (!running) throw dead;
+    },
+  });
+  store.put("s", { ...job, waitId: "plain" });
+  expect(store.keepsAlive("s")).toBe(false);
+
+  const held = store.update("s", "plain", { keepAlive: true });
+  expect(held.keepAlive).toBe(true);
+  // An update that leaves it out keeps it; false releases it.
+  store.update("s", "plain", { summary: "Still held" });
+  expect(store.keepsAlive("s")).toBe(true);
+  expect(store.keepsAlive("other")).toBe(false);
+  store.update("s", "plain", { keepAlive: false });
+  expect(store.keepsAlive("s")).toBe(false);
+
+  store.put("s", { ...job, waitId: "timed", keepAlive: true });
+  now += day;
+  expect(store.keepsAlive("s")).toBe(false);
+
+  store.put("s", {
+    ...job,
+    waitId: "process",
+    keepAlive: true,
+    liveness: { kind: "pid", pid: 42 },
+  });
+  expect(store.keepsAlive("s")).toBe(true);
+  running = false;
+  expect(store.keepsAlive("s")).toBe(false);
+});

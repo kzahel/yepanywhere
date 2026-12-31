@@ -1182,7 +1182,7 @@ const VALUE_FLAGS = new Set(
 const BOOL_FLAGS = new Set(
   `json pretty text acli-quiet help raw all
   boot-none stop-on-idle detach compact new-task follow no-block-exit
-  allow approve deny clear direct related`.split(/\s+/),
+  allow approve deny clear direct related keep-alive`.split(/\s+/),
 );
 
 const REPEATABLE_FLAGS = new Set([
@@ -1475,13 +1475,17 @@ A wait is a visible note: it starts and wakes nothing. The work wakes the sessio
   add --label <text> [--wait-id <id>] [--source <name>] [--summary <text>]
     [--eta <when>] [--expires <when>] [--resource <tag>]... [--log <path>]
     [--state <path>] [--inspect <label:log|json|file|url:path>]...
-    [--unit <name>] [--pid <n>]
+    [--unit <name>] [--pid <n>] [--keep-alive]
   list [--status pending|resolved|all] [--all] [--limit <n>] [--cursor <c>]
   update <waitId> [--summary <text>] [--eta <when>] [--expires <when>] [--resource <tag>]...
+    [--keep-alive]
   resolve <waitId> [--status completed|failed|cancelled] [--outcome <text>]
+--keep-alive stops YA from closing the idle session until the wait settles or expires
+(24 h by default, 30 days at most). Use it when a schedule or a job must reach a live session.
 <when> is a duration from now (90s, 30m, 4h, 2d, 1w) or RFC 3339 with an offset or Z.
 Writes accept ${KEY_HELP}; use RFC 3339 times with it, so a retry is identical.
   $ ya-v0 wait add --label 'g11 eval' --wait-id job:g11 --eta 4h --log run.log
+  $ ya-v0 wait add --label 'weekday schedule' --keep-alive --expires 30d
   $ ya-v0 wait resolve job:g11 --status failed --outcome 'out of memory'`,
   waits: ` [--session <id>] [--status pending|resolved|all] [--all]
 Same as 'ya-v0 wait list'.
@@ -1679,6 +1683,7 @@ function waitTimingFields(flags) {
       ? { expiresAt: parseWhen(flags.expires, "--expires") }
       : {}),
     ...(flags.resource ? { resources: flags.resource } : {}),
+    ...(flags["keep-alive"] ? { keepAlive: true } : {}),
   };
 }
 
@@ -1740,7 +1745,7 @@ function formatWait(wait) {
     wait.waitId,
     `${wait.status}${wait.overdue ? " (overdue)" : ""}`,
     wait.label,
-    `${wait.expectedAt ? `eta=${wait.expectedAt} ` : ""}expires=${wait.expiresAt}`,
+    `${wait.expectedAt ? `eta=${wait.expectedAt} ` : ""}expires=${wait.expiresAt}${wait.keepAlive ? " keep-alive" : ""}`,
   ]
     .map(printable)
     .join("\t");

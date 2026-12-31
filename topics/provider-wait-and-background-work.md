@@ -361,8 +361,9 @@ restarts without appearing in any provider SDK snapshot.
 External waits fill that gap as durable SQLite metadata (`session_waits`)
 attached to the YA session id rather than to a live provider process:
 
-- **No provider retention.** Pending external waits never retain an idle
-  provider process or defer idle reaping; the session may close its provider
+- **No provider retention by default.** A pending external wait does not retain
+  an idle provider process or defer idle reaping unless it was registered with
+  [`keepAlive`](http-api-v0.md#keeping-an-idle-session-alive); the session may close its provider
   process and later wake on a new input (`createInput` with
   `resolvesWaitIds`), clearing the wait atomically.
 - **No background polling.** Expiry (`expiresAt`) and overdue status

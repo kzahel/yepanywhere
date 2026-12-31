@@ -204,6 +204,7 @@ export class Supervisor {
   private tokenUsageRecorder: SessionTokenUsageRecorder;
   private livenessProbeTimer: ReturnType<typeof setInterval>;
   private agentAuthRouter?: AgentAuthRouter;
+  private idleHold?: (sessionId: string) => boolean;
   private sessionMetadataService?: SessionMetadataService;
   private notificationService?: NotificationService;
   private sessionQueuePersistenceService?: SessionQueuePersistenceService;
@@ -1081,12 +1082,20 @@ export class Supervisor {
     }
   }
 
+  /** Who else may keep an idle process, asked whenever one is due to stop. */
+  setIdleHold(idleHold: ((sessionId: string) => boolean) | undefined): void {
+    this.idleHold = idleHold;
+  }
+
   private shouldRetainIdleProcess(sessionId: string): boolean {
     if (this.isAutomationPausedUntilUserTurn(sessionId)) {
       return false;
     }
     const process = this.getProcessForSession(sessionId);
-    return process?.hasPatientDeferredMessages() === true;
+    return (
+      process?.hasPatientDeferredMessages() === true ||
+      this.idleHold?.(sessionId) === true
+    );
   }
 
   getProcessInfoList(): ProcessInfo[] {

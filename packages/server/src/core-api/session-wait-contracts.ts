@@ -86,6 +86,12 @@ const optionalFields = {
     .max(8)
     .optional()
     .describe("What a person may open to look at the work."),
+  keepAlive: z
+    .boolean()
+    .optional()
+    .describe(
+      "true keeps the session's idle provider process from being stopped while this wait is pending, so it can still receive input. It ends when the wait settles or expires. Default false.",
+    ),
 };
 const createShape = {
   waitId: waitIdSchema
@@ -166,6 +172,10 @@ export const waitSummarySchema = z.object({
   expectedAt: time.optional(),
   expiresAt: time,
   overdue: z.boolean().describe("Pending past expectedAt."),
+  keepAlive: z
+    .boolean()
+    .optional()
+    .describe("Present and true while it can keep the idle process running."),
 });
 export type SessionWaitSummary = z.infer<typeof waitSummarySchema>;
 
@@ -264,12 +274,12 @@ export const waitOperationDocumentation: Record<
   },
   createWait: {
     summary: "Register a wait on external work",
-    description: `Record that a session awaits a notification from work outside its provider process, so people and supervisors can see it. POST strict JSON {source,label,waitId?,summary?,expectedAt?,expiresAt?,resources?,liveness?,inspect?}. It starts nothing, wakes nobody and does not keep the provider process running: the work must send its own createInput, naming the wait in resolvesWaitIds. Check capabilities.sessionWaits first. An id that is still pending is updated in place, keeping fields you omit; a settled one returns 409 wait_already_resolved. A session holds 64 pending waits, then 409 wait_limit_reached. ${authority} ${retry}`,
+    description: `Record that a session awaits a notification from work outside its provider process, so people and supervisors can see it. POST strict JSON {source,label,waitId?,summary?,expectedAt?,expiresAt?,resources?,liveness?,inspect?,keepAlive?}. It starts nothing and wakes nobody: the work must send its own createInput, naming the wait in resolvesWaitIds. By default the idle provider process may still be stopped while the wait is pending. A session that must stay able to receive input, such as the target of a schedule, sets keepAlive=true with an expiresAt; to go past 30 days, register a new wait. An older server refuses keepAlive with 400. Check capabilities.sessionWaits first. An id that is still pending is updated in place, keeping fields you omit; a settled one returns 409 wait_already_resolved. A session holds 64 pending waits, then 409 wait_limit_reached. ${authority} ${retry}`,
     example: "/v0/servers/{serverId}/sessions/{sessionId}/waits",
   },
   updateWait: {
     summary: "Change a pending wait",
-    description: `POST strict JSON with at least one of label, summary, expectedAt, expiresAt, resources, liveness or inspect. Each replaces the stored value; omitted fields stay. An unknown id returns 404 wait_not_found and a settled one 409 wait_already_resolved. ${authority} ${retry}`,
+    description: `POST strict JSON with at least one of label, summary, expectedAt, expiresAt, resources, liveness, inspect or keepAlive. Each replaces the stored value; omitted fields stay. An unknown id returns 404 wait_not_found and a settled one 409 wait_already_resolved. ${authority} ${retry}`,
     example:
       "/v0/servers/{serverId}/sessions/{sessionId}/waits/{waitId}/update",
   },

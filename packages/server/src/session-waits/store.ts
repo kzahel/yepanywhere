@@ -40,6 +40,7 @@ type PutSessionWait = Pick<SessionWait, "source" | "label"> &
       | "resources"
       | "liveness"
       | "inspect"
+      | "keepAlive"
     >
   >;
 type UpdateSessionWait = Partial<Omit<PutSessionWait, "waitId">>;
@@ -61,7 +62,8 @@ const COLUMNS = `
   created_at AS createdAt, updated_at AS updatedAt, resolved_at AS resolvedAt,
   expected_at AS expectedAt, expires_at AS expiresAt,
   resolved_by_input_id AS resolvedByInputId, resources_json AS resourcesJson,
-  liveness_json AS livenessJson, inspect_json AS inspectJson`;
+  liveness_json AS livenessJson, inspect_json AS inspectJson,
+  keep_alive AS keepAlive`;
 // Pending first by what is due soonest, then settled from the latest.
 const ORDER = `
   status <> 'pending',
@@ -78,16 +80,16 @@ type WaitRow = {
     | "resourcesJson"
     | "livenessJson"
     | "inspectJson"]: string | null;
-} & Pick<
-  SessionWait,
-  | "waitId"
-  | "source"
-  | "label"
-  | "status"
-  | "createdAt"
-  | "updatedAt"
-  | "expiresAt"
->;
+} & { keepAlive: number } & Pick<
+    SessionWait,
+    | "waitId"
+    | "source"
+    | "label"
+    | "status"
+    | "createdAt"
+    | "updatedAt"
+    | "expiresAt"
+  >;
 
 const toIso = (ms: number) => new Date(ms).toISOString();
 /** Stored times share one spelling, so SQLite can compare them as text. */
@@ -198,6 +200,23 @@ export class SessionWaitStore {
     );
   }
 
+  /**
+   * Whether a pending wait asks to keep the session's idle process. Only a
+   * session that has one pays for expiry and probes, so a hold ends with its
+   * wait's time or its local process even if nothing lists the waits.
+   */
+  keepsAlive(sessionId: string): boolean {
+    const held = () =>
+      this.statement(`
+        SELECT 1 AS held FROM session_waits
+        WHERE session_id = ? AND status = 'pending' AND keep_alive = 1 LIMIT 1
+      `).get<{ held: number }>(sessionId) !== undefined;
+    if (!held()) return false;
+    this.expireDue([sessionId]);
+    this.settleOrphans(sessionId);
+    return held();
+  }
+
   /** Pending counts; a session without waits is absent. */
   pendingCounts(sessionIds: readonly string[]): Map<string, number> {
     if (!sessionIds.length) return new Map();
@@ -232,8 +251,8 @@ export class SessionWaitStore {
         INSERT INTO session_waits (
           session_id, wait_id, source, label, summary, status, created_at,
           updated_at, expected_at, expires_at, resources_json, liveness_json,
-          inspect_json
-        ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)
+          inspect_json, keep_alive
+        ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         sessionId,
         waitId,
@@ -247,6 +266,7 @@ export class SessionWaitStore {
         json(fields.resources),
         json(fields.liveness),
         json(fields.inspect),
+        Number(fields.keepAlive ?? false),
       );
     });
     return this.changed(sessionId, waitId);
@@ -314,7 +334,8 @@ export class SessionWaitStore {
         expires_at = COALESCE(?, expires_at),
         resources_json = COALESCE(?, resources_json),
         liveness_json = COALESCE(?, liveness_json),
-        inspect_json = COALESCE(?, inspect_json), updated_at = ?
+        inspect_json = COALESCE(?, inspect_json),
+        keep_alive = COALESCE(?, keep_alive), updated_at = ?
       WHERE session_id = ? AND wait_id = ?
     `).run(
       fields.source ?? null,
@@ -325,6 +346,7 @@ export class SessionWaitStore {
       json(fields.resources),
       json(fields.liveness),
       json(fields.inspect),
+      fields.keepAlive === undefined ? null : Number(fields.keepAlive),
       toIso(updatedAt),
       sessionId,
       existing.waitId,
@@ -493,6 +515,7 @@ export class SessionWaitStore {
       resources: parsed(resourcesJson),
       liveness: parsed(livenessJson),
       inspect: parsed(inspectJson),
+      keepAlive: row.keepAlive ? true : undefined,
     };
   }
 

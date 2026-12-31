@@ -310,7 +310,9 @@ methods; no caller directly arms or clears the timer.
   process-alive as proof of progress.
 - Viewer-absence reaping applies only to verified-idle, unretained work. Any
   open app tab globally refreshes the grace; active, waiting-input, and
-  explicitly retained processes have no viewer-absence deadline.
+  explicitly retained processes have no viewer-absence deadline. A session opts
+  in with a [`keepAlive` wait](http-api-v0.md#keeping-an-idle-session-alive),
+  which is bounded by its expiry.
 - An idle timeout longer than Node's maximum single-timer delay is armed only in
   bounded chunks and reaps at the original deadline. Live shortening and
   lengthening retain the current idle/no-viewer anchor.

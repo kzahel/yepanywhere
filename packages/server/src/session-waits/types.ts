@@ -40,6 +40,8 @@ export interface SessionWait {
   /** Pending past its expected time. Computed on read. */
   overdue: boolean;
   resolvedByInputId?: string;
+  /** While pending, the session's idle provider process is not reaped. */
+  keepAlive?: boolean;
   resources?: string[];
   liveness?: SessionWaitLiveness;
   inspect?: SessionWaitInspect[];

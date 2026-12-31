@@ -27,8 +27,9 @@ turn ended while a subagent still runs
 [`steerAfterSeconds`](#attributed-queued-input-and-consumption) to prompt input,
 and keeps a steer behind its sender's own queued input. Revision
 `2026-12-31.1` adds [reads around a message](#messages-around-one-message) and
-question `answers` on `respond`. The API remains alpha
-and deliberately unstable.
+question `answers` on `respond`. Revision `2026-12-31.2` adds
+[`keepAlive`](#keeping-an-idle-session-alive) to session waits. The API remains
+alpha and deliberately unstable.
 
 ## Inbox snapshots and following
 
@@ -1423,7 +1424,37 @@ soonest deadline.
 
 ## Session waits
 
-Status: implemented in revision `2026-12-28.1`.
+Status: implemented in revision `2026-12-28.1`; `keepAlive` in `2026-12-31.2`.
+
+### Keeping an idle session alive
+
+A session that something must reach later, such as the target of an
+`existing_session` schedule, can ask to outlast the idle timeout: it registers a
+wait with `keepAlive: true`
+(`ya-v0 wait add --label 'weekday schedule' --keep-alive --expires 30d`).
+This is a supported contract on every provider (graehl, 2026-12-31: sessions opt
+in, rather than all sessions surviving forever). It needs no model turn, child
+process or timer in the session.
+
+- **What it does.** While such a wait is pending, the idle provider process is
+  not eligible for idle reaping, at the server timeout, the cache-expiry cap or
+  the session's own `idleTimeoutSeconds`, nor for reclaim under memory pressure.
+- **When it ends.** When the wait is resolved, expires (24 hours by default, 30
+  days from creation at most) or loses its local `liveness.pid`, or on an update
+  with `keepAlive: false`. The process then becomes eligible at its next recheck,
+  within a minute once its idle deadline has passed. An
+  input whose `resolvesWaitIds` names the wait ends the hold too, so a recurring
+  wake must not name it. To hold for longer than 30 days, register a new wait.
+- **What it does not do.** It is not provider work: `providerRetainingWork` stays
+  false, and patient input, `/done` and Project Queue proceed as for any idle
+  session, unlike with a background `sleep` or a Claude session cron. It does not
+  override Terminate, a configured worker limit, a crash or a host restart, and
+  it never starts a stopped process.
+- **Cost.** The existing idle recheck asks SQLite about that session at most
+  once a minute, after its idle deadline has passed. Nothing new is timed.
+- **Older servers** refuse the field with `400 invalid_request`.
+
+### Wait operations
 
 Durable, server-owned tracking of external asynchronous notifications a session
 is waiting on (such as `agentctl --user-service` jobs, Spot workers, cron
@@ -1489,13 +1520,15 @@ model context.
     `["gpu0:24G"]`).
   - `liveness?`: optional `{kind: "pid" | "systemd-user-service" | "custom", pid?: positive int, unit?: ≤ 128 chars, host?: ≤ 128 chars}`.
   - `inspect?`: up to 8 entries of `{label: ≤ 64 chars, kind: "log" | "json" | "file" | "url", path: ≤ 512 chars}` for on-demand user inspection (null bytes and non-http(s) URL schemes rejected with `400 invalid_request`).
+  - `keepAlive?`: see [below](#keeping-an-idle-session-alive). Responses carry it
+    only when true.
   - Mutations return the wait with `202`. `waits` returns `{items, nextCursor}`:
     pending waits (the default `status`) by the soonest `expectedAt`, or
     `expiresAt` without one, then settled waits from the latest. A page may end
     before `limit` with a `nextCursor`, since its items stop near 1 MiB to fit
     the launch transport.
   - `updateWait` takes `label`, `summary`, `expectedAt`, `expiresAt`,
-    `resources`, `liveness` and `inspect`, and needs at least one. Each replaces
+    `resources`, `liveness`, `inspect` and `keepAlive`, and needs at least one. Each replaces
     the stored value whole; omitted fields stay. The same holds for a repeated
     `createWait` on a pending id, which also keeps `createdAt`.
   - `resolveWait` takes `status` `completed` (default), `failed` or
@@ -1523,9 +1556,11 @@ model context.
   transition dead PIDs (`ESRCH`) to `orphaned`; no subprocesses (e.g.
   `systemctl`) are spawned in read paths, and list/inbox counts never probe
   PIDs.
-- **No provider retention.** External waits never retain an idle provider
-  process or defer idle reaping; the session may close its provider process
-  while its durable waits remain visible until resolved or expired.
+- **No provider retention by default.** An external wait does not retain an idle
+  provider process or defer idle reaping unless it sets
+  [`keepAlive`](#keeping-an-idle-session-alive); otherwise the session may close
+  its provider process while its durable waits remain visible until resolved or
+  expired.
 - **Retries (`Idempotency-Key`).** `createWait`, `updateWait`, and
   `resolveWait` require `Idempotency-Key` (8–128 chars) with process-lifetime
   bounded memory (up to 256 keys, matching `updateSessionMetadata` /
