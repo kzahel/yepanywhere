@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { QUESTION_PREVIEW_TITLE_LIMIT } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import { z } from "zod";
+import type { OpenConversationSource } from "../conversation/conversation-subscriptions.js";
 import {
   createMessageWindowRead,
   type MessageWindow,
@@ -107,11 +109,32 @@ function project(
   return conversationSchema.parse({ ...body, revision });
 }
 
+/** What the message under this id in the provider's log asked. */
+type LoggedTitle = (
+  sessionId: string,
+  messageId: string,
+) => Promise<string | undefined>;
+
 /** The v0 conversation read that `around` selects. */
 export function createConversationWindowRead(
-  ...source: Parameters<typeof createMessageWindowRead>
+  open: OpenConversationSource,
+  sendersOf?: Parameters<typeof createMessageWindowRead>[1],
+  loggedTitle: LoggedTitle = async () => undefined,
 ): ConversationWindowRead {
-  const read = createMessageWindowRead(...source);
+  const read = createMessageWindowRead(open, sendersOf);
+  /** A preview lasts only until its question is answered; the log keeps it. */
+  const previewOf = async (
+    sessionId: string,
+    around: string,
+    previews: QuestionSummary["questions"] | undefined,
+  ) => {
+    const listed = previews?.find(({ messageId }) => messageId === around);
+    if (listed) return listed;
+    const title = await loggedTitle(sessionId, around);
+    return title
+      ? { title: title.slice(0, QUESTION_PREVIEW_TITLE_LIMIT) }
+      : undefined;
+  };
   return async (sessionId, { around, before, after }, previews, caller) => {
     const range = {
       before: Number(before ?? DEFAULT_NEIGHBORS),
@@ -125,8 +148,12 @@ export function createConversationWindowRead(
         sessionId,
         {
           ...range,
-          ...(around === LATEST ? {} : { around }),
-          preview: previews?.find(({ messageId }) => messageId === around),
+          ...(around === LATEST
+            ? {}
+            : {
+                around,
+                preview: await previewOf(sessionId, around, previews),
+              }),
         },
         signal,
       );

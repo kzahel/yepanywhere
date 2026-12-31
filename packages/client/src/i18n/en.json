@@ -574,6 +574,7 @@
   "workerQuestionUnavailable": "That question could not be read. Open its session to answer it there.",
   "workerQuestionNoContext": "It said nothing before this question.",
   "workerQuestionSettled": "This question no longer waits for an answer.",
+  "workerQuestionAnswersBoss": "Answers this boss",
   "workerAnswersDirectly": "Answers {session} directly",
   "workerReplySent": "Sent to {session}: {answer}",
   "workerAnswered": "Answered in {session}",

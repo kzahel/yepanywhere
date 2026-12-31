@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   askFingerprint,
@@ -20,6 +21,8 @@ import { createTailPointQuery, readTranscriptTail } from "./transcript-tail.js";
 
 const USER_QUERY_WRAPPER =
   /^\s*<user_query>\r?\n?([\s\S]*?)\r?\n?<\/user_query>\s*$/;
+/** Starts the id of a row that Grok gave none; its live row has another. */
+export const GROK_CHAT_ID_PREFIX = "grok-chat-";
 const SYNTHETIC_USER_PREFIX = /^\s*<(?:user_info|system-reminder)\b/i;
 
 function extractContentText(content: unknown): string | undefined {
@@ -88,15 +91,22 @@ function nearestPromptIndex(
 
 function grokChatMessageId(
   record: Record<string, unknown>,
-  line: string,
-  promptIndex?: number,
+  lines: readonly string[],
+  index: number,
 ): string {
   if (typeof record.uuid === "string" && record.uuid) return record.uuid;
   if (typeof record.id === "string" && record.id) return record.id;
-  const hash = createHash("sha256").update(line).digest("hex").slice(0, 16);
+  const promptIndex =
+    typeof record.uuid === "string" || typeof record.id === "string"
+      ? undefined
+      : nearestPromptIndex(lines, index);
+  const hash = createHash("sha256")
+    .update(lines[index]!)
+    .digest("hex")
+    .slice(0, 16);
   return promptIndex !== undefined
-    ? `grok-chat-p${promptIndex}-${hash}`
-    : `grok-chat-${hash}`;
+    ? `${GROK_CHAT_ID_PREFIX}p${promptIndex}-${hash}`
+    : `${GROK_CHAT_ID_PREFIX}${hash}`;
 }
 
 const previews = createTailPointQuery<QuestionSummary>({
@@ -137,12 +147,8 @@ const previews = createTailPointQuery<QuestionSummary>({
       } else if (record.type === "assistant") {
         const text = extractContentText(record.content);
         if (!text) continue;
-        const promptIndex =
-          typeof record.uuid === "string" || typeof record.id === "string"
-            ? undefined
-            : nearestPromptIndex(lines, index);
         scan.message({
-          id: grokChatMessageId(record, line, promptIndex),
+          id: grokChatMessageId(record, lines, index),
           timestamp:
             typeof record.timestamp === "string" ? record.timestamp : undefined,
           questions: parseYaAskBlocks(text).map((ask) => ({
@@ -168,4 +174,39 @@ export async function readGrokAskQuestions(
   return previews(join(sessionDir, "chat_history.jsonl")).catch(
     () => undefined,
   );
+}
+
+/**
+ * What the chat row under this id asked first, whether or not it is still
+ * open. Undefined when the row is not near the file's end or asks nothing.
+ */
+export async function readGrokAskTitle(
+  sessionDir: string,
+  messageId: string,
+): Promise<string | undefined> {
+  const path = join(sessionDir, "chat_history.jsonl");
+  const { size } = await stat(path);
+  const { lines } = await readTranscriptTail(
+    path,
+    size,
+    QUESTION_PREVIEW_BYTES,
+    YA_ASK_MARKER,
+  );
+  for (let index = lines.length - 1; index >= 0; index--) {
+    if (!lines[index]!.includes(YA_ASK_MARKER)) continue;
+    let record: Record<string, unknown> | null;
+    try {
+      record = JSON.parse(lines[index]!);
+    } catch {
+      continue;
+    }
+    if (
+      record?.type !== "assistant" ||
+      grokChatMessageId(record, lines, index) !== messageId
+    )
+      continue;
+    const [ask] = parseYaAskBlocks(extractContentText(record.content) ?? "");
+    return ask && yaAskTitle(ask);
+  }
+  return undefined;
 }

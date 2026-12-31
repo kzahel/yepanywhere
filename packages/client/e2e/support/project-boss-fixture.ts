@@ -32,9 +32,10 @@ export async function startBossModel() {
     const asked = JSON.stringify(
       messages.filter(({ role }) => role === "user").at(-1) ?? "",
     );
-    const question = /QUESTION\[([^\]|]*)\|([^\]|]*)(?:\|([^\]|]*))?\]/.exec(
-      asked,
-    );
+    // The last, since a note about a session can quote its own request.
+    const question = [
+      ...asked.matchAll(/QUESTION\[([^\]|]*)\|([^\]|]*)(?:\|([^\]|]*))?\]/g),
+    ].at(-1);
     const passed = /PASS\[(.*?)\]/.exec(asked)?.[1];
     const reply = passed
       ? `Both carts hold live orders, so I would merge.\n\n[YA-ASK mode=async ${passed}]\n[/YA-ASK]`

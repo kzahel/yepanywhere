@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, type Locator, test } from "@playwright/test";
 import { resolveClaudeSdkNativeExecutable } from "../../server/src/sdk/providers/claude-executable.js";
 import {
   startBossModel,
@@ -90,16 +90,36 @@ test("the user answers a session's questions from its boss's page", async ({
 
     await page.goto(`${origin}/projects/${projectId}/sessions/${boss}`);
     const composer = page.locator("textarea").first();
+    const cards = page.locator("[data-async-question-reply]");
+    const iconIn = (within: Locator) =>
+      within.getByRole("link", { name: "Open the question in Checkout carts" });
+
+    // A boss that only names the session in words still gets the icon.
+    await composer.fill(
+      `Ask me. QUESTION[For ${short}: merge both carts now?|Go ahead|\`${short}\` is done.]`,
+    );
+    await page.keyboard.press("Enter");
+    const reworded = cards.first();
+    await expect(reworded).toContainText("Answers this boss", {
+      timeout: 30_000,
+    });
+    await iconIn(reworded).hover();
+    await expect(page.locator("[data-question-context]")).toContainText(
+      QUESTION,
+    );
+    await recordUiCapture(page, "named-in-words", desktop);
+    await page.mouse.move(5, 5);
+    await expect(page.locator("[data-question-context]")).toHaveCount(0);
+
     await composer.fill(`Pass it on. PASS[session=${worker} ${place}]`);
     await page.keyboard.press("Enter");
 
     // The card has the worker's words, which the boss left out.
-    const card = page.locator("[data-async-question-reply]");
+    await expect(cards).toHaveCount(2, { timeout: 30_000 });
+    const card = cards.last();
     await expect(card).toContainText(QUESTION, { timeout: 30_000 });
     await expect(card).toContainText(`Answers ${short} directly`);
-    const icon = card.getByRole("link", {
-      name: "Open the question in Checkout carts",
-    });
+    const icon = iconIn(card);
     await icon.hover();
     const context = page.locator("[data-question-context]");
     await expect(context.locator("strong")).toHaveText("both");
@@ -189,6 +209,14 @@ test("the user answers a session's questions from its boss's page", async ({
     await expect.poll(async () => (await asked())?.length).toBe(0);
     await card.scrollIntoViewIfNeeded();
     await recordUiCapture(page, "answered", desktop);
+    // The session lists it no more, but what it asked can still be read.
+    await page.reload();
+    await iconIn(reworded).hover();
+    await expect(page.locator("[data-question-context]")).toContainText(
+      QUESTION,
+      { timeout: 20_000 },
+    );
+    await page.mouse.move(5, 5);
 
     // Only the boss's next turn tells it, and none was started for it.
     const told = `User answered ${short} (${place}): \\"Merge, but keep the coupons\\"`;

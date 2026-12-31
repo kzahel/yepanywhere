@@ -173,8 +173,8 @@ function wrap(children: ReactNode) {
   );
 }
 
-function showCard(attributes: string, body = "") {
-  const text = `[YA-ASK mode=async ${attributes}]\n${body}\n[/YA-ASK]`;
+function showCard(attributes: string, body = "", prose = "") {
+  const text = `${prose}[YA-ASK mode=async${attributes && ` ${attributes}`}]\n${body}\n[/YA-ASK]`;
   const page = () => (
     <AsyncQuestionsProvider
       storageKey={`yep-async-questions:s${sourceId}:boss`}
@@ -463,3 +463,55 @@ it.each(["gone", "unknown"])(
     expect(api.queueMessage).not.toHaveBeenCalled();
   },
 );
+
+const listQuestions = (...titles: string[]) => {
+  summaries.records[WORKER] = {
+    id: WORKER,
+    projectId: PROJECT,
+    asyncQuestions: {
+      questions: titles.map((title, index) => ({
+        messageId: "m1",
+        index,
+        title,
+        age: 0,
+      })),
+      omitted: false,
+    },
+  };
+};
+const questionLink = () =>
+  screen.queryByRole("link", { name: "Open the question in Checkout" });
+
+it("links a boss's own question to the one it is about by its words, and keeps the link and the boss's answer", async () => {
+  listQuestions("Rename the old column?", "Merge the carts or keep both?");
+  const body = () =>
+    `Q: For ${WORKER}: merge both carts now?\nOptions: Merge | Wait`;
+  const { unmount } = showCard("", body());
+  expect(questionLink()?.getAttribute("href")).toContain("ask=m1%3A1");
+  expect(screen.getByText("Answers this boss")).toBeTruthy();
+  // The worker no longer lists it once it has its answer.
+  unmount();
+  listQuestions();
+  showCard("", body());
+  expect(questionLink()?.getAttribute("href")).toContain("ask=m1%3A1");
+  // Words are no ground for sending the user's answer to another session.
+  fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+  await waitFor(() => expect(send).toHaveBeenCalled());
+  expect(api.queueMessage).not.toHaveBeenCalled();
+  expect(posted()).toEqual([]);
+});
+
+it("takes the session from the message where the question names none", () => {
+  listQuestions("Merge the carts or keep both?");
+  showCard("", "Q: Merge both carts?", `**\`${WORKER}\` finished.**\n\n`);
+  expect(questionLink()).toBeTruthy();
+});
+
+it.each([
+  ["names no session", () => "Q: Merge the carts?"],
+  ["is about something else", () => `Q: Stop ${WORKER} for today?`],
+])("shows no such link on a question that %s", (_, body) => {
+  listQuestions("Merge the carts or keep both?");
+  showCard("", body());
+  expect(questionLink()).toBeNull();
+});

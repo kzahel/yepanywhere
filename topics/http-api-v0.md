@@ -421,6 +421,10 @@ message. The id is the transcript's, as in `asyncQuestions` and in the
 - A message too long to return whole is `truncated`, with `bytes` in
   `coverage.limitedBy`.
 - Tool activity and pending requests are not in it; read `requests` for those.
+- An id from `asyncQuestions` or a boss's news still works after the question
+  is answered. Antigravity and Grok name a message otherwise in their logs than
+  in a live transcript, so for those the title in the log finds it, unless the
+  same title was asked twice.
 - It looks through two compactions, then through 20. A message not found there
   gives `404 anchor_unavailable`, and a source that is busy gives `503`.
 

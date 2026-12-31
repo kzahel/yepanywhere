@@ -293,6 +293,15 @@ own. The boss's advice stands above the block, as prose.
   that question and a middle click opens a new tab there, by
   `?ask=<messageId>:<index>` in the address. A phone has no hover, so there the
   icon only opens it.
+- **A boss's own question that only names the session in words gets the icon
+  too** (graehl, 2026-12-31), since a boss can leave out `session=` and `ask=`.
+  The question, or else the message around it, must name exactly one session on
+  the roster, and that session must have an open question with clearly similar
+  words, asked before. The card then says **Answers this boss**: words are only
+  a likeness, so they decide what is shown and never where an answer is sent.
+  The browser keeps the match with the card, so it outlasts the worker's
+  question. It finds nothing for a harness's own request, for one answered
+  before the card was first seen, or in scripts without spaces between words.
 - **Reply in composer** lends the boss's composer to that reply, with the
   question quoted. **Replying directly to `<short id>` (`<title>`)** stands
   under the text with **Cancel**. Sending or cancelling gives the composer back
@@ -436,7 +445,8 @@ card works as usual, except that nothing shows what was said before it.
   `GET /api/sessions/:sessionId/ask-context` serves it to the card with its
   prose rendered, and `POST /api/sessions/:sessionId/project-boss/answers`
   records what the boss is told. In the client, `lib/workerQuestions.ts` reads
-  and answers, `useWorkerCard` decides whose question a card is, and
+  and answers, `useWorkerCard` decides whose question a card is,
+  `useNamedQuestion` finds the one that only words point to, and
   `useWorkerReply` lends the composer.
 - API: `GET /api/project-bosses`; `PUT` and `DELETE
   /api/sessions/:sessionId/project-boss`; the `project-boss` capability. The

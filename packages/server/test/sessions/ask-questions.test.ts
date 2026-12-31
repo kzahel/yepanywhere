@@ -9,6 +9,7 @@ import { readClaudeAskQuestions } from "../../src/sessions/claude-ask-questions.
 import { readCodexAsyncQuestions } from "../../src/sessions/codex-async-questions.js";
 import { readGrokAskQuestions } from "../../src/sessions/grok-ask-questions.js";
 import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
+import { readLoggedAskTitle } from "../../src/sessions/logged-ask-title.js";
 import type { QuestionSummary } from "../../src/sessions/open-question-scan.js";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { askFingerprint } from "@yep-anywhere/shared/transcript/yaAskBlocks";
@@ -498,3 +499,53 @@ it.each(["claude", "antigravity", "grok"])(
     expect((await provider.read(root))!.questions).toEqual([]);
   },
 );
+
+it("reads what a message asked by its id in the log, answered or not", async () => {
+  const sessionsDir = join(root, "grok-sessions");
+  const grokDir = join(sessionsDir, encodeURIComponent("/work/app"), ID);
+  const stores = {
+    antigravity: [join(root, "elsewhere"), join(root, "conversations")],
+    grok: sessionsDir,
+  };
+  await mkdir(join(root, "conversations"), { recursive: true });
+  await mkdir(grokDir, { recursive: true });
+  await writeFile(
+    join(grokDir, "summary.json"),
+    JSON.stringify({ info: { id: ID, cwd: "/work/app" } }),
+  );
+  const logs = [
+    {
+      path: providers.antigravity!.path(root),
+      said: providers.antigravity!.said,
+      read: providers.antigravity!.read,
+    },
+    {
+      path: join(grokDir, "chat_history.jsonl"),
+      // Without ids of Grok's own, as its live rows have others.
+      said: (...said: Parameters<Transcript["said"]>) =>
+        providers
+          .grok!.said(...said)
+          .map((record) => ({ ...record, id: undefined })),
+      read: () => readGrokAskQuestions(grokDir),
+    },
+  ];
+  for (const { path, said, read } of logs) {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(
+      path,
+      lines([
+        ...said("user", "Start", 0),
+        ...said("assistant", ask("async", "Rename it?"), 1),
+        ...said("assistant", ask("async", "Drop it?"), 2),
+      ]),
+    );
+    const { messageId } = (await read(root))!.questions[0]!;
+    await appendFile(path, lines(said("user", "> Rename it?\n\nNo", 3)));
+    expect((await read(root))!.questions).toMatchObject([
+      { title: "Drop it?" },
+    ]);
+    expect(await readLoggedAskTitle(ID, messageId, stores)).toBe("Rename it?");
+  }
+  for (const id of [`${ID}:step-9:text`, "grok-chat-p0-0", "../x:step-1:text"])
+    expect(await readLoggedAskTitle(ID, id, stores)).toBeUndefined();
+});

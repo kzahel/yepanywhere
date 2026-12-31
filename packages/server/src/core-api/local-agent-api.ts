@@ -22,6 +22,7 @@ import type { SessionWakeWaits } from "../services/SessionWakeService.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
 import { retainedSessionQuery } from "../services/retained-session-query.js";
 import type { SessionRelationshipWriter } from "../sessions/SessionRelationshipWriter.js";
+import { readLoggedAskTitle } from "../sessions/logged-ask-title.js";
 import type { SessionRelationshipRead } from "../sessions/session-relationship-read.js";
 import type { DiscoverySqliteService } from "../storage/discovery-sqlite.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
@@ -177,6 +178,7 @@ export function createLocalAgentApi(
         options.sessionMetadataService
           ? deliveredTurnSenderIds(sessionId, options.sessionMetadataService)
           : new Map(),
+      readLoggedAskTitle,
     ),
     followConversation: createConversationFollow(
       conversationSubscriptions,

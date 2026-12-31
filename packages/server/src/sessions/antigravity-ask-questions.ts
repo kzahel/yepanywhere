@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import {
   parseYaAskBlocks,
   askFingerprint,
@@ -19,7 +20,12 @@ import {
   QUESTION_PREVIEW_BYTES,
   type QuestionSummary,
 } from "./open-question-scan.js";
-import { createTailPointQuery, readTranscriptTail } from "./transcript-tail.js";
+import {
+  createTailPointQuery,
+  readLinesBackward,
+  readTranscriptTail,
+  TRANSCRIPT_TAIL_POINT_BYTE_BUDGET,
+} from "./transcript-tail.js";
 
 /** `<store>/brain/<conversation>/.system_generated/logs/<file>` */
 const conversationOf = (logPath: string) => logPath.split(/[\\/]/).at(-4)!;
@@ -80,4 +86,39 @@ export async function readAntigravityAskQuestions(
   );
   if (log.status !== "ok") return undefined;
   return previews(log.physicalTranscript).catch(() => undefined);
+}
+
+/**
+ * What the planner step of a log asked first, whether or not it is still open.
+ * Undefined when the step is not near the log's end or asks nothing.
+ */
+export async function readAntigravityAskTitle(
+  scope: string,
+  conversationId: string,
+  step: number,
+): Promise<string | undefined> {
+  const log = await resolvePhysicalBrainTranscriptPath(
+    scope,
+    conversationId,
+    "transcript_full.jsonl",
+  );
+  if (log.status !== "ok") return undefined;
+  const { size } = await stat(log.physicalTranscript);
+  for await (const { lines } of readLinesBackward(log.physicalTranscript, {
+    endByte: size,
+    maxBytes: TRANSCRIPT_TAIL_POINT_BYTE_BUDGET,
+  }))
+    for (const line of lines) {
+      if (!line.includes(YA_ASK_MARKER)) continue;
+      const record = parseAntigravityLogRecord(line);
+      if (
+        "unknown" in record ||
+        record.type !== "PLANNER_RESPONSE" ||
+        record.step !== step
+      )
+        continue;
+      const [ask] = parseYaAskBlocks(record.content ?? "");
+      return ask && yaAskTitle(ask);
+    }
+  return undefined;
 }

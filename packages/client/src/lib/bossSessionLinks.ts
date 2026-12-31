@@ -78,6 +78,17 @@ export function matchBossSessionLinks(
   return matches;
 }
 
+/** The one session a text names, however often. */
+export function onlySessionNamed(
+  text: string,
+  links: BossSessionLinks,
+): BossSessionLink | undefined {
+  const named = new Set(
+    matchBossSessionLinks(text, links).map(({ link }) => link),
+  );
+  return named.size === 1 ? [...named][0] : undefined;
+}
+
 /** Elements that do not end the word they start or stop in. */
 const INLINE =
   "a, abbr, b, code, del, em, i, ins, kbd, mark, s, small, span, strong, sub, sup, u";

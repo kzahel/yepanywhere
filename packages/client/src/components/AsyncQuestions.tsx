@@ -14,6 +14,7 @@ import { useProjectPathLinkSettings } from "../contexts/ProjectPathLinkSettingsC
 import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useAsyncQuestions } from "../contexts/AsyncQuestionsContext";
+import { useNamedQuestion } from "../hooks/useNamedQuestion";
 import { useWorkerCard, type WorkerCard } from "../hooks/useWorkerCard";
 import {
   type AsyncQuestionRecord,
@@ -39,25 +40,40 @@ import { Textarea } from "./ui/Field";
 import { renderFixedFontRichContent } from "./ui/fixedFontRichContent";
 import { WorkerQuestionLink } from "./WorkerQuestionLink";
 
-/** Whose question a card is, and that the answer goes there. */
+/** Whose question a card is or is about, and where the answer goes. */
 function WorkerHeading({
-  worker: { link, target, title, unavailable },
+  question,
+  message,
+  worker,
   answered,
 }: {
-  worker: WorkerCard;
+  question: AsyncQuestion;
+  message: string;
+  worker: WorkerCard | null;
   answered: boolean;
 }) {
   const { t } = useI18n();
+  const named = useNamedQuestion(question, message);
+  const about = worker ?? named;
+  if (!about) return null;
+  const { link, target } = about;
   return (
     <div className={styles.worker}>
-      <WorkerQuestionLink link={link} target={target} shown={title} labelled />
+      <WorkerQuestionLink
+        link={link}
+        target={target}
+        shown={worker?.title ?? question.title}
+        labelled
+      />
       {!answered && (
         <span>
           {t(
-            unavailable ? "workerQuestionUnavailable" : "workerAnswersDirectly",
-            {
-              session: shortSessionId(link.sessionId),
-            },
+            !worker
+              ? "workerQuestionAnswersBoss"
+              : worker.unavailable
+                ? "workerQuestionUnavailable"
+                : "workerAnswersDirectly",
+            { session: shortSessionId(link.sessionId) },
           )}
         </span>
       )}
@@ -94,9 +110,12 @@ function AnsweredLine({
 
 function InlineQuestion({
   question,
+  message,
   projectPathLinks,
 }: {
   question: AsyncQuestion;
+  /** All of the text that asks it. */
+  message: string;
   projectPathLinks?: readonly ProjectPathLinkTarget[];
 }) {
   const state = useAsyncQuestions()!;
@@ -215,7 +234,12 @@ function InlineQuestion({
       data-async-question-reply={question.id}
       {...sessionLinkEvents}
     >
-      {worker && <WorkerHeading worker={worker} answered={answered} />}
+      <WorkerHeading
+        question={question}
+        message={message}
+        worker={worker}
+        answered={answered}
+      />
       <div ref={root}>
         <MarkdownPreview className={styles.questionTitle} html={titleHtml} />
       </div>
@@ -376,6 +400,7 @@ export function AsyncQuestionMessage({
         <InlineQuestion
           key={question.id}
           question={question}
+          message={text}
           projectPathLinks={projectPathLinks}
         />
       ))}

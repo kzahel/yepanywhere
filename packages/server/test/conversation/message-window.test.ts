@@ -28,6 +28,7 @@ function reader(
   messages: Message[],
   earlier: Message[] = [],
   senders: Record<string, string> = {},
+  logged: Record<string, string> = {},
 ) {
   const close = vi.fn();
   const read = createConversationWindowRead(
@@ -46,6 +47,7 @@ function reader(
       }),
     }),
     () => new Map(Object.entries(senders)),
+    async (_sessionId, messageId) => logged[messageId],
   );
   return { read, close };
 }
@@ -115,6 +117,15 @@ it("finds a question whose live row has another id than its log by its title, un
       [preview],
     ),
   ).rejects.toMatchObject({ code: "anchor_unavailable" });
+});
+
+it("still finds it once it is answered, and so listed no more, by what the log says it asked", async () => {
+  const { read } = reader(transcript, [], {}, { "log-id": "Split it?" });
+  const view = await read("s", { around: "log-id" }, []);
+  expect(view.coverage.aroundMessageId).toBe("a2");
+  expect(
+    view.messages.find(({ id }) => id === "a2")!.questions![0],
+  ).toMatchObject({ answer: "Yes, split it" });
 });
 
 it("counts a blocking question as answered by whatever the user said next", async () => {

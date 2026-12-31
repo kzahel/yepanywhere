@@ -15,6 +15,14 @@ const recordSchema = z.object({
   quoted: z.boolean().optional(),
   /** Answered in the session it is from, not on this card. */
   elsewhere: z.boolean().optional(),
+  /** The other session's question that its words were found to be about. */
+  about: z
+    .object({
+      sessionId: z.string(),
+      messageId: z.string(),
+      index: z.number().int().nonnegative(),
+    })
+    .optional(),
   edits: z.number().nonnegative(),
 });
 export type AsyncQuestionRecord = z.infer<typeof recordSchema>;
