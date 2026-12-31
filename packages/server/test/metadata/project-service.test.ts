@@ -3,7 +3,10 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectMetadataService } from "../../src/metadata/ProjectMetadataService.js";
-import { encodeProjectId } from "../../src/projects/paths.js";
+import {
+  DETACHED_PROJECT_PATH,
+  encodeProjectId,
+} from "../../src/projects/paths.js";
 
 describe("ProjectMetadataService", () => {
   let tempDir: string;
@@ -415,9 +418,9 @@ describe("ProjectMetadataService", () => {
       expect(strict.isUnaddedTemporaryProjectPath(scratch)).toBe(true);
       expect(strict.isHiddenProjectPath(scratch)).toBe(false);
       expect(strict.isUnaddedTemporaryProjectPath(added)).toBe(false);
-      expect(
-        strict.isUnaddedTemporaryProjectPath("/tmp/yep-anywhere-no-project"),
-      ).toBe(false);
+      expect(strict.isUnaddedTemporaryProjectPath(DETACHED_PROJECT_PATH)).toBe(
+        false,
+      );
 
       // Default follows whether dataDir itself lives outside a temp directory.
       const defaultNonTmp = new ProjectMetadataService({
