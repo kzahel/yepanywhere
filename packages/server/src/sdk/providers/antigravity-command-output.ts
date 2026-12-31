@@ -1,6 +1,9 @@
 import { open, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
+/** Shorter commands end before anyone would ask whether they are stuck. */
+const OBSERVED_COMMAND_AGE_MS = 30_000;
+
 /** Enough for the records written since the last look at a busy session. */
 const TRANSCRIPT_TAIL_BYTES = 1024 * 1024;
 
@@ -10,19 +13,23 @@ const LOCATE_ATTEMPTS = 3;
 /** `agy` logs whole seconds, and logs a command before announcing it. */
 const START_SLACK_MS = 5_000;
 
-const TASK_RECORD =
-  /Tool is running as a background task with task id: ([^\s/]+)\/(task-\d+)\nTask Description: ([\s\S]*?)\nTask logs are available at:/;
+/** Greedy, because a command line may itself contain the closing words. */
+const TASK_STARTED =
+  /Tool is running as a background task with task id: ([^\s/]+)\/(task-\d+)\nTask Description: ([\s\S]*)\nTask logs are available at: file:\/\//;
 
+const TASK_ENDED =
+  /Task id "([^"/]+)\/(task-\d+)" (?:finished|was canceled) with result/g;
+
+/** One running command; the object itself is its identity across reads. */
 export interface RunningCommand {
-  id: string;
-  commandLine: string;
-  startedAtMs: number;
+  readonly commandLine: string;
+  readonly startedAtMs: number;
 }
 
 interface TaskLog {
   path: string;
   size?: number;
-  at?: Date;
+  atMs?: number;
 }
 
 /**
@@ -31,11 +38,11 @@ interface TaskLog {
  * `agy` reports a command over ACP only when it starts and when it ends, so
  * output in between is visible only in the log file it keeps for the task.
  * Its transcript names that log beside the full command line. A command whose
- * log cannot be found that way has unknown output, never silence.
+ * log is not certain has unknown output, never silence.
  */
 export class AntigravityCommandOutput {
-  private readonly logs = new Map<string, TaskLog>();
-  private readonly attempts = new Map<string, number>();
+  private readonly logs = new Map<RunningCommand, TaskLog>();
+  private readonly attempts = new Map<RunningCommand, number>();
   private readonly root: string;
 
   constructor(
@@ -51,82 +58,104 @@ export class AntigravityCommandOutput {
   }
 
   /**
-   * The newest output of each command by id; the log's creation time for a
-   * command that has printed nothing. Unknown commands are left out.
+   * The newest output of each command; the log's creation time for one that
+   * has printed nothing. Commands with unknown output are left out. `running`
+   * names every running command, so that ones too young to look up still count
+   * as claimants of a log.
    */
   async read(
-    commands: readonly RunningCommand[],
-    now = new Date(),
-  ): Promise<Map<string, Date>> {
-    const running = new Set(commands.map(({ id }) => id));
+    running: readonly RunningCommand[],
+    nowMs: number,
+  ): Promise<Map<RunningCommand, Date>> {
+    const current = new Set(running);
     for (const known of [this.logs, this.attempts])
-      for (const id of known.keys()) if (!running.has(id)) known.delete(id);
-    const unlocated = commands.filter(
-      ({ id }) =>
-        !this.logs.has(id) && (this.attempts.get(id) ?? 0) < LOCATE_ATTEMPTS,
-    );
-    if (unlocated.length) await this.locate(unlocated);
-    const outputs = new Map<string, Date>();
-    for (const [id, log] of this.logs) {
+      for (const command of known.keys())
+        if (!current.has(command)) known.delete(command);
+    await this.locate(running, nowMs);
+    const outputs = new Map<RunningCommand, Date>();
+    for (const [command, log] of this.logs) {
       const info = await stat(log.path).catch(() => undefined);
-      if (!info) continue;
-      const mtime = new Date(info.mtimeMs);
-      if (!log.at || mtime > log.at) log.at = mtime;
+      if (!info) {
+        // Whatever it said is no longer evidence.
+        log.size = log.atMs = undefined;
+        continue;
+      }
+      if (log.atMs === undefined || info.mtimeMs > log.atMs)
+        log.atMs = info.mtimeMs;
       // Windows can hold back a growing file's time until it is closed.
-      else if (info.size !== log.size) log.at = now;
+      else if (log.size !== undefined && info.size > log.size) log.atMs = nowMs;
       log.size = info.size;
-      outputs.set(id, log.at);
+      outputs.set(command, new Date(log.atMs));
     }
     return outputs;
   }
 
-  private async locate(commands: readonly RunningCommand[]): Promise<void> {
-    const tasks = (await this.readRecentTasks()).reverse();
+  /**
+   * Match commands to logs by command line and start time. `agy` gives no id
+   * shared by both, so two running commands or two unended tasks with the same
+   * command line cannot be told apart, and neither is matched.
+   */
+  private async locate(
+    running: readonly RunningCommand[],
+    nowMs: number,
+  ): Promise<void> {
+    const unlocated = running.filter((command) => !this.logs.has(command));
+    const due = unlocated.filter(
+      (command) =>
+        nowMs - command.startedAtMs >= OBSERVED_COMMAND_AGE_MS &&
+        (this.attempts.get(command) ?? 0) < LOCATE_ATTEMPTS,
+    );
+    if (!due.length) return;
     const claimed = new Set([...this.logs.values()].map(({ path }) => path));
-    for (const { id, commandLine, startedAtMs } of commands) {
-      this.attempts.set(id, (this.attempts.get(id) ?? 0) + 1);
-      // The newest: an earlier run of the same command has its own log.
-      const task = tasks.find(
-        (candidate) =>
-          candidate.commandLine === commandLine &&
-          candidate.createdAtMs >= startedAtMs - START_SLACK_MS &&
-          !claimed.has(candidate.path),
+    const tasks = (await this.readRunningTasks()).filter(
+      ({ path }) => !claimed.has(path),
+    );
+    for (const command of due) {
+      this.attempts.set(command, (this.attempts.get(command) ?? 0) + 1);
+      const claimants = unlocated.filter(
+        ({ commandLine }) => commandLine === command.commandLine,
       );
-      if (!task) continue;
-      claimed.add(task.path);
-      this.logs.set(id, { path: task.path });
+      const [task, ...others] = tasks.filter(
+        ({ commandLine, createdAtMs }) =>
+          commandLine === command.commandLine &&
+          createdAtMs >= command.startedAtMs - START_SLACK_MS,
+      );
+      if (task && !others.length && claimants.length === 1)
+        this.logs.set(command, { path: task.path });
     }
   }
 
-  private async readRecentTasks() {
-    const tasks: {
-      path: string;
-      commandLine: string;
-      createdAtMs: number;
-    }[] = [];
+  /** Tasks the transcript's tail says were started and not that they ended. */
+  private async readRunningTasks() {
+    const tasks = new Map<
+      string,
+      { path: string; commandLine: string; createdAtMs: number }
+    >();
     for (const line of (await this.readTranscriptTail()).split("\n")) {
-      if (!line.includes("Tool is running as a background task")) continue;
-      let record: { content?: unknown; created_at?: unknown };
+      const starts = line.includes("Tool is running as a background task");
+      if (!starts && !line.includes("Task id ")) continue;
+      let record: { type?: unknown; content?: unknown; created_at?: unknown };
       try {
         record = JSON.parse(line);
       } catch {
         continue; // The first line of the tail is usually cut off.
       }
-      const [, owner, task, commandLine] =
-        (typeof record.content === "string" &&
-          TASK_RECORD.exec(record.content)) ||
-        [];
+      const { content } = record;
+      if (typeof content !== "string") continue;
+      if (record.type === "SYSTEM_MESSAGE") {
+        for (const [, owner, task] of content.matchAll(TASK_ENDED))
+          if (owner === this.sessionId && task) tasks.delete(task);
+        continue;
+      }
+      const [, owner, task, commandLine] = TASK_STARTED.exec(content) ?? [];
       const createdAtMs = Date.parse(String(record.created_at));
       if (owner !== this.sessionId || !task || commandLine === undefined)
         continue;
       if (!Number.isFinite(createdAtMs)) continue;
-      tasks.push({
-        path: join(this.root, "tasks", `${task}.log`),
-        commandLine,
-        createdAtMs,
-      });
+      const path = join(this.root, "tasks", `${task}.log`);
+      tasks.set(task, { path, commandLine, createdAtMs });
     }
-    return tasks;
+    return [...tasks.values()];
   }
 
   private async readTranscriptTail(): Promise<string> {

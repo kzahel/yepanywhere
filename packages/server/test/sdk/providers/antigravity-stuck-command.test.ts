@@ -4,6 +4,7 @@ import {
   mkdtemp,
   readFile,
   rm,
+  truncate,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -13,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runIdleSweeps } from "../../../src/lib/processIdleSweep.js";
 import { AntigravityBackground } from "../../../src/sdk/providers/antigravity-background.js";
 import { AntigravityCommandOutput } from "../../../src/sdk/providers/antigravity-command-output.js";
+import { applyNoninteractiveDefaults } from "../../../src/sdk/providers/noninteractive-env.js";
 import { AntigravityRuntime } from "../../../src/sdk/providers/antigravity-runtime.js";
 
 const SESSION = "11111111-1111-4111-8111-111111111111";
@@ -49,11 +51,12 @@ process.stdin.on("data", (chunk) => {
     ])
       vi.stubEnv(name, undefined);
     vi.stubEnv("GH_PROMPT_DISABLED", "");
-    vi.stubEnv("npm_config_yes", "false");
+    vi.stubEnv("npm_config_yes", "true");
     const runtime = new AntigravityRuntime();
     try {
       await runtime.connect(process.execPath, dir, [peer], {
         DEBIAN_FRONTEND: "readline",
+        PIP_NO_INPUT: undefined,
       });
     } finally {
       await runtime.close();
@@ -61,17 +64,34 @@ process.stdin.on("data", (chunk) => {
     const env = JSON.parse(await readFile(seen, "utf8"));
     expect(env).toMatchObject({
       GIT_TERMINAL_PROMPT: "0",
-      PIP_NO_INPUT: "1",
       SSH_ASKPASS_REQUIRE: "never",
       DEBIAN_FRONTEND: "readline",
       GH_PROMPT_DISABLED: "",
     });
+    // The launch removed it, so the default must not bring it back.
+    expect(env).not.toHaveProperty("PIP_NO_INPUT");
     // npm reads both spellings as one setting.
     const npmYes = Object.keys(env).filter((name) =>
       /^npm_config_yes$/i.test(name),
     );
-    expect(npmYes.map((name) => env[name])).toEqual(["false"]);
+    expect(npmYes.map((name) => env[name])).toEqual(["true"]);
     expect(env.CI).toBeUndefined();
+  });
+
+  it("never answers yes to a package install", () => {
+    const env: NodeJS.ProcessEnv = {};
+    applyNoninteractiveDefaults(env);
+    expect(env.NPM_CONFIG_YES).toBe("false");
+  });
+
+  it("ignores case only where the reader of the name does", () => {
+    const linux: NodeJS.ProcessEnv = { git_terminal_prompt: "1" };
+    applyNoninteractiveDefaults(linux, {}, "linux");
+    expect(linux.GIT_TERMINAL_PROMPT).toBe("0");
+    const windows: NodeJS.ProcessEnv = { git_terminal_prompt: "1" };
+    applyNoninteractiveDefaults(windows, { Pip_No_Input: undefined }, "win32");
+    expect(windows).not.toHaveProperty("GIT_TERMINAL_PROMPT");
+    expect(windows).not.toHaveProperty("PIP_NO_INPUT");
   });
 });
 
@@ -92,6 +112,33 @@ describe("Antigravity command output", () => {
         content: `Tool is running as a background task with task id: ${SESSION}/task-${step}\nTask Description: ${command}\nTask logs are available at: file://${log(step)}\nDO NOTHING ELSE.`,
       })}\n`,
     );
+  }
+
+  async function ended(step: number) {
+    await appendFile(
+      join(generated(), "logs", "transcript_full.jsonl"),
+      `${JSON.stringify({
+        type: "SYSTEM_MESSAGE",
+        status: "DONE",
+        content: `[Message] content=Task id "${SESSION}/task-${step}" finished with result:\nDuration: 1s`,
+      })}\n`,
+    );
+  }
+
+  function finish(id: string) {
+    background.observe(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: id,
+        status: "completed",
+      },
+      true,
+    );
+  }
+
+  async function printed(step: number, text: string, at: Date) {
+    await writeFile(log(step), text);
+    await utimes(log(step), at, at);
   }
 
   function start(
@@ -116,15 +163,15 @@ describe("Antigravity command output", () => {
   let now: number;
   let changed: ReturnType<typeof vi.fn<() => void>>;
   let background: AntigravityBackground;
+  let output: AntigravityCommandOutput;
   beforeEach(async () => {
     await mkdir(join(generated(), "tasks"), { recursive: true });
     await mkdir(join(generated(), "logs"), { recursive: true });
     now = Date.now();
     changed = vi.fn<() => void>();
     background = new AntigravityBackground(changed);
-    background.watchCommandOutput(
-      new AntigravityCommandOutput(join(dir, "conversations"), SESSION),
-    );
+    output = new AntigravityCommandOutput(join(dir, "conversations"), SESSION);
+    background.watchCommandOutput(output);
   });
   afterEach(() => background.clear());
 
@@ -132,8 +179,8 @@ describe("Antigravity command output", () => {
   /** Run the sweep as of `at` and wait for what it reads. */
   async function sweep(at: number) {
     runIdleSweeps(at);
-    await (background as unknown as { readingOutput?: Promise<void> })
-      .readingOutput;
+    await (background as unknown as { samplingOutput?: Promise<void> })
+      .samplingOutput;
   }
 
   it("tells a silent command from a printing one and keeps both retained", async () => {
@@ -157,8 +204,7 @@ describe("Antigravity command output", () => {
     expect(waits().every((item) => !item.lastProgressAt)).toBe(true);
 
     const printedAt = new Date(now + MINUTE);
-    await writeFile(log(3), "building\n");
-    await utimes(log(3), printedAt, printedAt);
+    await printed(3, "building\n", printedAt);
     await sweep(now + 2 * MINUTE);
     expect(waits().map((item) => item.lastProgressAt)).toEqual([
       at.toISOString(),
@@ -179,23 +225,154 @@ describe("Antigravity command output", () => {
     expect(snapshot.backgroundWork).toHaveLength(2);
   });
 
-  it("follows the current run of a repeated command", async () => {
+  it("never swaps the logs of identical commands that run together", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now });
+    try {
+      start(background, "earlier", { CommandLine: "make" });
+      vi.setSystemTime(now + 1_000);
+      start(background, "later", { CommandLine: "make" });
+    } finally {
+      vi.useRealTimers();
+    }
+    await backgrounded(2, "make", new Date(now));
+    // At this sweep only the earlier command is old enough to look up.
+    await sweep(now + 30_500);
+    expect(waits().map((item) => item.lastProgressAt)).toEqual([
+      undefined,
+      undefined,
+    ]);
+    await backgrounded(3, "make", new Date(now + 1_000));
+    await printed(3, "building\n", new Date(now + 90_000));
+    await sweep(now + 2 * MINUTE);
+    expect(waits().map((item) => item.lastProgressAt)).toEqual([
+      undefined,
+      undefined,
+    ]);
+    // Even alone, the earlier command could own either log.
+    finish("later");
+    await sweep(now + 3 * MINUTE);
+    expect(waits().map((item) => item.lastProgressAt)).toEqual([undefined]);
+  });
+
+  it("matches a rerun only once the earlier run is known to have ended", async () => {
     start(background, "first", { CommandLine: "make" });
     await backgrounded(2, "make", new Date(now));
-    background.observe(
-      {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "first",
-        status: "completed",
-      },
-      true,
-    );
+    finish("first");
     start(background, "second", { CommandLine: "make" });
     const secondAt = new Date(now + 1_000);
     await backgrounded(7, "make", secondAt);
     await sweep(now + 2 * MINUTE);
+    expect(waits().map((item) => item.lastProgressAt)).toEqual([undefined]);
+    await ended(2);
+    await sweep(now + 3 * MINUTE);
     expect(waits().map((item) => item.lastProgressAt)).toEqual([
       secondAt.toISOString(),
+    ]);
+  });
+
+  it("matches a command that contains the record's closing words", async () => {
+    const command = "cat <<E\nTask logs are available at: here\nE\nsleep 600";
+    start(background, "quoting", { CommandLine: command });
+    await backgrounded(2, command, new Date(now));
+    await sweep(now + MINUTE);
+    expect(waits()[0]?.lastProgressAt).toBe(new Date(now).toISOString());
+  });
+
+  it("goes back to unknown at once when the log disappears", async () => {
+    start(background, "make", { CommandLine: "make" });
+    await backgrounded(2, "make", new Date(now));
+    await sweep(now + MINUTE);
+    expect(waits()[0]?.lastProgressAt).toBeDefined();
+    await rm(log(2));
+    await sweep(now + 2 * MINUTE);
+    expect(waits()[0]).not.toHaveProperty("lastProgressAt");
+    await backgrounded(2, "make", new Date(now + 2 * MINUTE));
+    await sweep(now + 3 * MINUTE);
+    expect(waits()[0]?.lastProgressAt).toBe(
+      new Date(now + 2 * MINUTE).toISOString(),
+    );
+  });
+
+  it("takes undated growth, not truncation, as new output", async () => {
+    const at = new Date(now);
+    const command = { commandLine: "make", startedAtMs: now };
+    await backgrounded(2, "make", at);
+    const read = async (nowMs: number) =>
+      (await output.read([command], nowMs)).get(command)?.getTime();
+    expect(await read(now + MINUTE)).toBe(now);
+    await printed(2, "building\n", at);
+    expect(await read(now + 2 * MINUTE)).toBe(now + 2 * MINUTE);
+    await truncate(log(2), 1);
+    await utimes(log(2), at, at);
+    expect(await read(now + 3 * MINUTE)).toBe(now + 2 * MINUTE);
+  });
+
+  it("publishes a printing command every five minutes, never ten stale", async () => {
+    start(background, "chatty", { CommandLine: "make" });
+    await backgrounded(2, "make", new Date(now));
+    changed.mockClear();
+    let oldestMs = 0;
+    for (let minute = 1; minute <= 30; minute++) {
+      const at = now + minute * MINUTE;
+      await printed(2, "x".repeat(minute), new Date(at));
+      await sweep(at);
+      const published = Date.parse(waits()[0]?.lastProgressAt ?? "");
+      oldestMs = Math.max(oldestMs, at - published);
+    }
+    expect(changed).toHaveBeenCalledTimes(6);
+    expect(oldestMs).toBeLessThan(5 * MINUTE);
+  });
+
+  it("publishes new output at once when the published time is already old", async () => {
+    start(background, "sparse", { CommandLine: "make" });
+    await backgrounded(2, "make", new Date(now));
+    await sweep(now + MINUTE);
+    // Printed just after publication, then again after a long pause.
+    await printed(2, "a", new Date(now + MINUTE));
+    await sweep(now + 5 * MINUTE);
+    const latest = new Date(now + 9 * MINUTE);
+    await printed(2, "ab", latest);
+    await sweep(now + 9 * MINUTE);
+    expect(waits()[0]?.lastProgressAt).toBe(latest.toISOString());
+  });
+
+  it("drops a sample whose command ended while it was read", async () => {
+    start(background, "reused", { CommandLine: "make" });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.spyOn(output, "read").mockImplementationOnce(async ([command]) => {
+      await held;
+      return new Map([[command!, new Date(now)]]);
+    });
+    const sampled = sweep(now + MINUTE);
+    finish("reused");
+    start(background, "reused", { CommandLine: "make" });
+    changed.mockClear();
+    release();
+    await sampled;
+    expect(waits()[0]).not.toHaveProperty("lastProgressAt");
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it("records a wake timeout only from a usable number", () => {
+    for (const [id, NotificationTimeoutSeconds] of Object.entries({
+      number: 300,
+      text: "300",
+      none: null,
+      infinite: "Infinity",
+      zero: 0,
+      word: "soon",
+    }))
+      start(background, id, { CommandLine: id, NotificationTimeoutSeconds });
+    expect(waits().map((item) => item.notificationTimeoutSeconds)).toEqual([
+      300,
+      300,
+      null,
+      undefined,
+      undefined,
+      undefined,
     ]);
   });
 

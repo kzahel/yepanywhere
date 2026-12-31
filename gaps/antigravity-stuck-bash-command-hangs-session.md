@@ -28,12 +28,16 @@ Contracts: [provider waits and background work](../topics/provider-wait-and-back
   ([noninteractive-env.ts](../packages/server/src/sdk/providers/noninteractive-env.ts)).
   In a real session `git ls-remote` of a missing GitHub repository failed in
   210 ms with "terminal prompts disabled"; with `GIT_TERMINAL_PROMPT` unset, the
-  same command waited at "Username for" until killed.
+  same command waited at "Username for" until killed. A bare `npx` of a missing
+  package likewise fails instead of waiting at "Ok to proceed?".
 - **A warning for silent commands.** After ten minutes without output, Inbox
   and the session page say how long the command has been silent, and the
-  session page also says whether the agent asked for a wake. `agy` 1.6.2 and 1.6.7 report nothing over ACP while a command runs,
-  even one that prints, so YA reads the output time from the task's log
+  session page also says whether the agent asked for a wake. `agy` 1.6.2 and
+  1.6.7 report nothing over ACP while a command runs, even one that prints, so
+  YA reads the output time from the task's log
   ([evidence](../topics/provider-wait-and-background-work.evidence.md#2026-12-31--antigravity-commands)).
+  Identical commands running at the same time get no warning, because their logs
+  cannot be told apart.
 
 ## Rejected
 
@@ -46,6 +50,9 @@ Contracts: [provider waits and background work](../topics/provider-wait-and-back
   overwrite to every command's result, which costs context on each call, and
   the hook would be a user configuration file that YA has to install.
 
+- **`NPM_CONFIG_YES=true`.** It also ends the npx prompt, but by installing and
+  running the package unasked.
+
 ## Ideas left
 
 - Closing a terminal stdin from the `BASH_ENV` bridge
@@ -55,6 +62,7 @@ Contracts: [provider waits and background work](../topics/provider-wait-and-back
 - `GIT_SSH_COMMAND="ssh -oBatchMode=yes"` would make git over ssh fail instead
   of asking. It overrides the user's `core.sshCommand`, so it is not a safe
   default as it stands.
+- `npm init` without `-y` still asks its questions with `NPM_CONFIG_YES=false`.
 - A one-click stop for a single command.
 
 ## Concrete incident

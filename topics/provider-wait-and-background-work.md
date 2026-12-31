@@ -155,14 +155,20 @@ came from, plus `command`, `startedAt`, `until`, `schedule`, `recurring`,
   ([evidence](provider-wait-and-background-work.evidence.md#2026-12-31--antigravity-commands)),
   so the output time is read from the log `agy` keeps for the task
   (`antigravity-command-output.ts`). Its transcript names that log beside the
-  exact command line. A command that cannot be matched has no
-  `lastProgressAt`: its output is unknown, and nothing may call it silent.
-  Daemons get neither field.
+  exact command line. Daemons get neither field.
+- `agy` gives no id shared by an ACP command and its log, so they are matched by
+  command line and start time, among tasks the transcript does not say have
+  ended. Two running commands, or two candidate logs, with the same command line
+  cannot be told apart, and neither is matched. A command without a certain log,
+  or whose log has gone, has no `lastProgressAt`: its output is unknown, and
+  nothing may call it silent.
 - Those logs are checked from the process-wide sweep (`lib/processIdleSweep.ts`),
-  joined only while such a command runs. The sweep's one-minute period bounds
-  publication: a command that prints publishes at most once a minute, a silent
-  one publishes once. New output does not move the snapshot's `lastUpdatedAt`,
-  which readers take as the session's own progress.
+  joined only while such a command runs and left at once when the session stops.
+  Each publication makes clients refetch Inbox, so newer output is published
+  only once the published time is five minutes old; `lastProgressAt` may trail
+  by that much, well inside the ten-minute warning below. The first time found
+  and the loss of a log are published at once. New output does not move the
+  snapshot's `lastUpdatedAt`, which readers take as the session's own progress.
 - The Info tab of the session model panel (`ProcessInfoBody`) lists both,
   under **Waiting on** and **Background work**, from the live session
   stream; a liveness update is published on every change.
@@ -287,10 +293,14 @@ that only display it pass `reconcile: false`; every provider must honor that.
   (Decided 2026-12-31.)
 - `agy` runs commands on a terminal nobody watches, so YA starts it with
   `GIT_TERMINAL_PROMPT=0`, `DEBIAN_FRONTEND=noninteractive`,
-  `GH_PROMPT_DISABLED=1`, `PIP_NO_INPUT=1`, `NPM_CONFIG_YES=true` and
+  `GH_PROMPT_DISABLED=1`, `PIP_NO_INPUT=1`, `NPM_CONFIG_YES=false` and
   `SSH_ASKPASS_REQUIRE=never`. A value already set by the operator or the
-  launch wins, even an empty one. YA does not set `CI`, which changes what test
-  runners and build tools do. The defaults make those tools fail where they
+  launch wins, even an empty one, and so does a launch that removes the
+  variable. No default may approve anything for the user: npm's `true` would
+  install and run whatever package a bare `npx` names. `false` refuses it, also
+  where stdin is not a terminal and npx would have installed it, and it
+  overrides `yes=true` in `.npmrc`; `npx -y` still installs. YA does not set
+  `CI`, which changes what test runners and build tools do. The defaults make those tools fail where they
   would prompt; a command that reads the terminal itself still waits
   ([gap](../gaps/antigravity-stuck-bash-command-hangs-session.md)).
 - Inbox shows the pulsing dot for `generating`, an orange ring and pill

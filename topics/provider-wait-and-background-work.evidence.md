@@ -300,3 +300,19 @@ with `WaitMsBeforeAsync: 500`.
   command goes to the background, with the task id and the command line after
   `Task Description:`; a 1,060-character command of several lines matched
   exactly. Two commands started in one step had separate logs.
+- When a task ends, the transcript gains a `SYSTEM_MESSAGE` record with
+  `Task id "<id>/task-<step>" finished with result` or
+  `was canceled with result`. In the 60 newest transcripts of one machine, all
+  713 start records parsed and named an existing log; 30 tasks had no end record
+  within the part YA reads.
+
+`npx <missing package>` with npm 11.19.1, Node 24.22.3 on Linux x64:
+
+| `NPM_CONFIG_YES` | On a PTY | With piped stdin |
+|---|---|---|
+| unset | Waits at "Ok to proceed? (y)" | Installs and runs, with a warning |
+| `true` | Installs and runs without a word | Not tested |
+| `false` | Exits 1, "npx canceled due to missing packages and no YES option" | Exits 1 |
+
+With `false`, `npx -y`, `npm run`, `npm view` and `npm install` work as usual,
+`yes=true` in `.npmrc` is overridden, and `npm init` without `-y` still asks.

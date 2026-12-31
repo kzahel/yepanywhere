@@ -56,7 +56,7 @@ export interface ProviderWorkItem {
   /**
    * ISO time of a command's newest known output, or of its start when it is
    * known to have printed nothing. Absent when its output cannot be observed,
-   * which says nothing about silence. Moves at most once a minute.
+   * which says nothing about silence. May trail newer output by some minutes.
    */
   lastProgressAt?: string;
   /**
@@ -131,6 +131,18 @@ function boundedText(value: unknown): string | undefined {
     : value;
 }
 
+const ISO_TIMESTAMP =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** `Date.parse` alone also accepts strings such as "12". */
+function isoTimestamp(value: unknown): string | undefined {
+  return typeof value === "string" &&
+    ISO_TIMESTAMP.test(value) &&
+    Number.isFinite(Date.parse(value))
+    ? value
+    : undefined;
+}
+
 /**
  * Validate and bound work items crossing a process or wire boundary.
  * Returns undefined when the input is not a list.
@@ -170,10 +182,14 @@ export function normalizeProviderWorkItems(
     if (typeof raw.recurring === "boolean") item.recurring = raw.recurring;
     const parentId = boundedText(raw.parentId);
     if (parentId) item.parentId = parentId;
-    const lastProgressAt = boundedText(raw.lastProgressAt);
+    const lastProgressAt = isoTimestamp(raw.lastProgressAt);
     if (lastProgressAt) item.lastProgressAt = lastProgressAt;
     const timeout = raw.notificationTimeoutSeconds;
-    if (timeout === null || (typeof timeout === "number" && timeout > 0))
+    // JSON turns a non-finite number into null, which would mean "no wake".
+    if (
+      timeout === null ||
+      (typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0)
+    )
       item.notificationTimeoutSeconds = timeout;
     items.push(item);
   }

@@ -469,13 +469,13 @@ export class AntigravityRuntime {
     const spawnEnv: NodeJS.ProcessEnv = {
       ...stripYaControlPlaneCredentials(process.env),
     };
+    applyNoninteractiveDefaults(spawnEnv, launchEnvironment);
     if (launchEnvironment) {
       for (const [key, value] of Object.entries(launchEnvironment)) {
         if (value === undefined) delete spawnEnv[key];
         else spawnEnv[key] = value;
       }
     }
-    applyNoninteractiveDefaults(spawnEnv);
     this.child = spawn(command, args, {
       cwd,
       env: spawnEnv,

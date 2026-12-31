@@ -11,20 +11,33 @@ import {
 import { getLogger } from "../../logging/logger.js";
 import { registerIdleSweep } from "../../lib/processIdleSweep.js";
 import type { ProviderRetentionSnapshot } from "../types.js";
-import type { AntigravityCommandOutput } from "./antigravity-command-output.js";
+import type {
+  AntigravityCommandOutput,
+  RunningCommand,
+} from "./antigravity-command-output.js";
 import { AntigravityRootActivity } from "./antigravity-root-activity.js";
 import type { AntigravityUpdate } from "./antigravity-runtime.js";
 import { SubagentStates } from "./subagent-states.js";
 
 const DEFAULT_PROVISIONAL_SUBAGENT_GRACE_MS = 30_000;
 
-/** Shorter commands end before anyone would ask whether they are stuck. */
-const OBSERVED_COMMAND_AGE_MS = 30_000;
+/**
+ * Every publication refetches Inbox, so newer output waits while the published
+ * time is this recent. It is half the client's warning threshold: a command
+ * that keeps printing never comes near a warning.
+ */
+const PUBLISHED_OUTPUT_FRESH_MS = 5 * 60_000;
 
-/** Seconds until `agy` wakes its agent; null when the call set no wake. */
-function notificationTimeout(value: unknown): number | null {
+/**
+ * Seconds until `agy` wakes its agent; null when the call set no wake, and
+ * undefined for a value that says neither.
+ */
+function notificationTimeout(value: unknown): number | null | undefined {
+  if (value === undefined || value === null) return null;
   const seconds = typeof value === "string" ? Number(value) : value;
-  return typeof seconds === "number" && seconds > 0 ? seconds : null;
+  return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0
+    ? seconds
+    : undefined;
 }
 
 /** ACP task edges are scoped to the live root session and end with its owner. */
@@ -36,7 +49,7 @@ export class AntigravityBackground {
       detached: boolean;
       daemon: boolean;
       /** Set for a non-daemon command, whose output is worth watching. */
-      watched?: { commandLine: string; startedAtMs: number };
+      watched?: RunningCommand;
       subagentId?: string;
       seenInSummaries?: boolean;
       trackedAtMs?: number;
@@ -47,7 +60,7 @@ export class AntigravityBackground {
   private readonly subagentStates = new SubagentStates();
   private commandOutput?: AntigravityCommandOutput;
   private unregisterSweep?: () => void;
-  private readingOutput?: Promise<void>;
+  private samplingOutput?: Promise<void>;
 
   constructor(private readonly changed?: () => void) {}
 
@@ -65,6 +78,12 @@ export class AntigravityBackground {
   /** Watch running commands' output from the process-wide sweep. */
   watchCommandOutput(source: AntigravityCommandOutput): void {
     this.commandOutput = source;
+    this.syncSweep();
+  }
+
+  /** Leave the sweep now; the session's consumer may never finish reading. */
+  stopWatchingCommandOutput(): void {
+    this.commandOutput = undefined;
     this.syncSweep();
   }
 
@@ -379,7 +398,7 @@ export class AntigravityBackground {
       [...this.active.values()].some(({ watched }) => watched);
     if (needed) {
       this.unregisterSweep ??= registerIdleSweep((now) => {
-        this.readingOutput ??= this.readCommandOutput(now)
+        this.samplingOutput ??= this.sampleCommandOutput(now)
           .catch((error: unknown) => {
             getLogger().warn(
               { err: error },
@@ -387,7 +406,7 @@ export class AntigravityBackground {
             );
           })
           .finally(() => {
-            this.readingOutput = undefined;
+            this.samplingOutput = undefined;
           });
       });
     } else {
@@ -397,24 +416,34 @@ export class AntigravityBackground {
   }
 
   /**
-   * The sweep's period bounds how often a chatty command publishes. Output is
-   * not a change of the retained work, so `lastUpdatedAt` stays: consumers read
-   * it as the session's own progress.
+   * Output is not a change of the retained work, so `lastUpdatedAt` stays:
+   * consumers read it as the session's own progress.
    */
-  private async readCommandOutput(now: number): Promise<void> {
-    const commands = [...this.active].flatMap(([id, { watched }]) =>
-      watched && now - watched.startedAtMs >= OBSERVED_COMMAND_AGE_MS
-        ? [{ id, ...watched }]
-        : [],
+  private async sampleCommandOutput(now: number): Promise<void> {
+    const source = this.commandOutput;
+    const sampled = [...this.active].flatMap(([id, entry]) =>
+      entry.watched ? [{ id, entry, command: entry.watched }] : [],
     );
-    if (!commands.length || !this.commandOutput) return;
-    const outputs = await this.commandOutput.read(commands);
+    if (!source || !sampled.length) return;
+    const outputs = await source.read(
+      sampled.map(({ command }) => command),
+      now,
+    );
+    if (this.commandOutput !== source) return;
     let changed = false;
-    for (const [id, at] of outputs) {
-      const work = this.active.get(id);
-      const lastProgressAt = at.toISOString();
-      if (!work || work.item.lastProgressAt === lastProgressAt) continue;
-      work.item = { ...work.item, lastProgressAt };
+    for (const { id, entry, command } of sampled) {
+      // The command may have ended, and its id come back, during the read.
+      if (this.active.get(id) !== entry) continue;
+      const { lastProgressAt: published, ...item } = entry.item;
+      const latest = outputs.get(command)?.toISOString();
+      if (latest === published) continue;
+      if (
+        latest &&
+        published &&
+        now - Date.parse(published) < PUBLISHED_OUTPUT_FRESH_MS
+      )
+        continue;
+      entry.item = latest ? { ...item, lastProgressAt: latest } : item;
       changed = true;
     }
     if (changed) this.changed?.();

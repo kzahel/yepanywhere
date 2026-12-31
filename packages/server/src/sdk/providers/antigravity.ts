@@ -557,6 +557,7 @@ export class AntigravityProvider implements AgentProvider {
     const output = new AntigravityOutput();
     const { changed } = output;
     const stop = () => {
+      background.stopWatchingCommandOutput();
       void input.return?.();
       changed();
     };
@@ -654,9 +655,10 @@ export class AntigravityProvider implements AgentProvider {
         options.nativeOwnerHost,
       );
       controls.id = id;
-      background.watchCommandOutput(
-        new AntigravityCommandOutput(namespace.storageScope, id),
-      );
+      if (!signal.aborted)
+        background.watchCommandOutput(
+          new AntigravityCommandOutput(namespace.storageScope, id),
+        );
       controls.models = buildAntigravityModels(setup);
       const config = new AntigravitySessionConfig(
         runtime,
@@ -1154,6 +1156,7 @@ export class AntigravityProvider implements AgentProvider {
       unobserveSummaries?.();
       subagents?.close();
       subagents = undefined;
+      background.stopWatchingCommandOutput();
       background.clear();
       signal.removeEventListener("abort", stop);
       try {

@@ -25,6 +25,8 @@ import { parseYaSessionId, toUrlProjectId } from "@yep-anywhere/shared";
 import { createProvidersRoutes } from "../../../src/routes/providers.js";
 import { getLogger } from "../../../src/logging/logger.js";
 import { AntigravityProvider } from "../../../src/sdk/providers/antigravity.js";
+import { AntigravityCommandOutput } from "../../../src/sdk/providers/antigravity-command-output.js";
+import { runIdleSweeps } from "../../../src/lib/processIdleSweep.js";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "../../../src/sdk/providers/antigravity-models.js";
 import {
   AntigravityRuntime,
@@ -181,6 +183,12 @@ const onLine = line => {
    update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Held reply'}});
    return;
   }
+  // A shell command that holds the prompt open and never ends.
+  if(m.params.prompt[0].text === 'command-held') {
+   update({sessionUpdate:'tool_call',toolCallId:'command-1',name:'run_command',title:'sleep 600',kind:'execute',status:'in_progress',rawInput:{CommandLine:'sleep 600'}});
+   update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Started'}});
+   return;
+  }
   if(m.params.prompt[0].text === 'wake') { wake = 'armed'; watchWake(); }
   // AGY_TEST_RECORD_ORDER: the reply's record before its last chunk, or
   // after the prompt's result, instead of between them.
@@ -291,6 +299,34 @@ describe("Antigravity native process boundary", () => {
       expect(calls.filter((call) => call === "session/prompt")).toHaveLength(1);
     },
   );
+
+  it("stops watching command output when its consumer never reads on", async () => {
+    const read = vi
+      .spyOn(AntigravityCommandOutput.prototype, "read")
+      .mockResolvedValue(new Map());
+    const session = await new AntigravityProvider().startSession({
+      cwd: directory,
+      initialMessage: { text: "command-held" },
+    });
+    try {
+      for (;;) {
+        const { value, done } = await session.iterator.next();
+        if (done) throw new Error("ended before the command started");
+        if (session.getProviderRetention?.()?.foregroundWaits?.length) break;
+        if (value.type === "error") throw new Error(String(value.error));
+      }
+      runIdleSweeps(Date.now() + 60_000);
+      expect(read).toHaveBeenCalledTimes(1);
+      // The iterator stays paused, so the session's own cleanup never runs.
+      await session.abort();
+      runIdleSweeps(Date.now() + 120_000);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      read.mockRestore();
+      await session.abort();
+      await session.iterator.return?.(undefined);
+    }
+  });
 
   it("launches in the store ANTIGRAVITY_SESSIONS_DIR names, or not at all", async () => {
     vi.stubEnv("AGY_TEST_LOG_TURNS", "1");
