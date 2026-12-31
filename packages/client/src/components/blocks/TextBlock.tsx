@@ -52,12 +52,8 @@ import styles from "./TextBlock.module.css";
 import { useGlossaryArtifact } from "../../contexts/GlossaryContext";
 import { annotateGlossaryHtml } from "../../lib/glossary/annotateGlossaryHtml";
 import { annotateIssueMentionsHtml } from "../../lib/issueMentionLinks";
-import {
-  IssueMentionLinksContext,
-  IssueMentionText,
-} from "../IssueMentionText";
-import { BossSessionText } from "../BossSessionText";
-import { LinkifiedText } from "../ui/LinkifiedText";
+import { IssueMentionLinksContext } from "../IssueMentionText";
+import { MentionLinkedText } from "../MentionLinkedText";
 import {
   findTurnInlineImageAnchor,
   getTurnInlineImageTargetForTarget,
@@ -566,15 +562,7 @@ export const TextBlock = memo(function TextBlock({
           ) : (
             <pre className={styles.source} data-text-block-source>
               <code>
-                <LinkifiedText
-                  text={text}
-                  renderText={(plain) => (
-                    <IssueMentionText
-                      text={plain}
-                      renderText={(rest) => <BossSessionText text={rest} />}
-                    />
-                  )}
-                />
+                <MentionLinkedText text={text} />
               </code>
             </pre>
           ))}

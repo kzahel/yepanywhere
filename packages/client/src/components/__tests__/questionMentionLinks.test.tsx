@@ -9,8 +9,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { type ReactNode, StrictMode } from "react";
+import { type MouseEvent, type ReactNode, StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { BossSessionLinksContext } from "../../contexts/BossSessionLinksContext";
 import { AsyncQuestionsContext } from "../../contexts/AsyncQuestionsContext";
 import { SchemaValidationProvider } from "../../contexts/SchemaValidationContext";
 import { ToastProvider } from "../../contexts/ToastContext";
@@ -220,4 +221,82 @@ it("links issues in an answered question's transcript row", () => {
     </ToastProvider>,
   );
   expectLinks(container, ["AIP-2", "AIP-1", "AIP-3", "AIP-4"]);
+});
+
+it("opens a boss's session from a question without answering it", () => {
+  const target = {
+    sessionId: "d67e1bc5-1111-4222-8333-444455556666",
+    projectId: "p",
+    path: "/open",
+    href: "/open",
+  };
+  const id = target.sessionId.slice(0, 8);
+  const onClick = vi.fn((event: MouseEvent) => {
+    event.preventDefault();
+    return true;
+  });
+  const boss = {
+    links: {
+      find: (text: string) =>
+        text.length >= 8 && target.sessionId.includes(text)
+          ? target
+          : undefined,
+    },
+    onClick,
+    onContextMenu: vi.fn(() => true),
+    onPointerOver: vi.fn(),
+  };
+  const submit = vi.fn(async () => true);
+  const state = {
+    questions: [
+      {
+        id: "q",
+        messageId: "m",
+        renderId: "m",
+        index: 0,
+        title: `Stop ${id}?`,
+        options: [`Stop ${id}`, "Keep deadbeef"],
+        mode: "async",
+        age: 0,
+      },
+    ],
+    records: {},
+    activeId: null,
+    submittingId: null,
+    update: vi.fn(),
+    submit,
+  };
+  const asked = {
+    question: "Which one?",
+    header: id,
+    multiSelect: false,
+    options: [{ label: `Use ${id}`, description: `It is ${id}` }],
+  };
+  const { container } = show(
+    <BossSessionLinksContext value={boss}>
+      <AsyncQuestionsContext.Provider value={state as never}>
+        <AsyncQuestionMessage renderId="m" text="" fallback={() => null} />
+      </AsyncQuestionsContext.Provider>
+      <QuestionAnswerPanel
+        request={{ toolInput: { questions: [asked] } } as never}
+        sessionId="s"
+        onSubmit={vi.fn()}
+        onDeny={vi.fn()}
+      />
+    </BossSessionLinksContext>,
+  );
+  const anchors = screen.getAllByRole("link", { name: id });
+  // Card title and option; then the panel's header, label and description.
+  expect(anchors).toHaveLength(5);
+  expect(container.querySelector("button a, a button")).toBeNull();
+  for (const anchor of anchors) fireEvent.click(anchor);
+  expect(onClick).toHaveBeenCalledTimes(5);
+  expect(submit).not.toHaveBeenCalled();
+  expect(
+    screen
+      .getByRole("button", { name: `Use ${id}` })
+      .getAttribute("aria-pressed"),
+  ).toBe("false");
+  fireEvent.contextMenu(anchors[1]!);
+  expect(boss.onContextMenu).toHaveBeenCalledTimes(1);
 });

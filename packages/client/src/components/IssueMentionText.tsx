@@ -1,6 +1,5 @@
 import { createContext, Fragment, type ReactNode, useContext } from "react";
 import type { IssueMentionLinks } from "../lib/issueMentionLinks";
-import { LinkifiedText } from "./ui/LinkifiedText";
 import styles from "./ui/LinkifiedText.module.css";
 
 export const IssueMentionLinksContext = createContext<IssueMentionLinks | null>(
@@ -43,15 +42,5 @@ export function IssueMentionText({
       {parts}
       {renderText ? renderText(rest) : rest}
     </>
-  );
-}
-
-/** Plain text with its URLs and known issue mentions linked. */
-export function IssueLinkedText({ text }: { text: string }) {
-  return (
-    <LinkifiedText
-      text={text}
-      renderText={(plain) => <IssueMentionText text={plain} />}
-    />
   );
 }

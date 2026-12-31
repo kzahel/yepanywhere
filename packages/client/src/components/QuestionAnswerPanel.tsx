@@ -1,7 +1,6 @@
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
-  useContext,
   useEffect,
   useId,
   useRef,
@@ -9,11 +8,14 @@ import {
 } from "react";
 import { useQuestionOtherDrafts } from "../hooks/useDrafts";
 import { useI18n } from "../i18n";
-import type { IssueMentionLinks } from "../lib/issueMentionLinks";
 import type { InputRequest, UserQuestionAnswers } from "../types";
 import type { AskUserQuestionInput, Question } from "./renderers/tools/types";
 import styles from "./QuestionAnswerPanel.module.css";
-import { IssueLinkedText, IssueMentionLinksContext } from "./IssueMentionText";
+import {
+  MentionLinkedText,
+  useBossSessionLinkEvents,
+  useMentionsIn,
+} from "./MentionLinkedText";
 import { Button } from "./ui/Button";
 import { TextInput } from "./ui/Field";
 import { LinkableCard } from "./ui/LinkableCard";
@@ -24,10 +26,6 @@ const OTHER_ANSWER = "__other__";
 function cx(...classNames: (string | false | undefined)[]): string {
   return classNames.filter(Boolean).join(" ");
 }
-function issueMentions(text: string, links: IssueMentionLinks): string[] {
-  return [...text.matchAll(links.pattern)].map(([key]) => key);
-}
-
 type SelectedAnswers = Record<string, string[]>;
 
 function getSelections(
@@ -83,7 +81,8 @@ export function QuestionAnswerPanel({
 
   const optionId = useId();
   const contentRef = useRef<HTMLDivElement>(null);
-  const issueLinks = useContext(IssueMentionLinksContext);
+  const mentionsIn = useMentionsIn();
+  const sessionLinkEvents = useBossSessionLinkEvents();
   const otherInputRef = useRef<HTMLInputElement>(null);
 
   const currentQuestion = questions[currentTab];
@@ -277,15 +276,12 @@ export function QuestionAnswerPanel({
     ],
   );
 
-  // A tab is a button and a lone question has no tab, so an issue only the
-  // header names gets its link above the question.
-  const headerAddsMention =
-    issueLinks !== null &&
-    !!currentQuestion?.header &&
-    issueMentions(currentQuestion.header, issueLinks).some(
-      (key) =>
-        !issueMentions(currentQuestion.question, issueLinks).includes(key),
-    );
+  // A tab is a button and a lone question has no tab, so what only the header
+  // names gets its link above the question.
+  const asked = mentionsIn(currentQuestion?.question ?? "");
+  const headerAddsMention = mentionsIn(currentQuestion?.header ?? "").some(
+    (mention) => !asked.includes(mention),
+  );
 
   if (!questions.length) {
     return (
@@ -299,7 +295,11 @@ export function QuestionAnswerPanel({
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: keyboard shortcuts for the focusable buttons inside
-    <div className={styles.wrapper} onKeyDown={handleKeyDown}>
+    <div
+      className={styles.wrapper}
+      onKeyDown={handleKeyDown}
+      {...sessionLinkEvents}
+    >
       {/* Floating toggle button */}
       <Button
         variant="secondary"
@@ -360,11 +360,11 @@ export function QuestionAnswerPanel({
             <div className={styles.content} ref={contentRef}>
               {headerAddsMention && (
                 <div className={styles.text}>
-                  <IssueLinkedText text={currentQuestion.header} />
+                  <MentionLinkedText text={currentQuestion.header} />
                 </div>
               )}
               <div className={styles.text}>
-                <IssueLinkedText text={currentQuestion.question} />
+                <MentionLinkedText text={currentQuestion.question} />
               </div>
 
               <div className={styles.optionsList}>
@@ -396,14 +396,14 @@ export function QuestionAnswerPanel({
                       </span>
                       <div className={styles.optionText}>
                         <span className={styles.optionLabel}>
-                          <IssueLinkedText text={option.label} />
+                          <MentionLinkedText text={option.label} />
                         </span>
                         {option.description && (
                           <span
                             id={`${optionId}-${index}`}
                             className={styles.optionDesc}
                           >
-                            <IssueLinkedText text={option.description} />
+                            <MentionLinkedText text={option.description} />
                           </span>
                         )}
                       </div>

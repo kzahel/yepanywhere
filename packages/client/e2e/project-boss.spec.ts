@@ -547,6 +547,36 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     await page.goBack();
     await page.waitForURL(new RegExp(`/sessions/${bossId}$`));
 
+    // In a question they work as in prose, and never answer it.
+    await composer.fill("");
+    await composer.pressSequentially(
+      `QUESTION[Stop ${queryRef}?|Stop ${queryRef} now]`,
+    );
+    await page.keyboard.press("Enter");
+    const asked = page.locator("[data-async-question-reply]");
+    const inQuestion = asked.locator("a[data-boss-session-link]");
+    await expect(inQuestion).toHaveText([queryRef, queryRef]);
+    const inOption = inQuestion.last();
+    await inOption.hover();
+    await expect(card).toContainText(QUERY);
+    await capture(page, "question-mention", () => inOption.hover());
+    await inOption.click({ button: "right" });
+    await expect(composer).toHaveValue(queryRef);
+    await expect(composer).toBeFocused();
+    await composer.fill("");
+    const beside = page.context().waitForEvent("page");
+    await inOption.click({ button: "middle" });
+    const other = await beside;
+    await other.waitForURL(new RegExp(`/sessions/${ids[QUERY]}$`));
+    await other.close();
+    await inOption.click();
+    await page.waitForURL(new RegExp(`/sessions/${ids[QUERY]}$`));
+    await page.goBack();
+    await page.waitForURL(new RegExp(`/sessions/${bossId}$`));
+    await expect(
+      asked.getByRole("button", { name: `Stop ${queryRef} now` }),
+    ).toBeEnabled();
+
     // The + starts a session under this boss with the draft as its prompt.
     const add = page.locator("[data-boss-preset-button]");
     const start = async (text: string, how: () => Promise<void>) => {

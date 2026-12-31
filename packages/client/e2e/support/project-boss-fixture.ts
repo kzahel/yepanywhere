@@ -12,7 +12,7 @@ import {
 
 /**
  * A model endpoint that keeps what it was sent and answers every request with
- * the REPLY[…] its last message asks for, or a word.
+ * the REPLY[…] or QUESTION[title|option] its last message asks for, or a word.
  */
 export async function startBossModel() {
   const requests: string[] = [];
@@ -26,7 +26,10 @@ export async function startBossModel() {
     }
     requests.push(body);
     const asked = JSON.stringify(JSON.parse(body).messages?.at(-1) ?? "");
-    const reply = /REPLY\[(.*?)\]/.exec(asked)?.[1] ?? "On it.";
+    const question = /QUESTION\[(.*?)\|(.*?)\]/.exec(asked);
+    const reply = question
+      ? `[YA-ASK mode=async]\nQ: ${question[1]}\nOptions: ${question[2]} | Neither\n[/YA-ASK]`
+      : (/REPLY\[(.*?)\]/.exec(asked)?.[1] ?? "On it.");
     res.setHeader("Content-Type", "text/event-stream");
     const event = (type: string, fields: Record<string, unknown>) =>
       res.write(

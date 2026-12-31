@@ -294,14 +294,17 @@ reported its commands; a session's first message goes out before that, so there
   - Presets are `projectBoss.presets` in the server's settings, shared by every
     browser. A server without `project-boss-presets` (0.16.1) knows neither
     them nor `bossProjectId`, and there the **+** is not shown.
-- **Session ids in the boss's prose are links** (graehl, 2026-12-30): eight or
+- **Session ids in the boss's prose and questions are links** (graehl,
+  2026-12-30): eight or
   more characters found in the id of exactly one session on its roster. Other
   hashes, ids of sessions not on the roster, code blocks, pieces of paths or
   addresses, and an id only partly in bold or other formatting stay text.
   Hovering shows the sidebar's session card. A click opens the session, and a
   middle click opens it in a new tab. A right-click puts the reference at the
   composer's caret, with a space where it would touch other text;
-  Shift+right-click and a long press keep the browser's menu.
+  Shift+right-click and a long press keep the browser's menu. In a question's
+  options such a link acts as an [issue link](issue-session-associations.md#user-contract)
+  does there: it never chooses or sends the option.
 - **Asking the boss.** The boss can put a session under itself or let it go
   (`ya-v0 adopt`, `ya-v0 release`), and the rail, folder and header show it as
   they do the user's own change (graehl, 2026-12-25). Its prompt says to do this

@@ -19,7 +19,13 @@ import { useI18n } from "../i18n";
 import type { AsyncQuestion } from "../lib/asyncQuestions";
 import { annotateIssueMentionsHtml } from "../lib/issueMentionLinks";
 import styles from "./AsyncQuestions.module.css";
-import { IssueLinkedText, IssueMentionLinksContext } from "./IssueMentionText";
+import { BossSessionLinksContext } from "../contexts/BossSessionLinksContext";
+import { annotateBossSessionLinksHtml } from "../lib/bossSessionLinks";
+import { IssueMentionLinksContext } from "./IssueMentionText";
+import {
+  MentionLinkedText,
+  useBossSessionLinkEvents,
+} from "./MentionLinkedText";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
@@ -40,6 +46,8 @@ function InlineQuestion({
   const publicShare = usePublicShareContext();
   const basePath = useRemoteBasePath();
   const issueLinks = useContext(IssueMentionLinksContext);
+  const bossLinks = useContext(BossSessionLinksContext)?.links ?? null;
+  const sessionLinkEvents = useBossSessionLinkEvents();
   const root = useRef<HTMLDivElement>(null);
   const [error, setError] = useState(false);
   const record = state.records[question.id];
@@ -49,21 +57,24 @@ function InlineQuestion({
   const update = state.update;
   const titleHtml = useMemo(
     () =>
-      annotateIssueMentionsHtml(
-        renderFixedFontRichContent(question.title, {
-          diffAware: false,
-          linkifyUrls: true,
-          projectId:
-            sessionMetadata?.files.projectId ??
-            publicShare?.projectId ??
-            undefined,
-          projectPath: sessionMetadata?.files.projectPath ?? undefined,
-          basePath,
-          publicShare,
-          projectPathLinks:
-            projectPaths || publicShare ? projectPathLinks : undefined,
-        }).html,
-        issueLinks,
+      annotateBossSessionLinksHtml(
+        annotateIssueMentionsHtml(
+          renderFixedFontRichContent(question.title, {
+            diffAware: false,
+            linkifyUrls: true,
+            projectId:
+              sessionMetadata?.files.projectId ??
+              publicShare?.projectId ??
+              undefined,
+            projectPath: sessionMetadata?.files.projectPath ?? undefined,
+            basePath,
+            publicShare,
+            projectPathLinks:
+              projectPaths || publicShare ? projectPathLinks : undefined,
+          }).html,
+          issueLinks,
+        ),
+        bossLinks,
       ),
     [
       question.title,
@@ -74,6 +85,7 @@ function InlineQuestion({
       projectPathLinks,
       projectPaths,
       issueLinks,
+      bossLinks,
     ],
   );
   useEffect(() => {
@@ -133,6 +145,7 @@ function InlineQuestion({
     <div
       className={`${styles.inlineQuestion} ${active ? styles.activeQuestion : ""} ${hidden ? styles.dismissedQuestion : ""}`}
       data-async-question-reply={question.id}
+      {...sessionLinkEvents}
     >
       <div ref={root}>
         <MarkdownPreview className={styles.questionTitle} html={titleHtml} />
@@ -151,7 +164,7 @@ function InlineQuestion({
                 >
                   <span aria-hidden="true">•</span>
                   <span>
-                    <IssueLinkedText text={option} />
+                    <MentionLinkedText text={option} />
                   </span>
                 </LinkableSelectableCard>
               </li>
