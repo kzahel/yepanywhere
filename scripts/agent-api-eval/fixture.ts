@@ -107,7 +107,7 @@ export async function createFixture(
               operation === "respond" &&
               (!approvalPending ||
                 pendingId !== "permission-001" ||
-                response !== "approve")
+                response?.response !== "approve")
             )
               throw new CoreApiError(
                 "request_not_pending",

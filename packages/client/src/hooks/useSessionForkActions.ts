@@ -53,6 +53,7 @@ export function useSessionForkActions({
   basePath,
   navigate,
   draftControlsRef,
+  releaseComposer,
   attachments,
   uploadProgress,
   forkAfterDisabled,
@@ -75,6 +76,8 @@ export function useSessionForkActions({
   basePath: string;
   navigate: NavigateFunction;
   draftControlsRef: RefObject<DraftControls | null>;
+  /** Ends a reply to another session that the composer holds. */
+  releaseComposer: () => void;
   attachments: readonly ComposerAttachment[];
   uploadProgress: readonly UploadProgress[];
   forkAfterDisabled: boolean;
@@ -440,6 +443,7 @@ export function useSessionForkActions({
         showToast(t("forkAfterTurnPending"), "error");
         return false;
       }
+      releaseComposer();
       setForkSummaryDraft({
         sourceMessageId: messageId,
       });
@@ -448,6 +452,7 @@ export function useSessionForkActions({
     },
     [
       draftControlsRef,
+      releaseComposer,
       attachments.length,
       forkAfterDisabled,
       showToast,
@@ -479,6 +484,7 @@ export function useSessionForkActions({
         void submitForkAfterSummary(firstUserId, instructions.trim());
         return true;
       }
+      releaseComposer();
       setForkSummaryDraft({
         sourceMessageId: firstUserId,
       });
@@ -487,6 +493,7 @@ export function useSessionForkActions({
     },
     [
       draftControlsRef,
+      releaseComposer,
       attachments.length,
       forkAfterDisabled,
       messages,

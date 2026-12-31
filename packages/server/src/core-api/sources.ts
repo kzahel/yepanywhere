@@ -17,6 +17,7 @@ import type {
   ConversationFollowQuery,
   ConversationReadQuery,
 } from "./conversation.js";
+import type { ConversationWindowRead } from "./conversation-window.js";
 import type { InboxReader } from "./inbox-contracts.js";
 import type { LaunchDefaults } from "./launch-resolution.js";
 import type { ApiProviderUsage } from "./provider-usage-contracts.js";
@@ -99,6 +100,8 @@ export interface CoreApiSources {
     query: ConversationReadQuery,
     signal?: AbortSignal,
   ): Promise<ApiConversation>;
+  /** The messages around one, by the transcript's own message ids. */
+  conversationWindow?: ConversationWindowRead;
   /** Saved choices for a launch from this session, or from no session. */
   launchDefaults?(callerSessionId: string | undefined): LaunchDefaults;
   /** Whether access rules let a project's sessions run in this worktree. */

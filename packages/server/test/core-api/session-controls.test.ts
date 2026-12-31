@@ -140,7 +140,7 @@ function fixture(onSessionLookup?: () => void) {
   };
 }
 it.each(["ui", "api"])(
-  "resolves a real pending approval exactly once when %s wins, without treating questions as permissions",
+  "resolves a real pending approval exactly once when %s wins, and takes answers to questions",
   async (winner) => {
     const f = fixture();
     const approval = f.process.handleToolApproval(
@@ -186,17 +186,55 @@ it.each(["ui", "api"])(
           await f.app.request("/v0/servers/self/sessions/worker/requests")
         ).json()
       ).items[0],
-    ).toMatchObject({ id: questionId, kind: "question", canRespond: false });
+    ).toMatchObject({ id: questionId, kind: "question", canRespond: true });
+    // An approval without answers would leave the session guessing.
+    for (const [index, answers] of [
+      undefined,
+      { "Other?": "Yes" },
+      { "Choose?": "Yes", "Other?": "No" },
+    ].entries())
+      expect(
+        (
+          await f.post(`requests/${questionId}/response`, {
+            requestId: `question-bad-00${index}`,
+            response: "approve",
+            answers,
+          })
+        ).status,
+      ).toBe(400);
     expect(
       (
         await f.post(`requests/${questionId}/response`, {
-          requestId: "question-deny-001",
-          response: "deny",
+          requestId: "question-answer-001",
+          response: "approve",
+          answers: { "Choose?": ["A", "B"] },
+        })
+      ).status,
+    ).toBe(202);
+    expect(await question).toMatchObject({
+      behavior: "allow",
+      updatedInput: { answers: { "Choose?": ["A", "B"] } },
+    });
+    const secret = f.process.handleToolApproval(
+      "AskUserQuestion",
+      { questions: [{ id: "token", question: "Token?", isSecret: true }] },
+      { signal: new AbortController().signal },
+    );
+    const secretId = f.process.getPendingInputRequest()!.id;
+    expect(f.commands.requests("worker").items[0]).toMatchObject({
+      canRespond: false,
+    });
+    expect(
+      (
+        await f.post(`requests/${secretId}/response`, {
+          requestId: "question-secret-001",
+          response: "approve",
+          answers: { token: "x" },
         })
       ).status,
     ).toBe(409);
-    f.process.respondToInput(questionId, "deny");
-    await question;
+    f.process.respondToInput(secretId, "deny");
+    await secret;
   },
 );
 it("records actual hard-abort and stop outcomes and never repeats them against a later incumbent", async () => {

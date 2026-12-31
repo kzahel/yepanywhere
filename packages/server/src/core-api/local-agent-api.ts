@@ -1,6 +1,9 @@
 import { filedProjectId } from "../metadata/session-working-project.js";
 import type { RemoteAccessService } from "../remote-access/RemoteAccessService.js";
-import type { ConversationSubscriptions } from "../conversation/conversation-subscriptions.js";
+import type {
+  ConversationSubscriptions,
+  OpenConversationSource,
+} from "../conversation/conversation-subscriptions.js";
 import type { SessionMetadataService } from "../metadata/index.js";
 import { localPeerHost } from "../peer-api/connection-contracts.js";
 import type { PeerAccessManager } from "../peer-api/manager.js";
@@ -27,6 +30,8 @@ import {
   createConversationFollow,
   createConversationRead,
 } from "./conversation.js";
+import { deliveredTurnSenderIds } from "../sessions/delivered-turn-senders.js";
+import { createConversationWindowRead } from "./conversation-window.js";
 import { ownedApiSessions } from "./owned-sessions.js";
 import { createProductionApiCommands } from "./production-commands.js";
 import {
@@ -64,6 +69,7 @@ interface LocalAgentApiDeps {
   retainedCollections: RetainedSessionCollections;
   retainedQueryDeps: RetainedItemsDeps;
   conversationSubscriptions: ConversationSubscriptions;
+  openConversation: OpenConversationSource;
   projectAppStore: ProjectAppStore;
   projectStoragePolicy: ProjectStoragePolicy;
   effectiveDataDir: string;
@@ -93,6 +99,7 @@ export function createLocalAgentApi(
     retainedCollections,
     retainedQueryDeps,
     conversationSubscriptions,
+    openConversation,
     projectAppStore,
     projectStoragePolicy,
     effectiveDataDir,
@@ -164,6 +171,13 @@ export function createLocalAgentApi(
       hiddenProjects: (username) => projectAppStore.hiddenProjectIds(username),
     }),
     conversation: createConversationRead(conversationSubscriptions),
+    conversationWindow: createConversationWindowRead(
+      openConversation,
+      (sessionId) =>
+        options.sessionMetadataService
+          ? deliveredTurnSenderIds(sessionId, options.sessionMetadataService)
+          : new Map(),
+    ),
     followConversation: createConversationFollow(
       conversationSubscriptions,
       publicServerId,

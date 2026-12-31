@@ -83,7 +83,8 @@ export function deliveredTurnSenderIds(
   );
 }
 
-function senderOf(
+/** The session that sent a user turn, where `senderIds` names one. */
+export function senderOf(
   { type, uuid, id, inputMessageIds }: MessageIdentity,
   senderIds: ReadonlyMap<string, string>,
 ): string | undefined {

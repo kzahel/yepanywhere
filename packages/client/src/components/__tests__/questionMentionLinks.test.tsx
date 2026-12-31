@@ -194,7 +194,7 @@ it("links issues in async question cards without sending the option", () => {
   fireEvent.click(screen.getByRole("link", { name: "AIP-3" }));
   expect(submit).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Do AIP-3" }));
-  expect(submit).toHaveBeenCalledWith(asked, "Do AIP-3");
+  expect(submit).toHaveBeenCalledWith(asked, "Do AIP-3", undefined);
   unmount();
 
   // Without the feature's links, as in a public share, the text is plain.
@@ -237,6 +237,7 @@ it("opens a boss's session from a question without answering it", () => {
   });
   const boss = {
     links: {
+      byId: () => undefined,
       find: (text: string) =>
         text.length >= 8 && target.sessionId.includes(text)
           ? target

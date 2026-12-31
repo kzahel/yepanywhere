@@ -49,6 +49,29 @@ describe("parseYaAskBlocks", () => {
     ).toMatchObject([{ title: "Real?" }]);
   });
 
+  it("reads whose question a block passes on, with or without its words", () => {
+    const passed = (attributes: string, body = "") =>
+      parseYaAskBlocks(`[YA-ASK ${attributes}]\n${body}\n[/YA-ASK]`);
+    const target = { sessionId: "w1", ask: { messageId: "m:2", index: 1 } };
+    expect(passed("mode=async session=w1 ask=m:2:1")).toEqual([
+      { mode: "async", title: "", options: [], target },
+    ]);
+    // In any order, with an attribute a later version may add.
+    expect(
+      passed("ask=m:2:1 later=x session=w1 mode=blocking", "Q: Shorter?"),
+    ).toEqual([{ mode: "blocking", title: "Shorter?", options: [], target }]);
+    expect(passed("mode=async session=w1 request=r9")).toMatchObject([
+      { target: { sessionId: "w1", requestId: "r9" } },
+    ]);
+    for (const attributes of [
+      "session=w1 ask=m:1",
+      "mode=async session=w1",
+      "mode=async session=w1 ask=m",
+      "mode=async ask=m:1",
+    ])
+      expect(passed(attributes), attributes).toEqual([]);
+  });
+
   it("drops a block that is malformed or not finished", () => {
     for (const text of [
       block("later", "Q: Mode?"),

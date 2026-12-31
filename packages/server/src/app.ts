@@ -25,7 +25,7 @@ import { createSessionWakeService } from "./services/session-wake-delivery.js";
 import { createProjectQueueScheduler } from "./services/project-queue-scheduling.js";
 import {
   catalogConversationRows,
-  createCatalogConversationSubscriptions,
+  createCatalogConversationSource,
 } from "./conversation/catalog-conversation-subscriptions.js";
 import { ConversationFiles } from "./conversation/conversation-files.js";
 import { createConversationRowReader } from "./conversation/provider-conversation-source.js";
@@ -42,7 +42,7 @@ import { mountAgentAuthRouterRoutes } from "./routes/agent-auth-router.js";
 import { DraftStore } from "./drafts/DraftStore.js";
 import { deliveredUserTurns } from "./metadata/non-human-user-turn.js";
 import { createDraftRoutes } from "./routes/drafts.js";
-import type { ConversationSubscriptions } from "./conversation/conversation-subscriptions.js";
+import { ConversationSubscriptions } from "./conversation/conversation-subscriptions.js";
 import { retireLegacyComputerControl } from "./machine-control/legacy-retirement.js";
 import { mountMachineControl } from "./routes/machine-control.js";
 import type { HttpBindings } from "@hono/node-server";
@@ -102,6 +102,7 @@ import {
   createBrowserDebugClientRoutes,
 } from "./routes/browser-debug.js";
 import { createDesktopBootstrapRoutes } from "./routes/desktop-bootstrap.js";
+import { createProjectBossAnswerRoutes } from "./routes/project-boss-answers.js";
 import { createProjectBossRoutes } from "./routes/project-boss.js";
 import {
   apiLaunchDefaults,
@@ -782,7 +783,14 @@ export function createApp(options: AppOptions): AppResult {
         projectName: (id) => projectDisplayName(decodeProjectId(id)),
       })
     : undefined;
-  if (projectBosses) app.route("/api", createProjectBossRoutes(projectBosses));
+  if (projectBosses)
+    app.route("/api", createProjectBossRoutes(projectBosses)).route(
+      "/api",
+      createProjectBossAnswerRoutes(
+        projectBosses,
+        () => localAgentApi.localCore,
+      ),
+    );
 
   supervisor = createAppSupervisor(options, {
     getSupervisor: () => supervisor,
@@ -1077,13 +1085,14 @@ export function createApp(options: AppOptions): AppResult {
   });
   app.route("/api", mediaGallery.routes);
   providerObservations.attachRetainedCollections(retainedCollections);
-  conversationSubscriptions = createCatalogConversationSubscriptions(options, {
+  const openConversation = createCatalogConversationSource(options, {
     readerFactory,
     retainedCollections,
     sessionReadLifetime,
     supervisor,
     focusedSessionWatchManager,
   });
+  conversationSubscriptions = new ConversationSubscriptions(openConversation);
   if (draftStore)
     app.route(
       "/api/drafts",
@@ -1166,6 +1175,7 @@ export function createApp(options: AppOptions): AppResult {
     retainedCollections,
     retainedQueryDeps,
     conversationSubscriptions,
+    openConversation,
     projectAppStore,
     projectStoragePolicy,
     effectiveDataDir,

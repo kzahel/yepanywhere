@@ -4,6 +4,7 @@ import {
   askFingerprint,
   parseYaAskBlocks,
   YA_ASK_MARKER,
+  yaAskTitle,
 } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import {
   parseYaDoneBlocks,
@@ -146,7 +147,8 @@ const previews = createTailPointQuery<QuestionSummary>({
             typeof record.timestamp === "string" ? record.timestamp : undefined,
           questions: parseYaAskBlocks(text).map((ask) => ({
             ...ask,
-            askFingerprint: askFingerprint(ask),
+            // As the client names one that has no words of its own.
+            askFingerprint: askFingerprint({ ...ask, title: yaAskTitle(ask) }),
           })),
           done: parseYaDoneBlocks(text),
         });

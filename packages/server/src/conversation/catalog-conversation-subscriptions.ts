@@ -11,7 +11,7 @@ import type { createSessionReaders } from "../sessions/session-readers.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import type { EventBus, FocusedSessionWatchManager } from "../watcher/index.js";
 import type { ConversationSourceDependencies } from "./conversation-source.js";
-import { ConversationSubscriptions } from "./conversation-subscriptions.js";
+import type { OpenConversationSource } from "./conversation-subscriptions.js";
 import { createProviderConversationSource } from "./provider-conversation-source.js";
 import { filedProjectId } from "../metadata/session-working-project.js";
 
@@ -102,10 +102,10 @@ export function catalogConversationRows(
 }
 
 /**
- * Conversation subscriptions whose sources are resolved from the retained
- * session catalog, by exact native identity where the session has one.
+ * Opens conversation sources that are resolved from the retained session
+ * catalog, by exact native identity where the session has one.
  */
-export function createCatalogConversationSubscriptions(
+export function createCatalogConversationSource(
   options: CatalogConversationOptions,
   {
     readerFactory,
@@ -114,31 +114,29 @@ export function createCatalogConversationSubscriptions(
     supervisor,
     focusedSessionWatchManager,
   }: CatalogConversationDeps,
-): ConversationSubscriptions {
-  return new ConversationSubscriptions(
-    createProviderConversationSource({
-      readerFactory,
-      metadata: options.sessionMetadataService,
-      sessionIndexService: options.sessionIndexService,
-      resolve: catalogConversationRows(options, {
-        retainedCollections,
-        sessionReadLifetime,
-      }),
-      getProcess: (sessionId) => supervisor.getProcessForSession(sessionId),
-      watch: (row, invalidate) =>
-        focusedSessionWatchManager.subscribe(
-          {
-            sessionId: row.sessionId,
-            projectId: filedProjectId(
-              options.sessionMetadataService,
-              options.sessionMetadataService?.getMetadata(row.sessionId),
-              row.projectId,
-            ),
-            providerHint: row.provider ?? row.catalogFamily,
-          },
-          invalidate,
-        ),
-      eventBus: options.eventBus,
+): OpenConversationSource {
+  return createProviderConversationSource({
+    readerFactory,
+    metadata: options.sessionMetadataService,
+    sessionIndexService: options.sessionIndexService,
+    resolve: catalogConversationRows(options, {
+      retainedCollections,
+      sessionReadLifetime,
     }),
-  );
+    getProcess: (sessionId) => supervisor.getProcessForSession(sessionId),
+    watch: (row, invalidate) =>
+      focusedSessionWatchManager.subscribe(
+        {
+          sessionId: row.sessionId,
+          projectId: filedProjectId(
+            options.sessionMetadataService,
+            options.sessionMetadataService?.getMetadata(row.sessionId),
+            row.projectId,
+          ),
+          providerHint: row.provider ?? row.catalogFamily,
+        },
+        invalidate,
+      ),
+    eventBus: options.eventBus,
+  });
 }

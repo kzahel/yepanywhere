@@ -67,3 +67,34 @@ export const projectBossPresets = {
       "Older servers drop the fields, so a saved preset would vanish and a session would start outside the boss's roster.",
   },
 } as const satisfies ServerCapabilityDefinition;
+
+export const projectBossDirectAnswers = {
+  id: CAPABILITY_ID_ALLOCATIONS.projectBossDirectAnswers.id,
+  name: "project-boss-direct-answers",
+  kind: "permanent",
+  area: "sessions",
+  introducedIn: "0.16.1",
+  advertisement: { kind: "version-implied" },
+  description:
+    "Read the messages around a question of a session under a boss, and tell the boss with its next note what the user answered that session directly.",
+  clientFallback:
+    "Show no question context on hover and tell the boss nothing. Links, and answers through the ordinary message and input routes, still work.",
+  serverContract: {
+    routeModules: ["packages/server/src/routes/project-boss-answers.ts"],
+    routes: [
+      "GET /api/sessions/:sessionId/ask-context",
+      "POST /api/sessions/:sessionId/project-boss/answers",
+    ],
+    requestFields: ["around", "before", "after", "pointer", "answer"],
+    responseFields: [
+      "messages",
+      "messages[].html",
+      "messages[].questions",
+      "recorded",
+    ],
+  },
+  lifecycle: {
+    kind: "permanent",
+    reason: "Older servers have neither route.",
+  },
+} as const satisfies ServerCapabilityDefinition;

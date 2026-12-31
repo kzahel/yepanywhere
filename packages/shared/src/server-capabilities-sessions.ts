@@ -2,6 +2,7 @@ import { condensedSessionDetail } from "./server-capabilities-condensed-detail.j
 import { inboxHierarchy } from "./server-capabilities-inbox-hierarchy.js";
 import {
   projectBoss,
+  projectBossDirectAnswers,
   projectBossPresets,
 } from "./server-capabilities-project-boss.js";
 import { sessionRowsById } from "./server-capabilities-session-rows.js";
@@ -743,6 +744,7 @@ export const SESSIONS_SERVER_CAPABILITIES = {
   sessionLabels,
   deletedWorktreeHandoff,
   projectBoss,
+  projectBossDirectAnswers,
   projectBossPresets,
   sessionRowsById,
   steerQueuedMessages,

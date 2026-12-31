@@ -55,11 +55,11 @@ import {
   waitsQuery,
   waitSummarySchema,
 } from "./session-wait-contracts.js";
+import { conversationReadFields } from "./conversation-window.js";
 import { z } from "zod";
 import { SESSION_INBOX_VISIBILITIES } from "@yep-anywhere/shared";
 import { backingStoreSchema } from "./backing-store.js";
 import {
-  conversationQuery,
   conversationSchema,
   followQuery,
   followSchema,
@@ -70,7 +70,7 @@ import {
   updateSessionMetadataBody,
 } from "./session-metadata-contracts.js";
 
-export const API_REVISION = "2026-12-30.1";
+export const API_REVISION = "2026-12-31.1";
 const paginationQuery = z.object({
   cursor: z
     .string()
@@ -684,13 +684,13 @@ export const operationDocumentation: Record<
   requests: {
     summary: "Inspect pending approval or question",
     description:
-      "Read pending input with stable id, kind, description and canRespond. Questions are visible but cannot be answered through v0.",
+      "Read pending input with stable id, kind, description and canRespond. canRespond=false is only for the user, such as a secret.",
     example: "/v0/servers/{serverId}/sessions/{sessionId}/requests",
   },
   respond: {
     summary: "Answer a pending permission request",
     description:
-      'Requires management authority. POST {response:"approve"|"deny"} with Idempotency-Key. Uses the same native approval and audit path as the UI. A new answer to a resolved request returns request_not_pending. Questions cannot be answered. Retry the identical command/key to recover its receipt.',
+      'Requires management authority. POST {response:"approve"|"deny",answers?} with Idempotency-Key. A question needs answers with approve: one for each of toolInput.questions, keyed by its id or else its text. Uses the same native approval and audit path as the UI. A new answer to a resolved request returns request_not_pending. Retry the identical command/key to recover its receipt.',
     example:
       "/v0/servers/{serverId}/sessions/{sessionId}/requests/{requestId}/response",
   },
@@ -869,7 +869,7 @@ export const operationDocumentation: Record<
   conversation: {
     summary: "Read compact conversation and activity",
     description:
-      "Read exact user prose and agent Markdown, stable message ids, observed activity, bounded failure/media references and pending attention as one JSON object. Routine tool payloads, thinking and HTML are excluded. Defaults to maxMessages=20 within tailCompactions=2; applied ceilings are 100 messages and 20 compactions. Larger valid counts return 200 with requested/applied counts and serverLimit coverage. Byte-limited reads return partial history with coverage and truncated flags. idle is not proof of successful completion. Unsupported or unreadable history returns 503 conversation_unavailable, as does history not acquired within eight seconds: ask again, or read the file that scope names. A transcript that changes faster than it is read returns its latest whole read with completeForRequest=false and limitedBy unavailable. Missing anchors return 404 anchor_unavailable. Session detail exposes backingStore locations on the owning server. A launching session returns 409 session_not_ready.",
+      "Read exact user prose and agent Markdown, stable message ids, observed activity, bounded failure/media references and pending attention as one JSON object. Routine tool payloads, thinking and HTML are excluded. Defaults to maxMessages=20 within tailCompactions=2; applied ceilings are 100 messages and 20 compactions. Larger valid counts return 200 with requested/applied counts and serverLimit coverage. Byte-limited reads return partial history with coverage and truncated flags. idle is not proof of successful completion. Unsupported or unreadable history returns 503 conversation_unavailable, as does history not acquired within eight seconds: ask again, or read the file that scope names. A transcript that changes faster than it is read returns its latest whole read with completeForRequest=false and limitedBy unavailable. around instead reads the messages near one, without tool activity, and lists that one's questions with any answers. Missing anchors return 404 anchor_unavailable. Session detail exposes backingStore locations on the owning server. A launching session returns 409 session_not_ready.",
     example:
       "/v0/servers/{serverId}/sessions/{sessionId}/conversation?maxMessages=20",
   },
@@ -925,7 +925,7 @@ const operationQueries: Partial<
   scheduleRuns: scheduleOperationQueries.scheduleRuns.shape,
   followSession: sessionFollowQuery.shape,
   followInbox: inboxFollowQuery.shape,
-  conversation: conversationQuery.shape,
+  conversation: conversationReadFields.shape,
   followConversation: followQuery.shape,
   projects: paginationQuery.shape,
   providers: paginationQuery.shape,

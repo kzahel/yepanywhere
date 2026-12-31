@@ -1683,3 +1683,96 @@ it("wakes the boss at 5s when a Grok worker finishes a turn with [YA-DONE scope=
     await reader.close();
   }
 });
+
+it("says where each question is, so the boss can pass it on", async () => {
+  await bossOfTwo();
+  bosses.observe({
+    type: "session-updated",
+    sessionId: "a",
+    projectId: project,
+    asyncQuestions: {
+      questions: [
+        { messageId: "m1", index: 0, title: "Split?", mode: "async", age: 0 },
+        { messageId: "m1", index: 1, title: "Name?", mode: "async", age: 0 },
+      ],
+      omitted: false,
+    },
+    timestamp: "",
+  });
+  requests.b = {
+    id: "req-7",
+    sessionId: "b",
+    type: "question",
+    prompt: "Which?",
+    toolInput: { questions: [{ question: "Which one?" }] },
+    timestamp: "",
+  };
+  bosses.observe({
+    type: "process-state-changed",
+    sessionId: "b",
+    projectId: project,
+    activity: "waiting-input",
+    timestamp: "",
+  });
+  const { note } = splitProjectBossNote(send("boss", "Anything?"));
+  expect(note).toContain("async ask: Split? / Name? [ask=m1:0 ask=m1:1]");
+  expect(note).toContain("asks: Which one? [request=req-7]");
+});
+
+it("tells the boss of a direct answer with its next message, waking it for none", async () => {
+  await bossOfTwo();
+  const answer = {
+    sessionId: "a",
+    pointer: "ask=m1:0",
+    answer: "Yes,\nsplit it",
+  };
+  expect(await bosses.noteDirectAnswer(answer)).toBe(true);
+  // Nobody's boss hears of a session outside the roster.
+  expect(await bosses.noteDirectAnswer({ ...answer, sessionId: "x" })).toBe(
+    false,
+  );
+  await quiet(24 * 60 * MINUTE);
+  expect(delivered).toEqual([]);
+
+  const line = 'User answered a (ask=m1:0): "Yes, split it"';
+  // Lost with its message, it waits for the next one, also over a restart.
+  lose("boss", prepare("boss", "never read"));
+  bosses = connect();
+  expect(send("boss", "next")).toContain(line);
+  expect(send("boss", "again")).not.toContain("User answered");
+});
+
+it("keeps an answer through a compaction, and drops it with its session", async () => {
+  await bossOfTwo();
+  await bosses.noteDirectAnswer({
+    sessionId: "a",
+    pointer: "request=r1",
+    answer: "Drop it",
+  });
+  await bosses.noteDirectAnswer({
+    sessionId: "b",
+    pointer: "request=r2",
+    answer: "Keep it",
+  });
+  await bosses.end("b");
+  bosses.compacted("boss");
+  const { note } = splitProjectBossNote(send("boss", "next"));
+  expect(note).toContain('User answered a (request=r1): "Drop it"');
+  expect(note).not.toContain("Keep it");
+});
+
+it("forgets the answers of a session that leaves, also when it comes back", async () => {
+  await bossOfTwo();
+  for (const sessionId of ["a", "b"])
+    await bosses.noteDirectAnswer({
+      sessionId,
+      pointer: "request=r1",
+      answer: `from ${sessionId}`,
+    });
+  // Taken off by the user, and by the boss itself.
+  await bosses.end("a");
+  await bosses.setByBoss("boss", "b", false);
+  await bosses.addMember("a", project);
+  await bosses.setByBoss("boss", "b", true);
+  expect(send("boss", "next")).not.toContain("User answered");
+});

@@ -131,7 +131,8 @@ export function bossApiInstructions(
             `- Start the text of every follow-up with \`${messagePrefix} \` (after any /new-task header), because the session cannot otherwise tell your words from the user's. If it asks back, answer from what the user told you, or ask the user.`,
           ]
         : []),
-      "- `ya-v0 respond ID REQUEST --allow` or `--deny` answers an approval. Do it only where what the user told you already settles it, and say that you did. Questions cannot be answered this way.",
+      "- `ya-v0 respond ID REQUEST --allow` or `--deny` answers an approval. Do it only where what the user told you already settles it, and say that you did.",
+      '- In the news below, `[ask=MESSAGE:INDEX]` or `[request=REQUEST]` after a question says where it stands. `ya-v0 read ID --around MESSAGE` prints what the session said before it asked. When what the user told you, or your view of all the sessions, already settles a question, answer it yourself rather than trouble the user, and say that you did. For an `ask=`, send the session a follow-up that starts with `> ` and the exact question, then an empty line, then your answer, which is where your usual opening words go; Yep Anywhere then marks that question answered. For a `request=`, run `ya-v0 respond ID REQUEST --answer "..."`, with one `--answer` for each question in it. `ya-v0 requests ID` shows them.',
     );
   lines.push(
     `- With the user's next message Yep Anywhere tells you what happened under you: turns that ended, and approvals or questions that wait. ${unaskedNews(askAfterMinutes, doneAfterMinutes, newsAfterMinutes)} When you need to know sooner, run \`ya-v0 follow ID\` as a background command: it ends when that session's turn does, or when it needs the user.`,

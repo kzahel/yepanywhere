@@ -17,6 +17,8 @@ import {
 } from "../hooks/useBossStarts";
 import { SessionCreationRecovery } from "./SessionCreationRecovery";
 import styles from "../pages/SessionPage.module.css";
+import type { WorkerReplyMode } from "../hooks/useWorkerReply";
+import { workerReplyInput } from "./WorkerReplyBanner";
 import { BtwAsideStickyCards } from "./BtwAsideStickyCards";
 import { ComposerRails } from "./ComposerRails";
 import {
@@ -279,6 +281,8 @@ export interface SessionComposerFooterProps {
     typeof useBtwAsides
   >["toggleBtwAsideExpanded"];
   transcriptPositionStore: TranscriptPositionStore;
+  /** Set while the composer replies to a session under this boss. */
+  workerReply: WorkerReplyMode | null;
   transferBtwTurnToMotherComposer: (text: string) => void;
   uploadAttachedFiles: ReturnType<
     typeof useSessionAttachmentUploads
@@ -798,6 +802,7 @@ function FooterMessageInput(
           ? beginForkAfterInitialTurn
           : undefined
       }
+      {...workerReplyInput(props.workerReply)}
     />
   );
 }

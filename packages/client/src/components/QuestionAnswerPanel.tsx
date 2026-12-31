@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { requestQuestionKey } from "@yep-anywhere/shared/transcript/requestQuestions";
 import { useQuestionOtherDrafts } from "../hooks/useDrafts";
 import { useI18n } from "../i18n";
 import type { InputRequest, UserQuestionAnswers } from "../types";
@@ -36,7 +37,7 @@ function getSelections(
 }
 
 function getQuestionKey(question: Question | undefined): string | undefined {
-  return question?.id ?? question?.question;
+  return requestQuestionKey(question);
 }
 
 function isQuestionAnswered(selected: string[], otherText: string): boolean {

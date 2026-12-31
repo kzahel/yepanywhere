@@ -25,7 +25,9 @@ turn ended while a subagent still runs
 [session waits](#session-waits) and `resolvesWaitIds` on `createInput`. Revision
 `2026-12-30.1` adds [`busyness`](#session-state-following) to session reads and
 [`steerAfterSeconds`](#attributed-queued-input-and-consumption) to prompt input,
-and keeps a steer behind its sender's own queued input. The API remains alpha
+and keeps a steer behind its sender's own queued input. Revision
+`2026-12-31.1` adds [reads around a message](#messages-around-one-message) and
+question `answers` on `respond`. The API remains alpha
 and deliberately unstable.
 
 ## Inbox snapshots and following
@@ -399,6 +401,30 @@ anchor returns `404 anchor_unavailable`, without silently moving to the latest w
 served help and OpenAPI schema describe the same bounds and examples. A launch
 read lease can read this surface; no creation, sending or approval authority is
 added by this slice. Resource access is checked before acquiring history.
+
+#### Messages around one message
+
+Revision `2026-12-31.1`: `around=<messageId>` reads the messages near one
+instead of the latest, with `before` and `after` (0–10, 2 by default). It takes
+no other window parameter. `around=latest` stands for the agent's latest
+message. The id is the transcript's, as in `asyncQuestions` and in the
+`ask=<messageId>:<index>` of a [boss's news](project-boss.md#what-the-boss-is-told).
+
+- The response has the same schema. `coverage.aroundMessageId` is the message
+  found, and `laterInScope` says whether newer ones follow.
+- That message also lists its `questions`: index, title, options, mode, and the
+  `answer` it has had, by the rules of the session's own page
+  ([contract](provider-output-contract.md#answering-and-discovering-questions)):
+  the latest quote reply, whatever the user said next to a blocking question, or
+  YA's note of an answer to one that a boss passed on. Automatic turns answer
+  nothing, and those of another session only what they quote.
+- A message too long to return whole is `truncated`, with `bytes` in
+  `coverage.limitedBy`.
+- Tool activity and pending requests are not in it; read `requests` for those.
+- It looks through two compactions, then through 20. A message not found there
+  gives `404 anchor_unavailable`, and a source that is busy gives `503`.
+
+`ya-v0 read ID --around MESSAGE [--before N] [--after N]` prints it.
 
 Reads use the existing shared conversation observation owner. They add no
 independent scanner, permanent poll loop or per-token transcript read. A request
@@ -2315,13 +2341,23 @@ completion. Current payload/frame/deadline limits and four-second follows
 remain; no streaming or new waiter polling is introduced.
 
 `GET .../sessions/{id}/requests` lists the current pending input with stable id,
-kind, description, tool name/input and `canRespond`. Questions are visible
-with `canRespond:false`. `POST .../requests/{requestId}/response` accepts
-`{response:"approve"|"deny"}` and resolves the native permission request used
+kind, description, tool name/input and `canRespond`. It is false for a question
+with a secret, which only the user may type, and for one with any part that has
+no key to answer by.
+`POST .../requests/{requestId}/response` accepts
+`{response:"approve"|"deny",answers?}` and resolves the native permission request used
 by the UI, recording decisions through the existing optional approval audit
 log. A new command for a resolved/withdrawn request returns
 `409 request_not_pending`; an identical retry returns its original receipt.
-Combined approval/mode changes and question answers are unsupported.
+Combined approval/mode changes are unsupported.
+
+A question is answered with `approve` and `answers`, an object with exactly one
+answer for each entry of `toolInput.questions`, by its `id` or, where that is
+missing or empty, its text;
+anything else returns `400 invalid_request`. `deny` lets the session go on
+without an answer. The authority is that of an approval. `ya-v0 respond ID
+REQUEST --answer TEXT`, once for each question in order, builds it, and
+`--answers JSON` takes it whole.
 
 `cancel` and `stop` accept `{}`. All three control mutations require existing
 management authority and their peer operation grants, with session/project

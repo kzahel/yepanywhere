@@ -92,6 +92,15 @@
   border-radius: var(--radius-md);
   scroll-margin-block: 12px;
 }
+.worker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-block-end: 4px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
 .activeQuestion {
   border-color: light-dark(#bca477, #77613f);
 }

@@ -24,6 +24,7 @@
     "0.16.0": "2026-12-28"
   },
   "sourceIntroductions": {
+    "project-boss-direct-answers": "2026-12-31",
     "project-boss-presets": "2026-12-30",
     "steer-queued-messages": "2026-12-30",
     "session-rows-by-id": "2026-12-29",

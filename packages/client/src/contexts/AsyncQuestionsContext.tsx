@@ -55,8 +55,14 @@ interface AsyncQuestionsState {
   open(question: AsyncQuestion): void;
   returnToPrevious(): void;
   update(id: string, patch: Partial<AsyncQuestionRecord>): void;
-  submit(question: AsyncQuestion, answer: string): Promise<boolean>;
-  quote(question: AsyncQuestion): void;
+  /** `deliver` takes the answer elsewhere than to this session. */
+  submit(
+    question: AsyncQuestion,
+    answer: string,
+    deliver?: (answer: string) => Promise<boolean>,
+  ): Promise<boolean>;
+  /** `insert` prepares the composer otherwise than by quoting into it. */
+  quote(question: AsyncQuestion, insert?: () => void): void;
 }
 
 export const AsyncQuestionsContext = createContext<AsyncQuestionsState | null>(
@@ -254,7 +260,11 @@ export function AsyncQuestionsProvider({
   }, []);
 
   const submit = useCallback(
-    async (question: AsyncQuestion, answer: string) => {
+    async (
+      question: AsyncQuestion,
+      answer: string,
+      deliver?: (answer: string) => Promise<boolean>,
+    ) => {
       if (!answer.trim() || submitting.current) return false;
       const submittedVisit = visit.current;
       returnPosition.current ??= navigation.current?.capture() ?? null;
@@ -285,11 +295,18 @@ export function AsyncQuestionsProvider({
         passive: true,
       });
       try {
-        const sent = await callbacks.current.send(
-          `${quoteMarkdown(question.title)}\n\n${answer}`,
-        );
+        const sent = await (deliver
+          ? deliver(answer)
+          : callbacks.current.send(
+              `${quoteMarkdown(question.title)}\n\n${answer}`,
+            ));
         if (sent) {
-          update(question.id, { answer, draft: "", seen: true });
+          update(question.id, {
+            answer,
+            elsewhere: false,
+            draft: "",
+            seen: true,
+          });
           if (!moved && submittedVisit === visit.current) returnToPrevious();
           else if (submittedVisit === visit.current) {
             setActiveId(null);
@@ -312,12 +329,13 @@ export function AsyncQuestionsProvider({
   );
 
   const quoteQuestion = useCallback(
-    (question: AsyncQuestion) => {
+    (question: AsyncQuestion, insert?: () => void) => {
       open(question);
       setActiveId(null);
       setReturnAnchorId(null);
       returnPosition.current = null;
-      callbacks.current.quote(`${quoteMarkdown(question.title)}\n\n`);
+      if (insert) insert();
+      else callbacks.current.quote(`${quoteMarkdown(question.title)}\n\n`);
       update(question.id, { quoted: true, seen: true });
     },
     [open, update],

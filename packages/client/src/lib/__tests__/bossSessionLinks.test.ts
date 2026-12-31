@@ -25,6 +25,15 @@ const linked = (text: string) =>
     match.link.sessionId,
   ]);
 
+it("finds a session by its id or the start of it, not by another part", () => {
+  expect(links.byId(ASR)?.sessionId).toBe(ASR);
+  expect(links.byId("8c2c00be")?.sessionId).toBe(UNIFY);
+  // Prose may name a session by these.
+  expect(links.find("000000000002")?.sessionId).toBe(UNIFY);
+  expect(links.byId("000000000002")).toBeUndefined();
+  expect(links.byId("8c2c00b")).toBeUndefined();
+});
+
 describe("matchBossSessionLinks", () => {
   it("links the boss's own sessions and no other hash", () => {
     expect(

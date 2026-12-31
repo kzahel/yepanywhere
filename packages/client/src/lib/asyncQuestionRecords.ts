@@ -13,6 +13,8 @@ const recordSchema = z.object({
   seen: z.boolean(),
   answer: z.string().nullable(),
   quoted: z.boolean().optional(),
+  /** Answered in the session it is from, not on this card. */
+  elsewhere: z.boolean().optional(),
   edits: z.number().nonnegative(),
 });
 export type AsyncQuestionRecord = z.infer<typeof recordSchema>;

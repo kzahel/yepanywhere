@@ -52,6 +52,15 @@ describe("speech message prefixes", () => {
     expect(resolveSpeechMessagePrefix("custom", "Needs ")).toBe("Needs");
   });
 
+  it("goes after a quote that the text starts with", () => {
+    expect(
+      prependSpeechMessagePrefix("> Merge\n> them?\n\nyes please", "[ASR]"),
+    ).toBe("> Merge\n> them?\n\n[ASR] yes please");
+    expect(prependSpeechMessagePrefix("> Merge them?", "[ASR]")).toBe(
+      "[ASR] > Merge them?",
+    );
+  });
+
   it("uses the prefix for speech-triggered or recent-speech delivery only", () => {
     expect(
       resolveDeliverySpeechPrefix({

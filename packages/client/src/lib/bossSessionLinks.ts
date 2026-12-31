@@ -15,6 +15,8 @@ export interface BossSessionLink {
 export interface BossSessionLinks {
   /** The one session whose id contains this text. */
   find(text: string): BossSessionLink | undefined;
+  /** The one session with this id, or whose id starts with it. */
+  byId(id: string): BossSessionLink | undefined;
 }
 
 /** Marks a link to a session under the boss; its value is the session id. */
@@ -46,6 +48,12 @@ export function createBossSessionLinks(
   // Streaming asks about the same words many times.
   const known = new Map<string, BossSessionLink | undefined>();
   return {
+    byId(id) {
+      const exact = links.find(({ sessionId }) => sessionId === id);
+      if (exact || id.length < MIN_ID_LENGTH) return exact;
+      const matches = links.filter(({ sessionId }) => sessionId.startsWith(id));
+      return matches.length === 1 ? matches[0] : undefined;
+    },
     find(text) {
       if (text.length < MIN_ID_LENGTH) return undefined;
       if (known.has(text)) return known.get(text);

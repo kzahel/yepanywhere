@@ -1,9 +1,13 @@
-import { getDeliveredBySession } from "./deliveredBySession";
+import { turnSpeaker } from "@yep-anywhere/shared/transcript/turnSender";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
 import {
   getMessageId,
   type Message,
 } from "@yep-anywhere/shared/transcript/message";
+import {
+  directAnswersInTurn,
+  targetAnswerKey,
+} from "@yep-anywhere/shared/transcript/askPointers";
 import {
   collectQuoteReplies,
   quoteReplyKey,
@@ -16,6 +20,8 @@ import {
   QUESTION_PREVIEW_TITLE_LIMIT,
   type YaAskBlock,
   type YaAskMode,
+  type YaAskTarget,
+  yaAskTitle,
 } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import { parseTimestampMs } from "./messageAge";
 
@@ -31,6 +37,10 @@ export interface AsyncQuestion {
   /** One of the `[YA-ASK]` blocks in a message that says more than it. */
   embedded?: true;
   askFingerprint?: string;
+  /** The question of another session that a boss passes on here. */
+  target?: YaAskTarget;
+  /** It leaves its words to that question; `title` only stands in for them. */
+  wordless?: true;
   age: number;
   /** When the question's message was recorded, when known. */
   askedAtMs?: number;
@@ -161,7 +171,7 @@ function textAsks(message: Message): readonly PlacedAsk[] {
 
 type AskedHere = Pick<
   AsyncQuestion,
-  "index" | "title" | "options" | "mode" | "embedded"
+  "index" | "title" | "options" | "mode" | "embedded" | "target" | "wordless"
 >;
 
 /**
@@ -182,15 +192,15 @@ function questionsIn(message: Message, blockIndex: number): AskedHere[] {
       options: question.options ?? [],
       mode: "async" as const,
     })),
-    ...asks.flatMap(({ title, options, mode, blockIndex: at }, index) =>
+    ...asks.flatMap(({ blockIndex: at, ...ask }, index) =>
       at === blockIndex
         ? [
             {
+              ...ask,
               index: native.length + index,
-              title,
-              options,
-              mode,
+              title: yaAskTitle(ask),
               embedded: true as const,
+              ...(ask.title ? {} : { wordless: true as const }),
             },
           ]
         : [],
@@ -201,7 +211,8 @@ function questionsIn(message: Message, blockIndex: number): AskedHere[] {
 /**
  * The questions in a session's text, oldest first. A quote reply answers the
  * latest question with its title; any later user turn answers a blocking one,
- * because the agent had stopped for the user.
+ * because the agent had stopped for the user. One passed on from another
+ * session is answered there, which YA's note to this boss then says.
  */
 export function collectAsyncQuestions(
   items: readonly RenderItem[],
@@ -210,27 +221,26 @@ export function collectAsyncQuestions(
   const seen = new Set<string>();
   const turns = new Set<string>();
   const replies = new Map<string, string>();
+  const directAnswers = new Map<string, string>();
   let nextTurn = "";
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]!;
     if (item.type === "user_prompt") {
-      if (item.isSubagent || getDeliveredBySession(item.sourceMessages))
-        continue;
-      const meta = item.sourceMessages[0]?.messageMetadata;
-      if (
-        meta &&
-        typeof meta === "object" &&
-        (("origin" in meta &&
-          (meta.origin === "automation" || meta.origin === "coordination")) ||
-          ("hidden" in meta && meta.hidden === true))
-      )
-        continue;
-      const promptText = questionTurnText(contentBlocksText(item.content));
+      const text = contentBlocksText(item.content);
+      if (!item.isSubagent)
+        for (const [key, answer] of directAnswersInTurn(text))
+          if (!directAnswers.has(key)) directAnswers.set(key, answer);
+      const speaker = item.isSubagent
+        ? undefined
+        : turnSpeaker(item.sourceMessages);
+      const promptText = speaker && questionTurnText(text);
       if (promptText === undefined) continue;
-      turns.add(item.id);
-      nextTurn = promptText;
+      if (speaker === "user") {
+        turns.add(item.id);
+        nextTurn = promptText;
+      }
       if (turns.size < 32)
-        for (const [key, answer] of collectQuoteReplies(nextTurn))
+        for (const [key, answer] of collectQuoteReplies(promptText))
           if (!replies.has(key)) replies.set(key, answer);
     }
     if (item.type !== "text" || item.isSubagent) continue;
@@ -246,9 +256,11 @@ export function collectAsyncQuestions(
         seen.add(id);
         const key = quoteReplyKey(question.title);
         const quoted = turns.size < 32 ? replies.get(key) : undefined;
+        const directKey = question.target && targetAnswerKey(question.target);
         const answer =
+          (directKey && directAnswers.get(directKey)) ??
           quoted ??
-          (question.mode === "blocking" && turns.size > 0
+          (question.mode === "blocking" && !question.target && turns.size > 0
             ? nextTurn.trim().slice(0, MAX_TURN_ANSWER)
             : undefined);
         replies.delete(key);

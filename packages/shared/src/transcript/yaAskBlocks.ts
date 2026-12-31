@@ -43,14 +43,54 @@ export function questionTurnText(text: string): string | undefined {
  *
  * Only a complete block on lines of its own counts. Code fences, inline code
  * and quotes are talk about the format, not questions.
+ *
+ * A boss passes on another session's question by naming it beside the mode:
+ *
+ *   [YA-ASK mode=async session=<id> ask=<messageId>:<index>]
+ *   [YA-ASK mode=async session=<id> request=<requestId>]
+ *
+ * Such a block may leave out `Q:` and `Options:`; its reader then shows the
+ * other session's own words.
  */
 export type YaAskMode = "blocking" | "async";
 
+/** Where one question stands in its session's transcript. */
+export interface AskLocator {
+  messageId: string;
+  index: number;
+}
+
+/** The question of another session that a block passes on. */
+export interface YaAskTarget {
+  sessionId: string;
+  ask?: AskLocator;
+  /** A request its harness waits on, instead of a question in its text. */
+  requestId?: string;
+}
+
 export interface YaAskBlock {
   mode: YaAskMode;
+  /** Empty when the block leaves its words to the question it names. */
   title: string;
   options: string[];
+  target?: YaAskTarget;
 }
+
+export const formatAskLocator = ({ messageId, index }: AskLocator): string =>
+  `${messageId}:${index}`;
+
+/** A message id can hold colons itself, so the last one ends it. */
+export function parseAskLocator(text: string): AskLocator | undefined {
+  const match = /^(\S+):(\d{1,4})$/.exec(text);
+  return match ? { messageId: match[1]!, index: Number(match[2]) } : undefined;
+}
+
+/** What a list shows for a block, also for one that has no words of its own. */
+export const yaAskTitle = ({
+  title,
+  target,
+}: Pick<YaAskBlock, "title" | "target">): string =>
+  title || `Question from session ${target?.sessionId.slice(0, 8) ?? ""}`;
 
 /** What every block starts with, for a cheap test before parsing. */
 export const YA_ASK_MARKER = "[YA-ASK";
@@ -70,14 +110,45 @@ export function askFingerprint(ask: {
   return (hash >>> 0).toString(16);
 }
 
-const OPEN = /^ {0,3}\[YA-ASK[ \t]+mode=(blocking|async)[ \t]*\][ \t]*$/;
+const OPEN = /^ {0,3}\[YA-ASK((?:[ \t]+[a-z][a-z-]*=[^\s\]]+)+)[ \t]*\][ \t]*$/;
 const CLOSE = /^ {0,3}\[\/YA-ASK\][ \t]*$/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
-/** The question inside a block, or undefined when it asks nothing. */
+/** An opening line's attributes, or undefined when it opens no block. */
+function parseOpening(
+  line: string,
+): Pick<YaAskBlock, "mode" | "target"> | undefined {
+  const written = OPEN.exec(line)?.[1];
+  if (!written) return undefined;
+  const values = new Map(
+    written
+      .trim()
+      .split(/[ \t]+/)
+      .map((pair) => {
+        const at = pair.indexOf("=");
+        return [pair.slice(0, at), pair.slice(at + 1)] as const;
+      }),
+  );
+  const mode = values.get("mode");
+  if (mode !== "blocking" && mode !== "async") return undefined;
+  const sessionId = values.get("session");
+  if (!sessionId) return { mode };
+  const ask = parseAskLocator(values.get("ask") ?? "");
+  const requestId = values.get("request");
+  return {
+    mode,
+    target: {
+      sessionId,
+      ...(ask ? { ask } : {}),
+      ...(requestId ? { requestId } : {}),
+    },
+  };
+}
+
+/** The question inside a block. */
 function parseBody(
   lines: readonly string[],
-): Omit<YaAskBlock, "mode"> | undefined {
+): Pick<YaAskBlock, "title" | "options"> {
   const question: string[] = [];
   const choices: string[] = [];
   let part: string[] | undefined;
@@ -92,7 +163,6 @@ function parseBody(
     part.push(label[2]!);
   }
   const title = question.join("\n").trim();
-  if (!title) return undefined;
   const options = choices
     .join(" ")
     .split("|")
@@ -144,20 +214,22 @@ function visitAsks(
         fence = undefined;
       continue;
     }
-    const mode = fence ? undefined : OPEN.exec(line)?.[1];
-    if (!mode) continue;
+    const opening = fence ? undefined : parseOpening(line);
+    if (!opening) continue;
     let end = index + 1;
     // Another opening line or a fence means this one was never closed.
     while (
       end < lines.length &&
       !CLOSE.test(lines[end]!) &&
-      !OPEN.test(lines[end]!) &&
+      !parseOpening(lines[end]!) &&
       !FENCE.test(lines[end]!)
     )
       end++;
     if (end === lines.length || !CLOSE.test(lines[end]!)) continue;
     const body = parseBody(lines.slice(index + 1, end));
-    if (body) visit({ mode: mode as YaAskMode, ...body }, index, end);
+    // One without words asks nothing, unless it names whose words to show.
+    if (body.title || opening.target?.ask || opening.target?.requestId)
+      visit({ ...opening, ...body }, index, end);
     index = end;
   }
 }

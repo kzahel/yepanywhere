@@ -1,5 +1,10 @@
 import type { InputRequest, ProjectBossReport } from "@yep-anywhere/shared";
 import {
+  askPointer,
+  formatAskPointers,
+  requestPointer,
+} from "@yep-anywhere/shared/transcript/askPointers";
+import {
   openBlockingAsks,
   yaAskKey,
 } from "@yep-anywhere/shared/transcript/yaAskBlocks";
@@ -17,7 +22,7 @@ export interface PendingAsk {
   sessionId: string;
   requestId?: string;
   since: number;
-  /** What it asks, on one line. */
+  /** What it asks, on one line, and where each question is. */
   text: string;
 }
 
@@ -46,7 +51,7 @@ function describeAsk(request: InputRequest): string {
             : [],
         )
       : [];
-    return `asks: ${oneLine(questions.join(" / ") || request.prompt)}`;
+    return `asks: ${oneLine(questions.join(" / ") || request.prompt)}${formatAskPointers([requestPointer(request.id)])}`;
   }
   const subject =
     typeof input?.command === "string"
@@ -84,7 +89,7 @@ function textAsk(
 ): TextAsk | undefined {
   if (!questions.length) return undefined;
   const keys = new Set(questions.map(yaAskKey));
-  const text = `${label}: ${oneLine(questions.map(({ title }) => title).join(" / "))}`;
+  const text = `${label}: ${oneLine(questions.map(({ title }) => title).join(" / "))}${formatAskPointers(questions.map(askPointer))}`;
   if (known && [...keys].every((key) => known.keys.has(key)))
     return Object.assign(known, { keys, text });
   return {

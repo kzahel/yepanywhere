@@ -1,6 +1,7 @@
 import type {
   PendingRequests,
   ControlOperation,
+  RequestResponse,
 } from "./session-control-contracts.js";
 import { followReceipt, type ReceiptFollowQuery } from "./receipt-follow.js";
 import type { ApiProject, ApiLaunchContext, ApiSession } from "./contracts.js";
@@ -116,7 +117,7 @@ export interface SessionCommandOwner {
     sessionId: string,
     operation: ControlOperation,
     pendingRequestId?: string,
-    response?: "approve" | "deny",
+    response?: RequestResponse,
   ): () => Promise<Record<string, unknown>>;
   prepareRouterAccountSwitch?(
     sessionId: string,
@@ -727,7 +728,7 @@ export class SessionCommands {
   control(
     operation: ControlOperation,
     session: ApiSession,
-    request: { requestId: string; response?: "approve" | "deny" },
+    request: { requestId: string } & Partial<RequestResponse>,
     pendingRequestId?: string,
     launch?: ApiLaunchContext,
     authenticated?: ApiCreator,
@@ -753,7 +754,10 @@ export class SessionCommands {
           session.id,
           operation,
           pendingRequestId,
-          request.response,
+          request.response && {
+            response: request.response,
+            answers: request.answers,
+          },
         );
       },
       (error) => ({

@@ -405,7 +405,8 @@ it("discovers, creates and verifies a routed worker through the private HTTP ada
     // Were 560,109, 21,185 and 11,753 bytes with every schema inlined; agents
     // refetched createSession when their shells cut it off (2026-12-27). Each
     // command schema includes the whole Receipt structure, about 2,500 bytes.
-    expect(Buffer.byteLength(full.body)).toBeLessThan(126_000);
+    // Reading around one message, with its questions, added about 1,000.
+    expect(Buffer.byteLength(full.body)).toBeLessThan(127_000);
     expect(Buffer.byteLength(focused.body)).toBeLessThan(9500);
     const cancel = await read(
       fixture.environment,

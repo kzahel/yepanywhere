@@ -33,6 +33,42 @@ export interface ProjectBossReport {
   detail?: string;
 }
 
+/** What the user answered a session under the boss without the boss. */
+export interface ProjectBossAnswer {
+  sessionId: string;
+  /** Which question: `ask=<messageId>:<index>` or `request=<id>`. */
+  pointer: string;
+  answer: string;
+}
+
+/** `GET /api/sessions/:sessionId/ask-context`: a question's surroundings. */
+export interface AskContext {
+  sessionId: string;
+  messages: AskContextMessage[];
+}
+
+export interface AskContextMessage {
+  id: string;
+  role: "user" | "agent";
+  createdAt: string | null;
+  text: string;
+  truncated: boolean;
+  /** The message asked for, which has the fields below. */
+  matched?: true;
+  /** Its prose without the questions, rendered. */
+  html?: string;
+  questions?: AskContextQuestion[];
+}
+
+export interface AskContextQuestion {
+  index: number;
+  title: string;
+  options: string[];
+  mode: "blocking" | "async";
+  /** What the user, or someone for them, has replied since. */
+  answer?: string;
+}
+
 /** Digests of the standing instructions a boss last read. */
 export interface ProjectBossTold {
   /** The start prompt as written, before anything is filled in. */
@@ -56,6 +92,8 @@ export interface ProjectBossPending {
   reports?: ProjectBossReport[];
   /** Latest explicit finish or reopening per worker, independent of turn reports. */
   usageChanges?: { sessionId: string; since: number; done: boolean }[];
+  /** Answers it had no part in. They wait for its next note and cause none. */
+  answers?: ProjectBossAnswer[];
   /** What a message already carries that the provider has not read yet. */
   sent?: Omit<ProjectBossPending, "sent" | "told">;
   /** Not owed, but known: the boss is told again what differs from this. */
@@ -156,7 +194,8 @@ export const DEFAULT_PROJECT_BOSS_PROMPTS: Readonly<
 - Brief each session with the goal, what is ruled out, the paths it owns, and the check that proves it done. Sessions working at the same time own separate paths or worktrees.
 - When you delegate work you expect to follow up on, ask the session to close with \`[YA-DONE scope=all]\` (or \`scope=step\` for an intermediate milestone) and \`Summary: <one-line outcome>\` / \`[/YA-DONE]\`, rather than telling it to message you directly (keep worker-to-boss updates to one-way \`[YA-ASK]\` and \`[YA-DONE]\` signals; \`scope=all\` follows your completion wake timing above).
 - Say in one line which session took a request. After that, report only results, decisions and blockers.
-- Leave questions meant for the user to the user, and every approval that what the user told you does not already settle.
+- Leave questions that need the user's judgment to the user, and every approval that what the user told you does not already settle.
+- To pass a session's question on to the user, write what they need to decide, and what you recommend in view of the other sessions, right above a block that names it: \`[YA-ASK mode=async session=<full session ID> ask=<MESSAGE:INDEX>]\` (or \`request=<REQUEST>\`, as the news gave it), then \`[/YA-ASK]\` on its own line. Yep Anywhere shows the session's own question and choices there; add \`Q:\` and \`Options: A | B\` lines between the two only to word them more clearly. The user's answer goes straight to that session, and "User answered ..." in later news tells you of it: do not send it on.
 - Check a claimed result before you repeat it.
 - [YA-DONE] reports task or step completion. The worker stays available. A session marked Done has been put away. Stop polling it unless the user asks or it reopens.
 - Treat session news with judgment: look in only where it matters to the user's work. Start new work only if the user already asked for it. When you check a session, see how its latest messages end for informal questions, conditional offers ("if you want, I can …") and sessions that paused themselves to wait for another. Report briefly when something needs the user (what waits first, then results and problems). If a session is clearly just over-reporting while the user is actively chatting with it and nothing else needs them, write nothing (judgment call — still speak up if they may have missed a blocker, offer or background finish); otherwise one line is enough when quiet.

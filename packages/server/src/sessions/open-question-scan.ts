@@ -1,12 +1,18 @@
 import type { AppSessionSummary } from "@yep-anywhere/shared";
 import {
+  directAnswersInTurn,
+  targetAnswerKey,
+} from "@yep-anywhere/shared/transcript/askPointers";
+import {
   collectQuoteReplies,
   quoteReplyKey,
 } from "@yep-anywhere/shared/transcript/quoteReplies";
 import {
   QUESTION_PREVIEW_TITLE_LIMIT,
   questionTurnText,
+  type YaAskBlock,
   type YaAskMode,
+  yaAskTitle,
 } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import type { YaDoneBlock } from "@yep-anywhere/shared/transcript/yaDoneBlocks";
 
@@ -28,6 +34,8 @@ interface AskingMessage {
     title: string;
     mode?: YaAskMode;
     askFingerprint?: string;
+    /** The question of another session that this one passes on. */
+    target?: YaAskBlock["target"];
   }>;
   /** Formal `[YA-DONE]` completion blocks in this message, in order. */
   done?: readonly YaDoneBlock[];
@@ -41,12 +49,14 @@ interface AskingMessage {
  *
  * A quote reply answers the latest question with its title. A blocking
  * question is also answered by any later user turn, since the agent stopped
- * for the user and the user has spoken.
+ * for the user and the user has spoken. A question passed on from another
+ * session is answered when a note to this boss says that the user answered it.
  */
 export class OpenQuestionScan {
   private readonly questions: QuestionSummary["questions"] = [];
   private readonly seen = new Set<string>();
   private readonly replies = new Set<string>();
+  private readonly directAnswers = new Set<string>();
   private latestDone: QuestionSummary["latestDone"];
   private age = 0;
   private full = false;
@@ -56,6 +66,8 @@ export class OpenQuestionScan {
   }
 
   userTurn(text: string): void {
+    for (const key of directAnswersInTurn(text).keys())
+      this.directAnswers.add(key);
     const prompt = questionTurnText(text);
     if (prompt === undefined) return;
     for (const key of collectQuoteReplies(prompt).keys()) this.replies.add(key);
@@ -81,9 +93,12 @@ export class OpenQuestionScan {
       };
     }
     for (let index = questions.length - 1; index >= 0; index--) {
-      const { title, mode, askFingerprint } = questions[index]!;
-      if (this.replies.delete(quoteReplyKey(title))) continue;
-      if (mode === "blocking" && this.age > 0) continue;
+      const { title: asked, mode, askFingerprint, target } = questions[index]!;
+      const answerKey = target && targetAnswerKey(target);
+      if (answerKey && this.directAnswers.has(answerKey)) continue;
+      if (asked && this.replies.delete(quoteReplyKey(asked))) continue;
+      const title = yaAskTitle({ title: asked, target });
+      if (mode === "blocking" && !target && this.age > 0) continue;
       this.questions.push({
         messageId: id,
         index,

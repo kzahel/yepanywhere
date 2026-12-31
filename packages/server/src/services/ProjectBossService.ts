@@ -6,6 +6,7 @@ import {
   DEFAULT_PROJECT_BOSS_PROMPTS,
   fromUrlProjectId,
   type InputRequest,
+  type ProjectBossAnswer,
   PROJECT_BOSS_COMMAND,
   PROJECT_BOSS_JOINED_TEXT,
   PROJECT_BOSS_NEWS_TEXT,
@@ -22,6 +23,7 @@ import {
   type UrlProjectId,
   wrapProjectBossNote,
 } from "@yep-anywhere/shared";
+import { formatDirectAnswer } from "@yep-anywhere/shared/transcript/askPointers";
 import {
   type AgentApiReach,
   bossApiInstructions,
@@ -51,6 +53,8 @@ import type { SessionWakeDeliveryResult } from "./SessionWakeService.js";
 const MAX_LISTED_SESSIONS = 60;
 const MAX_LISTED_TITLE = 120;
 const MAX_LISTED_PROMPT = 240;
+/** Kept for a boss that hears nothing for long; the newest say the most. */
+const MAX_OWED_ANSWERS = 50;
 /** Without another addition for this long, the boss is told of them all. */
 export const JOINED_QUIET_MS = 20_000;
 /** A turn that starts this soon after another carries on the same work. */
@@ -551,7 +555,7 @@ export class ProjectBossService {
         409,
         "That session is under another boss; the user can move it",
       );
-    const { joined, left, reports, ...rest } = this.pending(bossId);
+    const { joined, left, reports, answers, ...rest } = this.pending(bossId);
     const without = (list?: string[]) => list?.filter((id) => id !== sessionId);
     await Promise.all([
       this.write(
@@ -568,6 +572,7 @@ export class ProjectBossService {
         joined: without(joined),
         left: without(left),
         reports: under ? reports : withoutReport(reports, sessionId),
+        answers: under ? answers : withoutReport(answers, sessionId),
         usageChanges: under
           ? rest.usageChanges
           : rest.usageChanges?.filter(
@@ -843,6 +848,24 @@ export class ProjectBossService {
     this.wakes.schedule(callerId);
   }
 
+  /**
+   * The user answered a session's question where the boss had passed it on. The
+   * session has the answer already, so this never starts a turn of the boss's.
+   */
+  async noteDirectAnswer(answer: ProjectBossAnswer): Promise<boolean> {
+    this.assertEnabled();
+    const bossId = this.bossOf(answer.sessionId);
+    if (!bossId) return false;
+    const pending = this.pending(bossId);
+    // Its first message lists the sessions as they are by then.
+    if (pending.start === "first") return false;
+    await this.writePending(bossId, {
+      ...pending,
+      answers: mergeAnswers(pending.answers, [answer]),
+    });
+    return true;
+  }
+
   /** A keepalive can establish the first warm shelf without a turn ending. */
   cacheRefreshed(sessionId: string): void {
     if (this.leads(sessionId)) this.wakes.schedule(sessionId);
@@ -949,13 +972,15 @@ export class ProjectBossService {
           "PROJECT_BOSS: listed sessions could not be described",
         ),
       );
-    const { start, sent, reports, usageChanges } = this.pending(sessionId);
+    const { start, sent, reports, usageChanges, answers } =
+      this.pending(sessionId);
     if (!start && !sent?.start)
       void this.writePending(sessionId, {
         start: "again",
         sent,
         reports,
         usageChanges,
+        answers,
       });
   }
 
@@ -993,10 +1018,11 @@ export class ProjectBossService {
     if (!sent) return owed;
     const reports = mergeReports(sent.reports, owed.reports);
     const usageChanges = mergeReports(sent.usageChanges, owed.usageChanges);
+    const answers = mergeAnswers(sent.answers, owed.answers);
     if (this.isBoss(sessionId)) {
       const start =
         sent.start ?? (sent.ended && owed.start ? "again" : owed.start);
-      if (start) return { start, reports, usageChanges };
+      if (start) return { start, reports, usageChanges, answers };
     } else if (sent.start === "first") {
       // Never told it was boss, so there is nothing to take back.
       return {};
@@ -1017,6 +1043,7 @@ export class ProjectBossService {
       ],
       reports,
       usageChanges,
+      answers,
     };
   }
 
@@ -1163,6 +1190,7 @@ export class ProjectBossService {
       dones,
       pending.start === "first" ? [] : pending.reports,
       pending.usageChanges,
+      pending.answers,
     );
     if (boss && news) parts.push(this.prompt("news", project, news));
     return {
@@ -1206,7 +1234,7 @@ export class ProjectBossService {
 
   /**
    * One entry per session: what it waits for, or how its last turn ended, and
-   * under that what it asks without waiting.
+   * under that what it asks without waiting and what the user answered it.
    */
   private news(
     projectId: UrlProjectId,
@@ -1215,8 +1243,10 @@ export class ProjectBossService {
     dones: readonly PendingDone[],
     reports: readonly ProjectBossReport[] = [],
     usageChanges: ProjectBossPending["usageChanges"] = [],
+    answers: readonly ProjectBossAnswer[] = [],
   ): string {
     const members = new Set(this.membersOf(projectId));
+    const answered = answers.filter(({ sessionId }) => members.has(sessionId));
     const waiting = new Set(asks.map(({ sessionId }) => sessionId));
     const asking = new Map(
       asyncAsks.map(({ sessionId, text }) => [sessionId, text]),
@@ -1256,7 +1286,10 @@ export class ProjectBossService {
         .filter((change) => members.has(change.sessionId))
         .map((change) => [change.sessionId, change.done]),
     );
-    for (const sessionId of changes.keys())
+    for (const sessionId of [
+      ...changes.keys(),
+      ...answered.map((answer) => answer.sessionId),
+    ])
       if (!entries.some((entry) => entry.sessionId === sessionId))
         entries.push({ sessionId });
     this.refreshCopies(entries.map(({ sessionId }) => sessionId));
@@ -1278,6 +1311,12 @@ export class ProjectBossService {
             : []),
           ...(waitingDone ? [`  ${waitingDone.text}`] : []),
           ...(asyncAsk ? [`  ${asyncAsk}`] : []),
+          ...answered
+            .filter((answer) => answer.sessionId === sessionId)
+            .map(
+              ({ pointer, answer }) =>
+                `  ${formatDirectAnswer(sessionId, pointer, answer)}`,
+            ),
           ...(conversation ? [`  conversation: ${conversation}`] : []),
         ].join("\n");
       })
@@ -1416,6 +1455,7 @@ export class ProjectBossService {
       next[change] = [...(without(pending[change]) ?? []), sessionId];
     if (change === "left") {
       next.reports = withoutReport(pending.reports, sessionId);
+      next.answers = withoutReport(pending.answers, sessionId);
       next.usageChanges = pending.usageChanges?.filter(
         (item) => item.sessionId !== sessionId,
       );
@@ -1489,8 +1529,8 @@ function ago(time: number): string {
       : `${Math.round(minutes / 60)} h ago`;
 }
 
-const withoutReport = (
-  reports: readonly ProjectBossReport[] = [],
+const withoutReport = <T extends { sessionId: string }>(
+  reports: readonly T[] = [],
   sessionId: string,
 ) => reports.filter((report) => report.sessionId !== sessionId);
 
@@ -1512,6 +1552,22 @@ function mergeReports<T extends { sessionId: string; since: number }>(
     })),
   ];
 }
+
+/** A later answer to the same question replaces the earlier one. */
+const mergeAnswers = (
+  earlier: readonly ProjectBossAnswer[] = [],
+  later: readonly ProjectBossAnswer[] = [],
+): ProjectBossAnswer[] =>
+  [
+    ...earlier.filter(
+      ({ sessionId, pointer }) =>
+        !later.some(
+          (answer) =>
+            answer.sessionId === sessionId && answer.pointer === pointer,
+        ),
+    ),
+    ...later,
+  ].slice(-MAX_OWED_ANSWERS);
 
 /** What decides which rows of the roster say Pending. */
 const untoldKey = ({ start, joined, sent }: ProjectBossPending) =>

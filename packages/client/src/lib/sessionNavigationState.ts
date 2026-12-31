@@ -5,6 +5,7 @@ import {
   type ProviderName,
   normalizeRecapAfterSeconds,
 } from "@yep-anywhere/shared";
+import { parseAskLocator } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import type { ProjectAppTarget } from "../api/projectApp";
 import type { QuestionTarget } from "./asyncQuestions";
 
@@ -93,9 +94,23 @@ export function normalizeInitialSessionStatus(
   };
 }
 
+/** A question's place in the address, so that a new tab opens on it too. */
+export const ASK_PARAM = "ask";
+
+/** `search` names the question where there is no state, as in a new tab. */
 export function parseSessionNavigationState(
   value: unknown,
+  search = "",
 ): SessionNavigationState {
+  const state = parseNavigationState(value);
+  const asked =
+    state.asyncQuestion || !search
+      ? undefined
+      : parseAskLocator(new URLSearchParams(search).get(ASK_PARAM) ?? "");
+  return asked ? { ...state, asyncQuestion: asked } : state;
+}
+
+function parseNavigationState(value: unknown): SessionNavigationState {
   if (!isRecord(value)) {
     return {};
   }

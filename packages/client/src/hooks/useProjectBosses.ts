@@ -62,6 +62,37 @@ function changesRoster(
 }
 
 /**
+ * Whether one session is under another now: `unknown` until the server's roster
+ * has been read. It is text, so that a page that asks renders again only when
+ * the answer changes. A `useProjectBosses` on the page keeps the roster.
+ */
+export function useBossStanding(
+  bossId: string,
+  sessionId: string | undefined,
+): "under" | "gone" | "unknown" {
+  const sourceKey = useClientSummarySourceKey();
+  const { settings } = useServerSettings();
+  const standing = useSyncExternalStore(
+    subscribeProjectBosses,
+    () => {
+      const roster = getProjectBossRoster(sourceKey);
+      if (!roster) return "unknown";
+      const boss = roster.bosses.find((each) => each.sessionId === bossId);
+      return boss &&
+        roster.members.some(
+          (member) =>
+            member.sessionId === sessionId &&
+            member.projectId === boss.projectId,
+        )
+        ? "under"
+        : "gone";
+    },
+    () => "unknown" as const,
+  );
+  return settings && settings.projectBoss?.enabled !== true ? "gone" : standing;
+}
+
+/**
  * This server's boss sessions and the sessions under them
  * (topics/project-boss.md). Empty until known, and always empty where the
  * feature is off, the server is older, or the reader is a limited user.

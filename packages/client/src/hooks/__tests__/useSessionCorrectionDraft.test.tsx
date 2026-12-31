@@ -39,6 +39,7 @@ const attachment = (name: string) =>
 /** The hook over a composer holding a draft and one attachment. */
 function openComposer() {
   let draft = "Half-written note";
+  const releaseComposer = vi.fn();
   const attachmentsRef = { current: [attachment("aside")] };
   const setComposerAttachments = (
     next:
@@ -71,6 +72,7 @@ function openComposer() {
         draftControlsRef: { current: controls },
         isDomLingerParked: false,
         lastComposerSubmissionRef: { current: null },
+        releaseComposer,
         sessionId: "session",
         setComposerAttachments,
       }),
@@ -84,7 +86,9 @@ function openComposer() {
   );
   return {
     attachmentsRef,
+    releaseComposer,
     draft: () => draft,
+    setDraft: controls.setDraft,
     edit: () =>
       act(() =>
         hook.result.current.handleCorrectLatestUserMessage(
@@ -125,4 +129,16 @@ it("forgets the set-aside draft once a correction is sent", () => {
   composer.cancel();
   expect(composer.draft()).not.toBe("Half-written note");
   expect(composer.attachmentsRef.current).toEqual([]);
+});
+
+it("sets aside the draft a reply to another session gives back", () => {
+  const composer = openComposer();
+  composer.releaseComposer.mockImplementation(() =>
+    composer.setDraft("The page's own draft"),
+  );
+  composer.setDraft("> Quoted question?\n\nHalf an answer");
+  composer.edit();
+  expect(composer.draft()).toBe("Sent text");
+  composer.cancel();
+  expect(composer.draft()).toBe("The page's own draft");
 });

@@ -271,7 +271,7 @@ export async function openSessionPage(
 export type SessionPageHarness = Awaited<ReturnType<typeof openSessionPage>>;
 
 /**
- * Types `text` into an empty `field` one key at a time, calling `between`
+ * Types `text` after what `field` holds, one key at a time, calling `between`
  * before each key (to deliver a live update), and checks every key shows in
  * the field within the typing acknowledgement budget (100 ms target; 500 ms
  * ceiling on shared CI or a busy host, with target misses recorded).
@@ -284,6 +284,7 @@ export async function typeEachKeyWithin100ms(
   const page = field.page();
   await field.focus();
   await expect(field).toBeFocused();
+  const held = await field.inputValue();
   const recordTyping = await startTypingDiagnostics(field);
   await field.evaluate((element) => {
     performance.clearMarks("pin-key");
@@ -311,7 +312,7 @@ export async function typeEachKeyWithin100ms(
       between(typed);
       await page.keyboard.type(character);
       typed += character;
-      await expect(field).toHaveValue(typed);
+      await expect(field).toHaveValue(held + typed);
     }
     await expect
       .poll(() =>

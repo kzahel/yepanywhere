@@ -30,6 +30,7 @@ import {
   type ChangeEvent,
   type ClipboardEvent,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
   useCallback,
   useEffect,
@@ -298,6 +299,8 @@ interface Props {
   correctionActive?: boolean;
   /** Cancel correction mode and clear the restored draft */
   onCancelCorrection?: () => void;
+  /** Says under the text what else sending it does. */
+  draftNotice?: ReactNode;
   /** Restore the last sent/queued text when the composer is blank */
   onRecallLastSubmission?: () => boolean;
   /** Cancel the newest cancellable queued message. */
@@ -425,6 +428,7 @@ export function MessageInput({
   contextRequestedModel,
   patientQueuePatienceSeconds,
   correctionActive = false,
+  draftNotice,
   onCancelCorrection,
   onRecallLastSubmission,
   onCancelLatestDeferred,
@@ -1214,6 +1218,8 @@ export function MessageInput({
         {correctionActive && (
           <CorrectionDraftNotice onCancel={onCancelCorrection} />
         )}
+
+        {draftNotice}
 
         {!collapsed && forkSummaryMode && (
           <ForkSummaryDraftNotice mode={forkSummaryMode} />

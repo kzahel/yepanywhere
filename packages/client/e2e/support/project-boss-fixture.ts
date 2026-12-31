@@ -12,7 +12,9 @@ import {
 
 /**
  * A model endpoint that keeps what it was sent and answers every request with
- * the REPLY[…] or QUESTION[title|option] its last message asks for, or a word.
+ * the REPLY[…] or QUESTION[title|option] its last user message asks for, or a word.
+ * A question can have prose before it: QUESTION[title|option|prose]. PASS[…]
+ * passes on another session's question, by those attributes.
  */
 export async function startBossModel() {
   const requests: string[] = [];
@@ -25,11 +27,20 @@ export async function startBossModel() {
       return;
     }
     requests.push(body);
-    const asked = JSON.stringify(JSON.parse(body).messages?.at(-1) ?? "");
-    const question = /QUESTION\[(.*?)\|(.*?)\]/.exec(asked);
-    const reply = question
-      ? `[YA-ASK mode=async]\nQ: ${question[1]}\nOptions: ${question[2]} | Neither\n[/YA-ASK]`
-      : (/REPLY\[(.*?)\]/.exec(asked)?.[1] ?? "On it.");
+    // A session's first request ends with a system message.
+    const messages: { role: string }[] = JSON.parse(body).messages ?? [];
+    const asked = JSON.stringify(
+      messages.filter(({ role }) => role === "user").at(-1) ?? "",
+    );
+    const question = /QUESTION\[([^\]|]*)\|([^\]|]*)(?:\|([^\]|]*))?\]/.exec(
+      asked,
+    );
+    const passed = /PASS\[(.*?)\]/.exec(asked)?.[1];
+    const reply = passed
+      ? `Both carts hold live orders, so I would merge.\n\n[YA-ASK mode=async ${passed}]\n[/YA-ASK]`
+      : question
+        ? `${question[3] ? `${question[3]}\n\n` : ""}[YA-ASK mode=async]\nQ: ${question[1]}\nOptions: ${question[2]} | Neither\n[/YA-ASK]`
+        : (/REPLY\[(.*?)\]/.exec(asked)?.[1] ?? "On it.");
     res.setHeader("Content-Type", "text/event-stream");
     const event = (type: string, fields: Record<string, unknown>) =>
       res.write(

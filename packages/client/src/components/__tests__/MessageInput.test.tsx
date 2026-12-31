@@ -37,6 +37,8 @@ import {
 } from "../../lib/speechProviders/methods";
 import { setBrowserXaiSttApiKey } from "../../lib/speechProviders/xaiCredentials";
 import { MessageInput } from "../MessageInput";
+import { workerReplyInput } from "../WorkerReplyBanner";
+import { answerInDraft } from "../../lib/workerQuestions";
 import draftStyles from "../SpeechDraftField.module.css";
 import { getSourceRuntimeRegistry } from "../../lib/sourceRuntime";
 
@@ -754,6 +756,54 @@ describe("MessageInput", () => {
     fireEvent.keyDown(textarea, { key: "Enter" });
     expect(onAsk).toHaveBeenCalledWith("  Why?");
     expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers nothing of the page's own session while it replies to another", async () => {
+    const own = {
+      onSend: vi.fn(),
+      onDone: vi.fn(),
+      questionAside: { canAsk: true, onAsk: vi.fn(() => true) },
+      onCancelLatestDeferred: vi.fn(() => true),
+    };
+    const recall = vi.fn(() => true);
+    const send = vi.fn();
+    const ask = {
+      sessionId: "worker-1",
+      projectId: "p",
+      pointer: "ask=m:0" as const,
+      question: "Merge?",
+    };
+    const textarea = renderMessageInput(recall, {
+      ...own,
+      ...workerReplyInput({ ask, send, cancel: vi.fn() }),
+    }) as HTMLTextAreaElement;
+    fireEvent.keyDown(textarea, { key: "ArrowUp" });
+    for (const said of ["> Merge?\n\nWhy?", "/done"]) {
+      fireEvent.change(textarea, { target: { value: said } });
+      fireEvent.keyDown(textarea, { key: "Enter" });
+      expect(send.mock.calls.at(-1)?.[0]).toBe(said);
+    }
+
+    // What was dictated keeps its mark, and the quote still leads.
+    fireEvent.change(textarea, { target: { value: "> Merge?\n\n" } });
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    act(() => {
+      voicePropsState.current?.onListeningStart?.();
+      voicePropsState.current?.onTranscript?.("Okay.");
+      voicePropsState.current?.onTranscript?.("", { smartTurnCommand: "send" });
+    });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+    expect(answerInDraft(send.mock.calls[2]![0], ask.question)).toBe(
+      "[ASR] Okay.",
+    );
+    for (const unused of [
+      recall,
+      own.onSend,
+      own.onDone,
+      own.questionAside.onAsk,
+      own.onCancelLatestDeferred,
+    ])
+      expect(unused).not.toHaveBeenCalled();
   });
 
   it("keeps idle questions ordinary and dismisses a card only on main submission", () => {

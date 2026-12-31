@@ -96,6 +96,18 @@ export const conversationSchema = z.object({
             ]),
           )
           .max(64),
+        questions: z
+          .array(
+            z.object({
+              index: z.number().int().min(0),
+              title: z.string(),
+              options: z.array(z.string()),
+              mode: z.enum(["blocking", "async"]),
+              answer: z.string().optional(),
+            }),
+          )
+          .optional()
+          .describe("Questions in the message that around names."),
       }),
     )
     .max(100),
@@ -110,9 +122,7 @@ export const conversationSchema = z.object({
       }),
     )
     .max(16)
-    .describe(
-      "Read-only pending attention. No approval/answer endpoint is implied.",
-    ),
+    .describe("Read-only pending attention; see requests. Empty with around."),
   coverage: z
     .object({
       scope: z.literal("recentCompactions"),
@@ -123,6 +133,8 @@ export const conversationSchema = z.object({
       earlierOutsideScope: z.enum(["yes", "no", "unknown"]),
       completeForRequest: z.boolean(),
       anchorMessageId: z.string().nullable(),
+      aroundMessageId: z.string().optional(),
+      laterInScope: z.boolean().optional(),
       requestedMessages: z.number().int().min(1).max(999999999),
       requestedCompactions: z.number().int().min(1).max(999999999),
       limitedBy: z

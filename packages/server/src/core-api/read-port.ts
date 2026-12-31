@@ -18,6 +18,8 @@ export interface ApiReadInput {
   body?: unknown;
   query?: PageQuery &
     ConversationFollowQuery & {
+      around?: string;
+      before?: string;
       operation?: string;
       offset?: string;
       provider?: string;

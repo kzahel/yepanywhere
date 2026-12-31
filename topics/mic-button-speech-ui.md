@@ -46,7 +46,9 @@ The browser-local **Speech message prefix** setting defaults to `🎤`. It can
 instead prepend `[ASR]`, `[STT]`, `[Dictation]`, a custom one-line prefix, or
 nothing when Off. The prefix warns the agent that submitted text may contain
 transcription errors.
-Speech-triggered delivery always uses the selected prefix. The optional 0–5000
+Speech-triggered delivery always uses the selected prefix. In a message that
+starts with a quote it goes after the quote, which was not dictated and by which
+a reply is matched to its question. The optional 0–5000
 ms **Quick-send speech-prefix window** extends it to one rapid manual delivery
 after finalized speech. Every visible delivery cue is derived from the same
 prefix decision as its payload: all eligible Send, Steer, Queue, Project Queue,

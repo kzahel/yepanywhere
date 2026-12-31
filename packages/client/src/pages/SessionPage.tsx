@@ -6,6 +6,7 @@ import { SessionPageProviders } from "./SessionPageProviders";
 import { SessionPageRightPane } from "./SessionPageRightPane";
 import { SessionTranscriptPane } from "./SessionTranscriptPane";
 import { FileDropZone } from "../components/FileDropZone";
+import { useWorkerReply } from "../hooks/useWorkerReply";
 import { SessionComposerFooter } from "../components/SessionComposerFooter";
 import { SessionHeader } from "../components/SessionHeader";
 import { SessionPageModals } from "../components/SessionPageModals";
@@ -257,7 +258,7 @@ function SessionPageContent({
   // Get initial status and title from navigation state (passed by NewSessionPage)
   // This allows SSE to connect immediately and show optimistic title without waiting for getSession
   // Also get model/provider so ProviderBadge can render immediately
-  const navState = parseSessionNavigationState(location.state);
+  const navState = parseSessionNavigationState(location.state, location.search);
   const initialStatus = navState?.initialStatus;
   const initialTitle = navState?.initialTitle;
   const initialModel = navState?.initialModel;
@@ -579,6 +580,12 @@ function SessionPageContent({
     () => getCachedWebTranscriptProjection(messages),
     [messages],
   );
+  const workerReply = useWorkerReply({
+    sourceKey: clientSummarySourceKey,
+    sessionId,
+    draftControlsRef,
+    suspended: Boolean(mainComposerForAside),
+  });
   const forkActions = useSessionForkActions({
     projectId,
     actualSessionId,
@@ -590,6 +597,7 @@ function SessionPageContent({
     basePath,
     navigate,
     draftControlsRef,
+    releaseComposer: workerReply.release,
     attachments,
     uploadProgress,
     forkAfterDisabled,
@@ -675,9 +683,16 @@ function SessionPageContent({
     draftControlsRef,
     isDomLingerParked,
     lastComposerSubmissionRef,
+    releaseComposer: workerReply.release,
     sessionId,
     setComposerAttachments,
   });
+  // The composer writes something else of the boss's own.
+  const composerTaken =
+    Boolean(mainComposerForAside) ||
+    forkActions.forkSummaryDraft !== null ||
+    correctionDraft !== null;
+  const workerReplyMode = composerTaken ? null : workerReply.mode;
 
   // Approval panel collapsed state (separate from message input collapse)
   const [approvalCollapsed, setApprovalCollapsed] = useState(false);
@@ -846,6 +861,7 @@ function SessionPageContent({
     lastSentComposerSubmissionRef,
     setComposerAttachments,
     setCorrectionDraft,
+    releaseComposer: workerReply.release,
   });
 
   const modelChanges = useSessionModelChanges({
@@ -1032,6 +1048,7 @@ function SessionPageContent({
       draftControlsRef={draftControlsRef}
       handleSendRef={handleSendRef}
       insertQuotedSelection={insertQuotedSelection}
+      startWorkerReply={composerTaken ? null : workerReply.start}
     >
       <MainContent
         isWideScreen={isWideScreen}
@@ -1044,6 +1061,7 @@ function SessionPageContent({
             !!sessionId &&
             !isDomLingerParked &&
             !mainComposerForAside &&
+            !workerReplyMode &&
             !isSessionCreationPending(session?.creation)
           }
           onFiles={attachmentUploads.handleAttach}
@@ -1259,6 +1277,7 @@ function SessionPageContent({
               activityRenderItems={activityRenderItems}
               actualSessionId={actualSessionId}
               approvalCollapsed={approvalCollapsed}
+              workerReply={workerReplyMode}
               basePath={basePath}
               codexPermissionModeChangePending={
                 codexPermissionModeChangePending

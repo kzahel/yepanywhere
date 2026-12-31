@@ -2,7 +2,7 @@ import type { DeliveredBySession } from "@yep-anywhere/shared/transcript/message
 import { Link, type To } from "react-router-dom";
 import { usePublicShareContext } from "../../contexts/PublicShareContext";
 import { usePublicShareDelegation } from "../../contexts/PublicShareDelegationContext";
-import type { PromptSender } from "../../lib/deliveredBySession";
+import type { PromptSender } from "@yep-anywhere/shared/transcript/turnSender";
 import { useOptionalSessionMetadata } from "../../contexts/SessionMetadataContext";
 import {
   isLimitedPrincipal,

@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  projectBossDirectAnswers: {
+    id: 187,
+    direction: "server",
+    name: "project-boss-direct-answers",
+    introducedIn: "0.16.1",
+  },
   projectBossPresets: {
     id: 186,
     direction: "server",

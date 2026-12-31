@@ -28,7 +28,8 @@ import { isWaitOperation } from "./session-wait-handlers.js";
 import type { WaitReader } from "./session-wait-access.js";
 import type { WaitOperation } from "./session-wait-contracts.js";
 import type { ScheduleOperation } from "./schedule-contracts.js";
-import { conversationQuery, followQuery } from "./conversation.js";
+import { followQuery } from "./conversation.js";
+import { conversationReadQuery } from "./conversation-window.js";
 import { hasConversationFile } from "../conversation/conversation-files.js";
 import {
   SCOPE_WAIT_MS,
@@ -866,25 +867,31 @@ export class CoreApi {
   }
 
   private async readConversation(caller: ApiPrincipal, input: ApiReadInput) {
-    const parsed = conversationQuery.safeParse(input.query ?? {});
+    const parsed = conversationReadQuery.safeParse(input.query ?? {});
     if (!parsed.success)
       throw new CoreApiError(
         "invalid_request",
         "Invalid conversation window",
         400,
       );
-    await this.readReadySession(caller, input);
-    if (!this.sources.conversation)
+    const { asyncQuestions } = await this.readReadySession(caller, input);
+    const { around, before, after, ...query } = parsed.data;
+    const signal = callerSignal(caller, input.signal);
+    const { conversation, conversationWindow } = this.sources;
+    if (!(around === undefined ? conversation : conversationWindow))
       throw new CoreApiError(
         "conversation_unavailable",
         "Conversation source is not configured",
         503,
       );
-    return this.sources.conversation(
-      input.sessionId!,
-      parsed.data,
-      callerSignal(caller, input.signal),
-    );
+    if (around !== undefined)
+      return conversationWindow!(
+        input.sessionId!,
+        { around, before, after },
+        asyncQuestions?.questions,
+        signal,
+      );
+    return conversation!(input.sessionId!, query, signal);
   }
 
   private async readSession(

@@ -45,7 +45,9 @@ See also:
 - **Relations are not authority.** The boss reaches other sessions only through
   the API access it already has. Questions stay with the user, and so does every
   approval except one that what the user told the boss already settles
-  (graehl, 2026-12-25). That limit is in its prompt; YA does not enforce it.
+  (graehl, 2026-12-25). The boss may answer a question that the user's words or
+  its view of all the sessions settles (graehl, 2026-12-31). These limits are in
+  its prompt; YA does not enforce them.
 - **Starting sessions needs the API.** The boss can start sessions only with
   Agent session commands on, and only if it was launched after that. Codex
   gets the connection only in Bypass permissions mode
@@ -143,6 +145,19 @@ the launch's own arguments: "have opus high look at X" is
 defaults, and resolves short model names. The boss tells the user what the
 receipt says was used.
 
+**Where a question stands.** A question in the news ends with its place:
+`[ask=<messageId>:<index>]` for one in the session's text, or
+`[request=<requestId>]` for one its harness waits on. A line names at most
+eight. With it the boss can:
+
+- read what the session said before it asked:
+  `ya-v0 read ID --around <messageId>`
+  ([contract](http-api-v0.md#messages-around-one-message));
+- answer it, with a follow-up that quotes it or with `ya-v0 respond --answer`;
+- [pass it on to the user](#questions-passed-on-to-the-user).
+
+The transcript shows a question icon there instead of the brackets.
+
 **Delivery:**
 
 - What the boss is owed is stored, and goes ahead of the session's **next user
@@ -190,6 +205,12 @@ receipt says was used.
   waits for a deliberate prompt. Once the boss is running again it can receive
   wakes while idle. Kill still prevents YA from restarting it for news if its
   process later exits. Additions, which the user makes, are still told.
+- **An answer the user gave a session directly is told, but never wakes the
+  boss** (graehl, 2026-12-31). `User answered <short id> (<place>): "<answer>"`
+  goes with whatever reaches the boss next, in at most 300 characters. The
+  latest 50 are kept, one for each question. Those of a session that leaves the
+  roster are dropped. A boss that has not had its first
+  prompt is not told.
 - **News is dropped when it is no longer news:** an approval once answered, and
   either kind once the boss has read that session through the API and got an
   answer. Each session has one report, its latest, due from its first ending the
@@ -233,6 +254,61 @@ the boss and sends `<prompt>`. In a project that has another boss the text is
 sent as typed. A provider's own `boss` command wins once the provider has
 reported its commands; a session's first message goes out before that, so there
 `/boss` is always YA's.
+
+## Questions passed on to the user
+
+A boss passes on a worker's question by naming it (graehl, 2026-12-31):
+
+```text
+[YA-ASK mode=async session=<session ID> ask=<messageId>:<index>]
+Q: Merge the two carts?
+Options: Merge | Keep apart
+[/YA-ASK]
+```
+
+`request=<requestId>` takes the place of `ask=` for a request the harness waits
+on. `Q:` and `Options:` may be left out, and the card then shows the worker's
+own. The boss's advice stands above the block, as prose.
+
+- **The answer goes to the worker, not through the boss.** The card says
+  **Answers `<short id>` directly**. An `ask=` gets a message that quotes the
+  worker's own question, also where the boss reworded it, because only that
+  quote [closes it there](provider-output-contract.md#answering-and-discovering-questions).
+  A `request=` is answered as in the worker's own panel; one with several
+  parts, several choices or a secret shows that panel in the card. The answer
+  to a secret is not kept or told.
+- **Only for sessions on this boss's roster**, by their full id or its start. A
+  block that names any other session is an ordinary question, and its answer goes to the boss. Text in a
+  transcript must not send the user's words where the user did not put them.
+- **An answer given anywhere closes the card everywhere.** One given in the
+  worker shows as **Answered in `<short id>`** on the boss's card. The
+  `User answered` line closes the card for a browser that did not send it.
+  It counts only for the session it names, since two can have a question at the
+  same place. A later user turn does not close a passed-on question that blocks, since the
+  user may be talking to the boss about something else.
+- **The question icon** stands in the card's heading and after each question in
+  the news. Hovering shows what the worker said before it asked, read when it is
+  first needed. It adds the worker's own words where the boss changed them.
+  The pointer can move into it to scroll or select. A click opens the worker at
+  that question and a middle click opens a new tab there, by
+  `?ask=<messageId>:<index>` in the address. A phone has no hover, so there the
+  icon only opens it.
+- **Reply in composer** lends the boss's composer to that reply, with the
+  question quoted. **Replying directly to `<short id>` (`<title>`)** stands
+  under the text with **Cancel**. Sending or cancelling gives the composer back
+  to the boss with the draft it had; a cancelled or failed answer stays on the
+  card. Commands, asides, recalled messages, attachments, dropped files and queues
+  belong to the boss session and are not offered meanwhile. Whatever takes the
+  composer for the boss ends the reply first, as Cancel does: editing a sent or
+  queued message, or a fork's instructions. The mode survives a reload in this
+  browser, but nothing is sent until the roster shows the session still under
+  this boss. If it has left, the reply ends with a notice.
+
+A server without `project-boss-direct-answers` (0.16.1) puts no places in the
+news. There an icon opens the worker without showing what it said, a card with
+no words of its own says that the question could not be read, and the answer to
+a worded `ask=` still goes to the worker, but the boss is not told. A `request=`
+card works as usual, except that nothing shows what was said before it.
 
 ## Where the user does it
 
@@ -351,6 +427,14 @@ reported its commands; a session's first message goes out before that, so there
 - Conversation file: `conversation/conversation-files.ts` writes it from the rows
   of `sessions/conversation-rows.ts`; `core-api/session-scope.ts` is its v0 read.
 - Launch defaults: `core-api/launch-resolution.ts`.
+- Passed-on questions: `yaAskBlocks.ts` and `askPointers.ts` in
+  `packages/shared/src/transcript/` own the block and the news line;
+  `conversation/message-window.ts` reads around a message.
+  `GET /api/sessions/:sessionId/ask-context` serves it to the card with its
+  prose rendered, and `POST /api/sessions/:sessionId/project-boss/answers`
+  records what the boss is told. In the client, `lib/workerQuestions.ts` reads
+  and answers, `useWorkerCard` decides whose question a card is, and
+  `useWorkerReply` lends the composer.
 - API: `GET /api/project-bosses`; `PUT` and `DELETE
   /api/sessions/:sessionId/project-boss`; the `project-boss` capability. The
   client asks nothing of a server without it.

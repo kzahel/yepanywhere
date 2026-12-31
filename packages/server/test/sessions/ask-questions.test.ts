@@ -11,6 +11,7 @@ import { readGrokAskQuestions } from "../../src/sessions/grok-ask-questions.js";
 import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
 import type { QuestionSummary } from "../../src/sessions/open-question-scan.js";
 import { toUrlProjectId } from "@yep-anywhere/shared";
+import { askFingerprint } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 
 const ID = "c0ffee00-0000-4000-8000-000000000210";
 const at = "2026-12-20T08:00:00.000Z";
@@ -465,3 +466,35 @@ it("ignores synthetic Grok user rows and exposes asyncQuestions via GrokSessionR
   );
   expect(rows2[0]?.sourceVersion).not.toBe(rows1[0]?.sourceVersion);
 });
+
+it.each(["claude", "antigravity", "grok"])(
+  "lists a question %s passes on without words until its own session is answered",
+  async (name) => {
+    const provider = providers[name]!;
+    const path = provider.path(root);
+    await mkdir(dirname(path), { recursive: true });
+    await mkdir(join(root, "conversations"), { recursive: true });
+    let step = 0;
+    const say = (role: "user" | "assistant", text: string) =>
+      appendFile(path, lines(provider.said(role, text, step++)));
+    await writeFile(path, provider.head ? lines([provider.head]) : "");
+    await say("user", "Start");
+    await say(
+      "assistant",
+      "[YA-ASK mode=async session=worker-1-long request=r1]\n[/YA-ASK]",
+    );
+    const answered = (session: string) =>
+      `<ya-boss>\nNews:\n  User answered ${session} (request=r1): "Yes"\n</ya-boss>\n\nGo on`;
+    await say("user", answered("worker-2"));
+    const title = "Question from session worker-1";
+    const [question] = (await provider.read(root))!.questions;
+    expect(question).toMatchObject({ title });
+    // The page finds the card by the title it shows.
+    if (name !== "claude")
+      expect(question!.askFingerprint).toBe(
+        askFingerprint({ title, mode: "async", options: [] }),
+      );
+    await say("user", answered("worker-1"));
+    expect((await provider.read(root))!.questions).toEqual([]);
+  },
+);

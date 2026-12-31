@@ -1114,6 +1114,59 @@ async function sendPrompt(flags, header) {
   return `${header}\n${text}`;
 }
 
+/** The answers for a question request, by the key of each of its questions. */
+async function questionAnswers(conn, base, [, sessionId, requestId], flags) {
+  if (flags.answers !== undefined && flags.answer)
+    throw new CliError(
+      "invalid_argument",
+      "Give either --answer or --answers, not both. Nothing was sent",
+      EXIT_USAGE,
+    );
+  if (flags.answers !== undefined) {
+    let answers;
+    try {
+      answers = JSON.parse(flags.answers);
+    } catch {}
+    if (!answers || typeof answers !== "object" || Array.isArray(answers))
+      throw new CliError(
+        "invalid_argument",
+        "--answers takes a JSON object of answers by question",
+        EXIT_USAGE,
+      );
+    return answers;
+  }
+  if (!flags.answer) return undefined;
+  const { items = [] } = await apiJson(conn, {
+    pathname: `${base}/sessions/${encode(sessionId)}/requests`,
+  });
+  const request = items.find(({ id }) => id === requestId);
+  if (!request)
+    throw new CliError(
+      "request_not_pending",
+      "That request is no longer pending. Nothing was sent",
+      EXIT_NOT_FOUND_OR_DENIED,
+    );
+  const questions = request.toolInput?.questions ?? [];
+  if (request.kind !== "question" || !Array.isArray(questions))
+    throw new CliError(
+      "invalid_argument",
+      "That request asks for permission, not for an answer: use --allow or --deny. Nothing was sent",
+      EXIT_USAGE,
+    );
+  if (questions.length !== flags.answer.length)
+    throw new CliError(
+      "invalid_argument",
+      `Give one --answer for each question, in this order: ${JSON.stringify(questions.map(({ question }) => question))}. Nothing was sent`,
+      EXIT_USAGE,
+    );
+  return Object.fromEntries(
+    questions.map(({ id, question }, index) => [
+      id || question,
+      flags.answer[index],
+    ]),
+  );
+}
+
 const VALUE_FLAGS = new Set(
   `server socket url token
   match project cwd limit cursor related-cursor state topic
@@ -1123,7 +1176,8 @@ const VALUE_FLAGS = new Set(
   prompt attach idempotency-key instructions above on-exceed delivery steer-after
   wait-timeout timeout after tail-compactions
   session wait-id source label summary eta expires resource log inspect unit pid
-  status outcome resolves-wait`.split(/\s+/),
+  status outcome resolves-wait
+  around before answer answers`.split(/\s+/),
 );
 const BOOL_FLAGS = new Set(
   `json pretty text acli-quiet help raw all
@@ -1136,6 +1190,7 @@ const REPEATABLE_FLAGS = new Set([
   "resource",
   "inspect",
   "resolves-wait",
+  "answer",
 ]);
 
 export function parseArgs(argv) {
@@ -1331,7 +1386,11 @@ Wait for a turn to settle. Resume from a conversation cursor with --after.
 Default timeout is 1800s (0 is unlimited). --no-block-exit waits through requests.
   $ ya-v0 follow s1 --timeout 90`,
   read: ` <sessionId> [--limit <1–100>] [--tail-compactions <1–20>]
+       <sessionId> --around <messageId>|latest [--before <0–10>] [--after <0–10>]
 Read a conversation snapshot. Bound the message count or compaction tail.
+--around reads the messages near one (default 2 on each side), such as the one
+that asked a question: the part of ask=<messageId>:<index> before the last colon.
+  $ ya-v0 read s1 --around m42 --before 3
   $ ya-v0 read s1 --limit 20 --tail-compactions 1`,
   session: ` <sessionId>
 Show a session's state, settings, routing and labels. Use --pretty to inspect the document.
@@ -1344,7 +1403,10 @@ a separate cursor and the same page size.
 List pending permissions and questions with their request IDs and whether you may respond.
   $ ya-v0 requests s1 --text`,
   respond: ` <sessionId> <requestId> --allow|--approve|--deny
+       <sessionId> <requestId> --answer <text>... | --answers <json>
 Approve or deny a permission request. --approve is an alias for --allow.
+Answer a question with one --answer per part, in the order requests lists them,
+or --answers {"<id or text>": "<answer>" or [...]}. --deny skips it.
 ${CONTROL_HELP}
   $ ya-v0 respond s1 req1 --allow`,
   cancel: ` <sessionId>
@@ -2456,9 +2518,16 @@ export async function runCli(argv, env = process.env) {
 
     case "read": {
       const sessionId = requiredId(positionals, cmd, "<sessionId>");
+      const neighbors = (flag) =>
+        flags[flag] === undefined
+          ? undefined
+          : parseNumber(flags[flag], `--${flag}`, { min: 0, max: 10 });
       const conv = await apiJson(conn, {
         pathname: `${base}/sessions/${encode(sessionId)}/conversation`,
         query: {
+          around: flags.around,
+          before: neighbors("before"),
+          after: neighbors("after"),
           maxMessages: flags.limit
             ? parseNumber(flags.limit, "--limit", { min: 1, max: 100 })
             : undefined,
@@ -2632,15 +2701,16 @@ export async function runCli(argv, env = process.env) {
             "Usage: ya-v0 respond <sessionId> <requestId> --allow|--deny",
             EXIT_USAGE,
           );
-        const allow = Boolean(flags.allow || flags.approve);
+        const answers = await questionAnswers(conn, base, positionals, flags);
+        const allow = Boolean(flags.allow || flags.approve || answers);
         if (allow === Boolean(flags.deny))
           throw new CliError(
             "invalid_argument",
-            "Specify exactly one of --allow or --deny",
+            "Specify exactly one of --allow or --deny, or answer a question",
             EXIT_USAGE,
           );
         operation = `requests/${encode(requestId)}/response`;
-        body = { response: allow ? "approve" : "deny" };
+        body = { response: allow ? "approve" : "deny", answers };
       } else {
         requiredId(positionals, cmd, "<sessionId>");
       }

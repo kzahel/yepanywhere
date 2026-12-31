@@ -724,6 +724,75 @@ test("respond, cancel and stop follow their receipt by default and detach on req
   }
 });
 
+test("respond answers a question in the order requests lists its parts", async (t) => {
+  const posted = [];
+  const run = await cliAgainst(t, ({ req, res, body }) => {
+    if (req.method === "POST") {
+      posted.push(body);
+      res.statusCode = 202;
+      res.end(JSON.stringify({ id: "r", state: "dispatching" }));
+    } else
+      res.end(
+        JSON.stringify({
+          items: [
+            {
+              id: "req1",
+              kind: "question",
+              toolInput: {
+                questions: [
+                  { id: "q1", question: "A?" },
+                  { id: "", question: "B?" },
+                ],
+              },
+            },
+            { id: "perm1", kind: "permission", toolInput: { command: "ls" } },
+          ],
+        }),
+      );
+  });
+  const respond = (request, ...args) =>
+    run(["respond", "s", request, ...args, "--detach"]);
+  const answered = await respond("req1", "--answer", "x", "--answer", "y");
+  assert.equal(answered.status, EXIT_SUCCESS, answered.stderr);
+  const several = await respond("req1", "--answers", '{"q1":["x","z"]}');
+  assert.equal(several.status, EXIT_SUCCESS, several.stderr);
+  assert.deepEqual(posted, [
+    { response: "approve", answers: { q1: "x", "B?": "y" } },
+    { response: "approve", answers: { q1: ["x", "z"] } },
+  ]);
+  for (const args of [
+    ["req1", "--answer", "x"],
+    ["req1", "--answers", "x"],
+    ["req1", "--answer", "x", "--answer", "y", "--deny"],
+    ["gone", "--answer", "x"],
+  ])
+    assert.notEqual((await respond(...args)).status, EXIT_SUCCESS);
+  for (const [args, message] of [
+    [["req1", "--answer", "x", "--answers", "{}"], /either --answer or/],
+    [["perm1", "--answer", "x"], /asks for permission/],
+  ]) {
+    const refused = await respond(...args);
+    assert.equal(refused.status, EXIT_USAGE);
+    assert.match(refused.stderr + refused.stdout, message);
+  }
+  assert.equal(posted.length, 2);
+});
+
+test("read --around asks for the messages near one", async (t) => {
+  const queries = [];
+  const run = await cliAgainst(t, ({ res, url }) => {
+    queries.push(Object.fromEntries(url.searchParams));
+    res.end(JSON.stringify({ sessionId: "s", activity: "idle", messages: [] }));
+  });
+  const read = (...args) => run(["read", "s", ...args]);
+  assert.equal((await read("--around", "m:1", "--before", "0")).status, 0);
+  assert.deepEqual(queries, [{ around: "m:1", before: "0" }]);
+  assert.equal(
+    (await read("--around", "m", "--after", "11")).status,
+    EXIT_USAGE,
+  );
+});
+
 test("control follow failure after a 202 keeps the receipt and target", async (t) => {
   const receipt = { id: "accepted-1", state: "dispatching" };
   const calls = [];

@@ -4,6 +4,7 @@ import listStyles from "../MessageList.module.css";
 import {
   Children,
   memo,
+  useContext,
   type ReactNode,
   type RefObject,
   useMemo,
@@ -11,7 +12,7 @@ import {
   useState,
 } from "react";
 import type { ProjectPathLinkTarget } from "@yep-anywhere/shared";
-import type { PromptSender } from "../../lib/deliveredBySession";
+import type { PromptSender } from "@yep-anywhere/shared/transcript/turnSender";
 import { useI18n } from "../../i18n";
 import { useQuoteableTextSource } from "../../hooks/useQuoteableTextSource";
 import { formatCommandDuration } from "@yep-anywhere/shared/transcript/shellToolOutput";
@@ -32,6 +33,12 @@ import { Popover } from "../ui/Popover";
 import { ForkTurnMenu } from "./ForkTurnMenu";
 import { useUserPromptActionPacking } from "./useUserPromptActionPacking";
 import { UserPromptLinkedText } from "./UserPromptLinkedText";
+import { WorkerQuestionLink } from "../WorkerQuestionLink";
+import { BossSessionLinksContext } from "../../contexts/BossSessionLinksContext";
+import {
+  type AskPointer,
+  parseAskPointer,
+} from "@yep-anywhere/shared/transcript/askPointers";
 import { NamedSessionLink, UserPromptSenderLink } from "./UserPromptSenderLink";
 
 const MAX_LINES = 12;
@@ -131,6 +138,29 @@ function OpenedFilesMetadata({ files }: { files: string[] }) {
   );
 }
 
+/** An icon for each question a line of the note tells of. */
+function NotedQuestions({
+  sessionId,
+  pointers,
+}: {
+  sessionId: string;
+  pointers: readonly AskPointer[];
+}) {
+  const link = useContext(BossSessionLinksContext)?.links.byId(sessionId);
+  if (!link || !pointers.length) return null;
+  return pointers.map((pointer) => {
+    const place = parseAskPointer(pointer);
+    return (
+      place && (
+        <span key={pointer}>
+          {" "}
+          <WorkerQuestionLink link={link} target={{ sessionId, ...place }} />
+        </span>
+      )
+    );
+  });
+}
+
 /**
  * What Yep Anywhere told a boss session with this turn. It starts open, so a
  * reply such as "No action needed" has its cause above it; the instructions
@@ -201,6 +231,9 @@ function BossNote({ note }: { note?: string }) {
         <div className={styles.bossNoteText}>
           {sessions.map((session, index) => {
             const { preamble, sessionId, title, facts, event, lines } = session;
+            const asks = (pointers: readonly AskPointer[]) => (
+              <NotedQuestions sessionId={sessionId} pointers={pointers} />
+            );
             return (
               <div key={index} className={styles.bossSession}>
                 {showDetails && preamble && <div>{preamble}</div>}
@@ -208,14 +241,20 @@ function BossNote({ note }: { note?: string }) {
                   <NamedSessionLink sessionId={sessionId} title={title} />
                 </strong>{" "}
                 {facts}
-                {event && <div className={styles.bossEvent}>{event}</div>}
-                {lines.map(({ text, update, path }, i) =>
+                {event && (
+                  <div className={styles.bossEvent}>
+                    {event}
+                    {asks(session.pointers)}
+                  </div>
+                )}
+                {lines.map(({ text, update, path, pointers }, i) =>
                   path && !showDetails ? null : (
                     <div
                       key={i}
                       className={update ? styles.bossEvent : undefined}
                     >
                       {text}
+                      {asks(pointers)}
                     </div>
                   ),
                 )}

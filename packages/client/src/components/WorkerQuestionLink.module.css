@@ -1,0 +1,76 @@
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  vertical-align: text-bottom;
+  color: light-dark(#79551b, #d8b477);
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+}
+.link:hover {
+  text-decoration: underline;
+}
+@media (pointer: coarse) {
+  .link {
+    min-block-size: 32px;
+    min-inline-size: 32px;
+    justify-content: center;
+  }
+}
+/* From the icon to the card's far edge, so the way there stays inside. */
+.reach {
+  position: fixed;
+  /* As the session card, above every ordinary surface. */
+  z-index: 2147483647;
+  box-sizing: border-box;
+  display: flex;
+  width: max-content;
+  max-width: min(640px, calc(100dvw - 16px));
+  padding-block: 5px;
+}
+.card {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  padding: var(--space-2) var(--space-3);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+  font-size: var(--font-size-sm);
+  user-select: text;
+}
+.session {
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+.card .prose [data-markdown-rendered] {
+  padding: var(--space-1) 0;
+}
+.card .prose [data-markdown-rendered] > :first-child {
+  margin-block-start: 0;
+}
+.card .prose [data-markdown-rendered] > :last-child {
+  margin-block-end: 0;
+}
+.note {
+  margin-block: 4px;
+  color: var(--text-secondary);
+}
+.earlier,
+.question {
+  margin-block: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.asked {
+  margin-block-start: 8px;
+  padding-block-start: 6px;
+  border-block-start: 1px solid var(--border-color);
+}
+.options {
+  margin-block: 2px;
+  padding-inline-start: 1.4em;
+}

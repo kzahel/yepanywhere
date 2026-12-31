@@ -74,6 +74,91 @@ describe("async question reminders", () => {
     ]);
   });
 
+  it("lets a boss's quote answer one question without aging the rest", () => {
+    const questions = collectAsyncQuestions(
+      buildSessionDetailRenderItems({
+        messages: [
+          {
+            type: "assistant",
+            uuid: "ask",
+            content:
+              "[YA-ASK mode=async]\nQ: Color?\n[/YA-ASK]\n[YA-ASK mode=blocking]\nQ: Size?\n[/YA-ASK]\n[YA-ASK mode=blocking]\nQ: Ship?\n[/YA-ASK]",
+          },
+          {
+            type: "user",
+            uuid: "coordination",
+            content: "> Size?\n\nBoss: large",
+            messageMetadata: { origin: "coordination" },
+          },
+          {
+            type: "user",
+            uuid: "delivered",
+            content: "> Color?\n\nBoss: red",
+            deliveredBySession: { sessionId: "boss" },
+          },
+        ],
+      }),
+    );
+    expect(
+      questions.map(({ title, age, answer }) => [title, age, answer]),
+    ).toEqual([
+      ["Color?", 0, "Boss: red"],
+      ["Size?", 0, "Boss: large"],
+      ["Ship?", 0, undefined],
+    ]);
+  });
+
+  it("closes a passed-on question by YA's note, not by a later turn to the boss", () => {
+    const collect = (...later: { uuid: string; content: string }[]) =>
+      collectAsyncQuestions(
+        buildSessionDetailRenderItems({
+          messages: [
+            {
+              type: "assistant",
+              uuid: "ask",
+              content:
+                "[YA-ASK mode=blocking session=worker-1 ask=m1:0]\n[/YA-ASK]",
+            },
+            ...later.map((turn) => ({ type: "user" as const, ...turn })),
+          ],
+        }),
+      )[0];
+    const chat = { uuid: "u1", content: "What else is running?" };
+    expect(collect(chat)).toMatchObject({
+      title: "Question from session worker-1",
+      wordless: true,
+      age: 1,
+    });
+    expect(collect(chat)).not.toHaveProperty("answer");
+    const note =
+      '<ya-boss>\nNews:\n  User answered worker-1 (ask=m1:0): "Merge"\n</ya-boss>';
+    expect(
+      collect(chat, {
+        uuid: "u2",
+        content: `${note}\n\nNews of the sessions under you.`,
+      })?.answer,
+    ).toBe("Merge");
+    expect(
+      collect({ uuid: "u2", content: note.replace("worker-1", "worker-2") }),
+    ).not.toHaveProperty("answer");
+  });
+
+  it("reads a question from the address where there is no route state", () => {
+    const search = `?tailTurns=32&ask=${encodeURIComponent("agy:step-3:text:2")}`;
+    expect(parseSessionNavigationState(null, search).asyncQuestion).toEqual({
+      messageId: "agy:step-3:text",
+      index: 2,
+    });
+    const stated = { messageId: "m", index: 0, title: "Known" };
+    expect(
+      parseSessionNavigationState({ asyncQuestion: stated }, search)
+        .asyncQuestion,
+    ).toEqual(stated);
+    expect(
+      parseSessionNavigationState(null, "?ask=broken").asyncQuestion,
+    ).toBeUndefined();
+  });
+
   it.each(["async", "blocking"])(
     "opens a %s Antigravity log preview on the live reply",
     (mode) => {

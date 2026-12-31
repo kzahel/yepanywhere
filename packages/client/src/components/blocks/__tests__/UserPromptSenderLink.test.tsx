@@ -18,7 +18,7 @@ import {
   reportSessionCollectionCreated,
   resetClientSummaryStoreForTests,
 } from "../../../lib/clientSummaryStore";
-import { getDeliveredBySession } from "../../../lib/deliveredBySession";
+import { getDeliveredBySession } from "@yep-anywhere/shared/transcript/turnSender";
 import { UserPromptBlock } from "../UserPromptBlock";
 
 const state = vi.hoisted(() => ({

@@ -2,6 +2,7 @@ import type { Supervisor } from "../supervisor/Supervisor.js";
 import { appendApprovalAuditLog } from "../security/approvalAuditLog.js";
 import { getLogger } from "../logging/logger.js";
 import { CoreApiError } from "./errors.js";
+import { assertAnswers, canRespond } from "./request-answers.js";
 import type { SessionCommandOwner } from "./session-commands.js";
 
 export function nativeSessionControl(deps: {
@@ -32,13 +33,13 @@ export function nativeSessionControl(deps: {
                 description: request.prompt,
                 toolName: request.toolName,
                 toolInput: request.toolInput,
-                canRespond: request.type === "tool-approval",
+                canRespond: canRespond(request),
               },
             ]
           : [],
       };
     },
-    prepareControl(id, operation, requestId, response) {
+    prepareControl(id, operation, requestId, settlement) {
       const process = deps.supervisor.getProcessForSession(id);
       if (!process || process.isTerminated)
         throw new CoreApiError(
@@ -53,15 +54,14 @@ export function nativeSessionControl(deps: {
       const request = process.getPendingInputRequest();
       if (
         operation === "respond" &&
-        (!request ||
-          request.id !== requestId ||
-          request.type !== "tool-approval")
+        (!request || request.id !== requestId || !canRespond(request))
       )
         throw new CoreApiError(
           "request_not_pending",
-          "Permission request is no longer pending or cannot be answered",
+          "The request is no longer pending or cannot be answered",
           409,
         );
+      if (request && settlement) assertAnswers(request, settlement);
       return async () => {
         if (
           deps.supervisor.getProcessForSession(id) !== process ||
@@ -74,7 +74,12 @@ export function nativeSessionControl(deps: {
           );
         if (operation === "respond") {
           const before = process.permissionMode;
-          const accepted = process.respondToInput(requestId!, response!);
+          const { response, answers } = settlement!;
+          const accepted = process.respondToInput(
+            requestId!,
+            response,
+            answers,
+          );
           if (deps.approvalAuditEnabled?.()) {
             try {
               await appendApprovalAuditLog(deps.dataDir, {
@@ -84,8 +89,9 @@ export function nativeSessionControl(deps: {
                 provider: process.provider,
                 requestId: requestId!,
                 request,
-                response: response!,
-                normalizedResponse: response!,
+                response,
+                normalizedResponse: response,
+                answers,
                 accepted,
                 permissionModeBefore: before,
                 permissionModeAfter: process.permissionMode,

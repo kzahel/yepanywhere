@@ -31,6 +31,7 @@ export function useSessionCorrectionDraft({
   draftControlsRef,
   isDomLingerParked,
   lastComposerSubmissionRef,
+  releaseComposer,
   sessionId,
   setComposerAttachments,
 }: {
@@ -39,6 +40,8 @@ export function useSessionCorrectionDraft({
   draftControlsRef: RefObject<DraftControls | null>;
   isDomLingerParked: boolean;
   lastComposerSubmissionRef: RefObject<LastComposerSubmission | null>;
+  /** Ends a reply to another session that the composer holds. */
+  releaseComposer: () => void;
   sessionId: string;
   setComposerAttachments: ComposerAttachments["setComposerAttachments"];
 }) {
@@ -110,6 +113,7 @@ export function useSessionCorrectionDraft({
       draftControls: DraftControls,
       correction: { messageId: string; originalText: string; recalled?: true },
     ) => {
+      releaseComposer();
       const keepsEarlierDraft = preCorrectionDraftRef.current !== null;
       preCorrectionDraftRef.current ??= {
         text: draftControls.getDraft(),
@@ -121,7 +125,7 @@ export function useSessionCorrectionDraft({
       });
       setCorrectionDraft(correction);
     },
-    [setComposerAttachments, attachmentsRef],
+    [setComposerAttachments, attachmentsRef, releaseComposer],
   );
 
   const handleCorrectLatestUserMessage = useCallback(

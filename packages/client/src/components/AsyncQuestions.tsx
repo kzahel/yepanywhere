@@ -14,7 +14,12 @@ import { useProjectPathLinkSettings } from "../contexts/ProjectPathLinkSettingsC
 import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useAsyncQuestions } from "../contexts/AsyncQuestionsContext";
-import { isQuestionAnswered } from "../lib/asyncQuestionRecords";
+import { useWorkerCard, type WorkerCard } from "../hooks/useWorkerCard";
+import {
+  type AsyncQuestionRecord,
+  isQuestionAnswered,
+} from "../lib/asyncQuestionRecords";
+import { shortSessionId } from "../lib/workerQuestions";
 import { useI18n } from "../i18n";
 import type { AsyncQuestion } from "../lib/asyncQuestions";
 import { annotateIssueMentionsHtml } from "../lib/issueMentionLinks";
@@ -27,10 +32,65 @@ import {
   useBossSessionLinkEvents,
 } from "./MentionLinkedText";
 import { MarkdownPreview } from "./MarkdownPreview";
+import { QuestionAnswerPanel } from "./QuestionAnswerPanel";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
 import { Textarea } from "./ui/Field";
 import { renderFixedFontRichContent } from "./ui/fixedFontRichContent";
+import { WorkerQuestionLink } from "./WorkerQuestionLink";
+
+/** Whose question a card is, and that the answer goes there. */
+function WorkerHeading({
+  worker: { link, target, title, unavailable },
+  answered,
+}: {
+  worker: WorkerCard;
+  answered: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className={styles.worker}>
+      <WorkerQuestionLink link={link} target={target} shown={title} labelled />
+      {!answered && (
+        <span>
+          {t(
+            unavailable ? "workerQuestionUnavailable" : "workerAnswersDirectly",
+            {
+              session: shortSessionId(link.sessionId),
+            },
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function AnsweredLine({
+  record,
+  worker,
+}: {
+  record: AsyncQuestionRecord;
+  worker: WorkerCard | null;
+}) {
+  const { t } = useI18n();
+  const answer = record.answer ?? "";
+  if (record.quoted)
+    return <p className={styles.sent}>{t("asyncQuestionReplyQuoted")}</p>;
+  if (!worker)
+    return (
+      <p className={styles.sent}>{t("asyncQuestionReplySent", { answer })}</p>
+    );
+  const session = shortSessionId(worker.link.sessionId);
+  return (
+    <p className={styles.sent}>
+      {!record.elsewhere
+        ? t("workerReplySent", { session, answer })
+        : answer
+          ? t("workerAnsweredWith", { session, answer })
+          : t("workerAnswered", { session })}
+    </p>
+  );
+}
 
 function InlineQuestion({
   question,
@@ -40,6 +100,8 @@ function InlineQuestion({
   projectPathLinks?: readonly ProjectPathLinkTarget[];
 }) {
   const state = useAsyncQuestions()!;
+  const worker = useWorkerCard(question);
+  const { title, options } = worker ?? question;
   const { t } = useI18n();
   const sessionMetadata = useOptionalSessionMetadata();
   const { projectPaths } = useProjectPathLinkSettings();
@@ -59,7 +121,7 @@ function InlineQuestion({
     () =>
       annotateBossSessionLinksHtml(
         annotateIssueMentionsHtml(
-          renderFixedFontRichContent(question.title, {
+          renderFixedFontRichContent(title, {
             diffAware: false,
             linkifyUrls: true,
             projectId:
@@ -77,7 +139,7 @@ function InlineQuestion({
         bossLinks,
       ),
     [
-      question.title,
+      title,
       sessionMetadata?.files.projectId,
       sessionMetadata?.files.projectPath,
       basePath,
@@ -111,10 +173,16 @@ function InlineQuestion({
   const send = async (answer: string) => {
     setError(false);
     try {
-      if (!(await state.submit(question, answer))) setError(true);
+      if (!(await state.submit(question, answer, worker?.deliver)))
+        setError(true);
     } catch {
       setError(true);
     }
+  };
+  const form = worker?.form;
+  const settleForm = async (settled: Promise<void>) => {
+    setError(false);
+    await settled.catch(() => setError(true));
   };
   // Opening a dismissed question from the menu still shows its responder.
   const hidden = record?.dismissed === true && !active && !answered;
@@ -124,7 +192,7 @@ function InlineQuestion({
         variant="ghost"
         size="small"
         disabled={busy}
-        onClick={() => state.quote(question)}
+        onClick={() => (worker ? worker.quote() : state.quote(question))}
       >
         {t("asyncQuestionQuoteMain")}
       </Button>
@@ -147,14 +215,15 @@ function InlineQuestion({
       data-async-question-reply={question.id}
       {...sessionLinkEvents}
     >
+      {worker && <WorkerHeading worker={worker} answered={answered} />}
       <div ref={root}>
         <MarkdownPreview className={styles.questionTitle} html={titleHtml} />
       </div>
-      {question.options.length > 0 && !hidden && (
+      {!form && options.length > 0 && !hidden && (
         <>
           <p className={styles.hint}>{t("asyncQuestionClickToSend")}</p>
           <ul className={styles.options}>
-            {question.options.map((option, index) => (
+            {options.map((option, index) => (
               <li key={`${index}:${option}`}>
                 <LinkableSelectableCard
                   className={styles.option}
@@ -173,11 +242,7 @@ function InlineQuestion({
         </>
       )}
       {answered ? (
-        <p className={styles.sent}>
-          {record?.quoted
-            ? t("asyncQuestionReplyQuoted")
-            : t("asyncQuestionReplySent", { answer: record!.answer! })}
-        </p>
+        <AnsweredLine record={record!} worker={worker} />
       ) : hidden ? (
         <div className={styles.cardActions}>
           <span className={styles.hint}>{t("asyncQuestionDismissed")}</span>
@@ -189,7 +254,14 @@ function InlineQuestion({
             {t("asyncQuestionRestoreShort")}
           </Button>
         </div>
-      ) : active ? (
+      ) : form ? (
+        <QuestionAnswerPanel
+          request={form}
+          sessionId={form.sessionId}
+          onSubmit={(answers) => settleForm(worker!.deliverForm(form, answers))}
+          onDeny={() => settleForm(worker!.skipForm(form))}
+        />
+      ) : worker?.unavailable ? null : active ? (
         <form
           className={styles.replyForm}
           onSubmit={(event) => {
@@ -202,7 +274,7 @@ function InlineQuestion({
             rows={3}
             value={record?.draft ?? ""}
             aria-label={t("asyncQuestionReplyTo", {
-              question: question.title,
+              question: title,
             })}
             placeholder={t("asyncQuestionReplyPlaceholder")}
             readOnly={busy}

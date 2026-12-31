@@ -62,6 +62,7 @@ export function useSessionQueuedMessageActions({
   lastSentComposerSubmissionRef,
   setComposerAttachments,
   setCorrectionDraft,
+  releaseComposer,
 }: {
   projectId: string;
   sessionId: string;
@@ -94,6 +95,8 @@ export function useSessionQueuedMessageActions({
       recalled?: boolean;
     } | null>
   >;
+  /** Ends a reply to another session that the composer holds. */
+  releaseComposer: () => void;
 }) {
   const { t } = useI18n();
   const { showToast } = useToastContext();
@@ -134,6 +137,7 @@ export function useSessionQueuedMessageActions({
       if (!controls) {
         return;
       }
+      releaseComposer();
       const currentDraft = controls.getDraft();
       controls.setDraft(
         currentDraft.trim()
@@ -154,6 +158,7 @@ export function useSessionQueuedMessageActions({
     },
     [
       draftControlsRef,
+      releaseComposer,
       setCorrectionDraft,
       setComposerAttachments,
       setPermissionMode,

@@ -5,6 +5,10 @@ import {
   splitProjectBossNote,
   stripIdeMetadata,
 } from "@yep-anywhere/shared";
+import {
+  type AskPointer,
+  splitAskPointers,
+} from "@yep-anywhere/shared/transcript/askPointers";
 import { stripQueuedTurnMarkers } from "./queuedTurnMarkers";
 
 /** ProjectBossService.heading, including older digests and roster notes. */
@@ -15,8 +19,15 @@ export function splitBossSessions(note: string) {
     title: string;
     facts: string;
     event?: string;
+    /** The questions `event` tells of. */
+    pointers: AskPointer[];
     /** `path` lines name files for the boss to read. */
-    lines: { text: string; update: boolean; path: boolean }[];
+    lines: {
+      text: string;
+      update: boolean;
+      path: boolean;
+      pointers: AskPointer[];
+    }[];
   }[] = [];
   const intro: string[] = [];
   for (const line of note.split("\n")) {
@@ -24,12 +35,15 @@ export function splitBossSessions(note: string) {
       line,
     );
     if (match) {
+      const event =
+        match[4] === undefined ? undefined : splitAskPointers(match[4]);
       sessions.push({
         preamble: (sessions.length ? intro.slice(1) : intro).join("\n"),
         title: match[1]!,
         facts: match[2]!,
         sessionId: match[3]!,
-        event: match[4],
+        event: event?.text,
+        pointers: event?.pointers ?? [],
         lines: [],
       });
       intro.length = 0;
@@ -43,11 +57,11 @@ export function splitBossSessions(note: string) {
     }
     // A pending approval can take the headline ahead of a completion or ask.
     const update =
-      /^ {2}(?:async ask:|(?:Task|Step) complete |done \((?:all|step)\)|\[YA-(?:ASK|DONE)\])/.test(
+      /^ {2}(?:async ask:|User answered |(?:Task|Step) complete |done \((?:all|step)\)|\[YA-(?:ASK|DONE)\])/.test(
         line,
       );
     const path = /^ {2}(?:conversation|transcript): /.test(line);
-    session.lines.push({ text: line, update, path });
+    session.lines.push({ ...splitAskPointers(line), update, path });
   }
   return { trailing: intro.join("\n"), sessions };
 }

@@ -333,6 +333,12 @@ This recovery uses loaded transcript history and fewer than 32 subsequent user
 turns; it never fetches history in the background. Cached answers survive that
 window aging out. Dismissal without a sent quote reply remains local state.
 
+A quote reply that another session sends for the user, such as a boss's
+follow-up, answers a question the same way. It is not a user turn, so it leaves
+the other questions as old as they were. A question that a boss
+[passes on](project-boss.md#questions-passed-on-to-the-user) is answered in the
+session it names.
+
 The server's existing bounded recent-question scan excludes questions answered
 by this same quote-reply rule, so unopened-session reminders also recover after
 client storage loss. It compares full titles before clipping previews and

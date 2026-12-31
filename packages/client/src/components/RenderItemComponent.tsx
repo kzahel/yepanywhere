@@ -21,7 +21,7 @@ import {
   getUserPromptDeliveryState,
 } from "../lib/deliveryState";
 import { getSteerTiming } from "../lib/steerPlacement";
-import { getDeliveredBySession } from "../lib/deliveredBySession";
+import { getDeliveredBySession } from "@yep-anywhere/shared/transcript/turnSender";
 import { logRenderSnapshot } from "../lib/diagnostics/renderSnapshot";
 import {
   useLiteralCopySource,
