@@ -75,6 +75,10 @@ export function useSessionRowHoverPreview({
   ) => {
     if (
       menuOpenRef.current ||
+      // A boss's subagents have titles and tooltips of their own. The event
+      // still has to reach the document, where TooltipLayer listens.
+      (e.target instanceof Element &&
+        e.target.closest("[data-boss-subagents]")) ||
       (requiresLinkTarget &&
         (!(e.target instanceof Element) ||
           !e.target.closest("[data-session-list-item__link]")))

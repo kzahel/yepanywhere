@@ -398,6 +398,18 @@ grey pill; the existing session unread state strengthens its fill and weight,
 then viewing the session settles it again without a separate child-count
 acknowledgement state.
 
+Under a [project boss](project-boss.md), whose row opens to the sessions it
+holds, the native children have a disclosure of their own above those sessions:
+"N subagents". It starts closed, shows how many are running while closed, and
+opens by itself while one of its children is on screen. Opening or closing it
+leaves the sessions alone. Its **×** hides the ended children, never a running
+one, and is the same clear as the [composer rail's](#unified-composer-rail)
+**Subagents** ×: either one takes effect in both at once, and in this browser's
+other tabs. A child that is new, or active after the clear, shows again. With
+nothing left to show, the line is gone. A cleared child that is on screen stays
+listed until the reader leaves it. Other rows, and a boss with no sessions under
+it, keep their single outline, which has no ×.
+
 ### Transcript launch row
 
 `SubagentLaunchRow` is the only row for a native subagent launch: Claude's

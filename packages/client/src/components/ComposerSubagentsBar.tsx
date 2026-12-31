@@ -9,7 +9,10 @@ import { Link, useHref } from "react-router-dom";
 import { useProjectCollectionRecord } from "../lib/clientSummaryStore";
 import { useProjectCodeNamePreferences } from "../hooks/useProjectCodeNamePreferences";
 import { useMinuteNow } from "../hooks/useRelativeNow";
-import { useClearedSubagents } from "../hooks/useClearedSubagents";
+import {
+  clearedSubagentsKey,
+  useClearedSubagents,
+} from "../hooks/useClearedSubagents";
 import { useClientSummarySourceKey } from "../lib/clientSummarySourceKey";
 import { useI18n } from "../i18n";
 import { formatBriefAge } from "../lib/sessionAge";
@@ -53,7 +56,7 @@ export const ComposerSubagentsBar = memo(function ComposerSubagentsBar({
   ...props
 }: SubagentsBarProps & { sessionId: string }) {
   const source = useClientSummarySourceKey();
-  const storageKey = `yepanywhere:cleared-rail:${JSON.stringify([source, sessionId, !!props.isBoss])}`;
+  const storageKey = clearedSubagentsKey(source, sessionId, !!props.isBoss);
   return <SessionRail key={storageKey} storageKey={storageKey} {...props} />;
 });
 

@@ -400,6 +400,9 @@ card works as usual, except that nothing shows what was said before it.
   this browser remembers which are open. Opening a session inside opens it.
   - The folder lists every session under the boss, starred or not. A starred
     one is also in Starred. A line down the folder's side shows what it holds.
+  - The boss's own native subagents are not among them. They have
+    [a line of their own](provider-child-sessions.md#presentation-contract)
+    above, closed until opened.
   - A session that leaves the boss, or whose boss ends or is archived, returns to
     its usual section, an old one once the list has loaded that far.
   - What the folder holds is the roster, however old a session is, and it is

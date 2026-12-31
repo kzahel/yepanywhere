@@ -1,0 +1,59 @@
+.group {
+  min-width: 0;
+  flex: 0 0 100%;
+}
+
+/* As tall as the child rows it opens, in either sidebar density. */
+.header {
+  display: flex;
+  min-height: max(22px, calc(var(--sidebar-row-min-height, 34px) - 8px));
+  align-items: center;
+  padding-inline: calc(0.5rem + 1ch) 0.75ch;
+}
+
+.toggle {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-self: stretch;
+  align-items: center;
+  gap: var(--space-1);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  text-align: start;
+}
+
+.toggle:hover,
+.toggle:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.toggle svg {
+  width: 10px;
+  height: 10px;
+  flex: 0 0 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+  transition: transform 120ms ease;
+}
+
+.toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .header {
+    min-height: 38px;
+  }
+}

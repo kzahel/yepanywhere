@@ -1,4 +1,8 @@
-import type { PendingInputType, ProviderName } from "@yep-anywhere/shared";
+import type {
+  PendingInputType,
+  ProviderChildSessionSummary,
+  ProviderName,
+} from "@yep-anywhere/shared";
 import type { ProviderChildDisplayStatus } from "./providerChildStatus";
 
 export type CreatedSessionStatus =
@@ -54,6 +58,23 @@ export interface SessionSubagentGroups {
   done: SessionSubagent[];
   /** Ended rows that neither failed nor were interrupted. */
   finishedCount: number;
+}
+
+/** A native child as a rail row. */
+export function providerChildSubagent(
+  child: ProviderChildSessionSummary,
+  status: ProviderChildDisplayStatus = "finished",
+  href: string,
+): SessionSubagent {
+  return {
+    kind: "provider_child",
+    id: child.id,
+    href,
+    title: child.title || child.agentType,
+    agentType: child.agentType,
+    updatedAt: child.updatedAt,
+    status,
+  };
 }
 
 function timestamp(value: string | undefined): number {

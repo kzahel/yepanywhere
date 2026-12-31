@@ -9,6 +9,30 @@ import {
 
 type Clears = Map<string, number>;
 
+/** One key per rail, whichever surfaces show it. */
+export const clearedSubagentsKey = (
+  source: string,
+  sessionId: string,
+  boss: boolean,
+) => `yepanywhere:cleared-rail:${JSON.stringify([source, sessionId, boss])}`;
+
+const followers = new Map<string, Set<(next: Clears) => void>>();
+
+/** Hear every change to these clears, from this tab and from others. */
+function follow(key: string, onChange: (next: Clears) => void) {
+  const same = followers.get(key) ?? new Set();
+  followers.set(key, same.add(onChange));
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === key || event.key === null) onChange(read(key));
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    same.delete(onChange);
+    if (!same.size && followers.get(key) === same) followers.delete(key);
+  };
+}
+
 function read(key: string): Clears {
   try {
     const saved: unknown = JSON.parse(getLocalStorage()?.getItem(key) ?? "{}");
@@ -39,9 +63,16 @@ export function useClearedSubagents(
   boss: boolean,
 ) {
   const [hidden, setHidden] = useState(() => read(key));
+  const [shownKey, setShownKey] = useState(key);
+  if (shownKey !== key) {
+    setShownKey(key);
+    setHidden(read(key));
+  }
+  useEffect(() => follow(key, setHidden), [key]);
   const save = useCallback(
     (next: Clears) => {
       setHidden(next);
+      for (const show of followers.get(key) ?? []) show(next);
       try {
         if (next.size)
           getLocalStorage()?.setItem(

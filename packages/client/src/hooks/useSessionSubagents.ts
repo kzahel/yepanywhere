@@ -33,6 +33,7 @@ import {
   type SessionSubagent,
   type CreatedSessionStatus,
   groupSessionSubagents,
+  providerChildSubagent,
 } from "../lib/sessionSubagentGroups";
 import { useActingPrincipal } from "./useActingPrincipal";
 import { type ProcessInfo, useSelectedProcesses } from "./useProcesses";
@@ -269,20 +270,16 @@ function useNativeSubagents(
       children.flatMap((child) =>
         heldBack && !child.status && !child.settled
           ? []
-          : {
-              kind: "provider_child",
-              id: child.id,
-              href: providerChildSessionHref(
+          : providerChildSubagent(
+              child,
+              statuses.get(child.id),
+              providerChildSessionHref(
                 basePath,
                 projectId,
                 sessionId,
                 child.id,
               ),
-              title: child.title || child.agentType,
-              agentType: child.agentType,
-              updatedAt: child.updatedAt,
-              status: statuses.get(child.id) ?? "finished",
-            },
+            ),
       ),
     [basePath, children, heldBack, projectId, sessionId, statuses],
   );

@@ -46,14 +46,48 @@ export interface SessionChildrenSummary {
   expanded: boolean;
   outlineId: string;
   listLabel: string;
-  /** Names the native children alone. */
-  nativeLabel: string;
   disclosureLabel: string;
   tooltip: string;
   collapsedAriaLabel: string;
   /** Each native child's shown status, by id. */
   childStatuses: ReadonlyMap<string, ProviderChildDisplayStatus>;
   toggleExpanded: () => void;
+}
+
+/**
+ * The open state of a list of children: the user's, or open while the child
+ * on screen is in it.
+ */
+export function useChildDisclosure(
+  activeChildKey: string | null,
+  kept?: { open: boolean; onOpenChange: (open: boolean) => void },
+) {
+  const [ownExpanded, setOwnExpanded] = useState(false);
+  const userExpanded = kept?.open ?? ownExpanded;
+  const setUserExpanded = kept?.onOpenChange ?? setOwnExpanded;
+  const [dismissedActiveKey, setDismissedActiveKey] = useState<string | null>(
+    null,
+  );
+  // Closed for this visit only; coming back to the child opens it again.
+  if (dismissedActiveKey !== null && dismissedActiveKey !== activeChildKey)
+    setDismissedActiveKey(null);
+  const isAutoExpanded =
+    activeChildKey !== null && activeChildKey !== dismissedActiveKey;
+  const expanded = userExpanded || isAutoExpanded;
+
+  const toggleExpanded = useCallback(() => {
+    if (expanded) {
+      setUserExpanded(false);
+      if (activeChildKey !== null) {
+        setDismissedActiveKey(activeChildKey);
+      }
+    } else {
+      setUserExpanded(true);
+      setDismissedActiveKey(null);
+    }
+  }, [activeChildKey, expanded, setUserExpanded]);
+
+  return { expanded, toggleExpanded };
 }
 
 export function useSessionChildrenState({
@@ -88,30 +122,10 @@ export function useSessionChildrenState({
       ? `agent:${activeProviderChildId}`
       : null;
 
-  const [ownExpanded, setOwnExpanded] = useState(false);
-  const userExpanded = folder?.open ?? ownExpanded;
-  const setUserExpanded = folder?.onOpenChange ?? setOwnExpanded;
-  const [dismissedActiveKey, setDismissedActiveKey] = useState<string | null>(
-    null,
+  const { expanded, toggleExpanded } = useChildDisclosure(
+    activeChildKey,
+    folder,
   );
-  // Closed for this visit only; coming back to the child opens it again.
-  if (dismissedActiveKey !== null && dismissedActiveKey !== activeChildKey)
-    setDismissedActiveKey(null);
-  const isAutoExpanded =
-    activeChildKey !== null && activeChildKey !== dismissedActiveKey;
-  const expanded = userExpanded || isAutoExpanded;
-
-  const toggleExpanded = useCallback(() => {
-    if (expanded) {
-      setUserExpanded(false);
-      if (activeChildKey !== null) {
-        setDismissedActiveKey(activeChildKey);
-      }
-    } else {
-      setUserExpanded(true);
-      setDismissedActiveKey(null);
-    }
-  }, [activeChildKey, expanded, setUserExpanded]);
 
   const countedNative = folder ? 0 : providerChildren.length;
   const totalCount = createdChildren.length + countedNative;
@@ -200,7 +214,6 @@ export function useSessionChildrenState({
     expanded,
     outlineId,
     listLabel,
-    nativeLabel,
     disclosureLabel,
     tooltip,
     collapsedAriaLabel,

@@ -23,6 +23,7 @@ import { ProjectBossMenuItems } from "./ProjectBossMenuItems";
 import { SessionAsyncQuestionsButton } from "./SessionAsyncQuestionsButton";
 import { SessionCardActions } from "./SessionCardActions";
 import { SessionCardLeadingLayout } from "./SessionCardLeadingLayout";
+import { BossSubagentsOutline } from "./BossSubagentsOutline";
 import {
   SessionChildrenCollapsedIndicator,
   SessionChildrenOutline,
@@ -690,15 +691,18 @@ function SessionRowShareModal({
 
 /**
  * The children listed inside a compact row. A folder's created children are
- * rows of their own, so only its native ones are listed here.
+ * rows of their own, so only its native ones are listed here, behind a
+ * disclosure of their own.
  */
 function SessionRowOutline({
   folder,
   childrenSummary,
   providerChildren,
   createdChildren,
+  sourceKey,
   ...outlineProps
 }: Pick<SessionListItemProps, "folder"> & {
+  sourceKey: string | undefined;
   childrenSummary: SessionChildrenSummary;
 } & Omit<
     React.ComponentProps<typeof SessionChildrenOutline>,
@@ -711,14 +715,24 @@ function SessionRowOutline({
   ) {
     return null;
   }
+  if (folder) {
+    return (
+      <BossSubagentsOutline
+        {...outlineProps}
+        sourceKey={sourceKey}
+        providerChildren={providerChildren}
+        childStatuses={childrenSummary.childStatuses}
+      />
+    );
+  }
   return (
     <SessionChildrenOutline
       {...outlineProps}
-      id={folder ? undefined : childrenSummary.outlineId}
+      id={childrenSummary.outlineId}
       providerChildren={providerChildren}
       childStatuses={childrenSummary.childStatuses}
-      createdChildren={outlinedChildren}
-      label={folder ? childrenSummary.nativeLabel : childrenSummary.listLabel}
+      createdChildren={createdChildren}
+      label={childrenSummary.listLabel}
     />
   );
 }
@@ -789,7 +803,7 @@ function SessionListItemRow({
   providerChildren = [],
   childTurn,
   createdChildren = [],
-  folder,
+  folder: givenFolder,
   activeNestedSessionId,
   activeProviderChildId,
   // Feature toggles
@@ -908,6 +922,9 @@ function SessionListItemRow({
   const canShare =
     !source && (publicShareManagementAvailable || publicShareCreationAvailable);
 
+  // A folder holding nothing is an ordinary row, whose arrow opens straight to
+  // the native children.
+  const folder = createdChildren.length > 0 ? givenFolder : undefined;
   const childrenSummary = useSessionChildrenState({
     visibleTitle,
     parentActivity: activity,
@@ -1230,6 +1247,7 @@ function SessionListItemRow({
       {isCompact && (
         <SessionRowOutline
           folder={folder}
+          sourceKey={source?.sourceKey}
           childrenSummary={childrenSummary}
           basePath={basePath}
           projectId={projectId}
