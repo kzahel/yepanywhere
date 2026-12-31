@@ -103,6 +103,7 @@ fenced as an unverified teardown even though its worker process has exited.
 A worker qualifies only under the
 [ordinary idle-reap rules](reload-safe-provider-runtimes.md#configurable-idle-reap-courtesy),
 without their long grace: verified idle, no viewer, no provider retention, no
+[`keepAlive` wait](http-api-v0.md#keeping-an-idle-session-alive), no
 prompt-cache keepalive lease, no input being prepared, and no unverified
 teardown. Preparation covers the time between a message's arrival and its queue,
 such as slash-command discovery or a settings change. The worker must also hold

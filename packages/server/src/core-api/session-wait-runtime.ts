@@ -37,20 +37,24 @@ export function startSessionWaits(deps: {
     },
   });
   deps.sources.sessionWaits = new SessionWaitApi(store);
+  // The sessions last seen held, so that a failed read changes nothing.
+  const held = new Set<string>();
   deps.supervisor?.setIdleHold((sessionId) => {
     try {
-      return store.keepsAlive(sessionId);
-    } catch (error) {
-      // Asked again within the reaper's recheck interval.
-      getLogger().warn({ error, sessionId }, "Session wait hold check failed");
-      return true;
+      if (store.keepsAlive(sessionId)) held.add(sessionId);
+      else held.delete(sessionId);
+    } catch (err) {
+      getLogger().warn({ err, sessionId }, "Session wait hold check failed");
     }
+    return held.has(sessionId);
   });
   deps.lifetime.addEventListener(
     "abort",
     () => {
       deps.sources.sessionWaits = undefined;
-      deps.supervisor?.setIdleHold(undefined);
+      // Shutdown now decides what stops and what is detached; an idle reap that
+      // came due meanwhile would stop a held worker that a reload keeps.
+      deps.supervisor?.setIdleHold(() => true);
       store.close();
     },
     { once: true },

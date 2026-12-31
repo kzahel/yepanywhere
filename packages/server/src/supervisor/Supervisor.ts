@@ -1083,7 +1083,7 @@ export class Supervisor {
   }
 
   /** Who else may keep an idle process, asked whenever one is due to stop. */
-  setIdleHold(idleHold: ((sessionId: string) => boolean) | undefined): void {
+  setIdleHold(idleHold: (sessionId: string) => boolean): void {
     this.idleHold = idleHold;
   }
 

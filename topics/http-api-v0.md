@@ -1441,7 +1441,8 @@ process or timer in the session.
   the session's own `idleTimeoutSeconds`, nor for reclaim under memory pressure.
 - **When it ends.** When the wait is resolved, expires (24 hours by default, 30
   days from creation at most) or loses its local `liveness.pid`, or on an update
-  with `keepAlive: false`. The process then becomes eligible at its next recheck,
+  with `keepAlive: false`. `/done` suspends it until the next real user turn, as
+  it does other automation. The process then becomes eligible at its next recheck,
   within a minute once its idle deadline has passed. An
   input whose `resolvesWaitIds` names the wait ends the hold too, so a recurring
   wake must not name it. To hold for longer than 30 days, register a new wait.
@@ -1450,8 +1451,11 @@ process or timer in the session.
   session, unlike with a background `sleep` or a Claude session cron. It does not
   override Terminate, a configured worker limit, a crash or a host restart, and
   it never starts a stopped process.
-- **Cost.** The existing idle recheck asks SQLite about that session at most
-  once a minute, after its idle deadline has passed. Nothing new is timed.
+- **Cost.** An indexed read when an idle process is checked: at its idle deadline,
+  at the existing one-minute recheck after it, and when a launch refused for
+  memory looks for a worker to stop. Nothing new is timed.
+- **Peers** need `createInput` as well to set `keepAlive: true`, since it holds a
+  process on the target.
 - **Older servers** refuse the field with `400 invalid_request`.
 
 ### Wait operations

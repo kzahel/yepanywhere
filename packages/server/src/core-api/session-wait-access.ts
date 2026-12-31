@@ -40,8 +40,8 @@ export function canReadWaits(reader: WaitReader, sessionId: string): boolean {
 
 /**
  * A session's own launch may track its waits without a management grant: they
- * are notes about its own work and command nothing. Any other session needs
- * the authority a session command does.
+ * are notes about its own work and at most keep its own idle process. Any other
+ * session needs the authority a session command does.
  */
 export function assertWaitAccess(
   operation: WaitOperation,
@@ -79,4 +79,12 @@ export function assertWaitAccess(
       "Changing session waits requires explicit management enablement",
       403,
     );
+}
+
+/** A peer that keeps a process running needs the grant that could wake it. */
+export function assertKeepAliveAccess(
+  { caller }: WaitReader,
+  keepAlive: boolean | undefined,
+): void {
+  if (keepAlive) assertPeerOperation(caller, "createInput");
 }

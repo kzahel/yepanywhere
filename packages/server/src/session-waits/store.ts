@@ -201,20 +201,22 @@ export class SessionWaitStore {
   }
 
   /**
-   * Whether a pending wait asks to keep the session's idle process. Only a
-   * session that has one pays for expiry and probes, so a hold ends with its
-   * wait's time or its local process even if nothing lists the waits.
+   * Whether an unexpired pending wait asks to keep the session's idle process.
+   * It only reads: a wait whose time or local process ended holds nothing, and
+   * is settled by the next read that lists it.
    */
   keepsAlive(sessionId: string): boolean {
-    const held = () =>
-      this.statement(`
-        SELECT 1 AS held FROM session_waits
-        WHERE session_id = ? AND status = 'pending' AND keep_alive = 1 LIMIT 1
-      `).get<{ held: number }>(sessionId) !== undefined;
-    if (!held()) return false;
-    this.expireDue([sessionId]);
-    this.settleOrphans(sessionId);
-    return held();
+    return this.statement(`
+      SELECT liveness_json AS livenessJson FROM session_waits
+      WHERE session_id = ? AND status = 'pending' AND keep_alive = 1
+        AND expires_at > ?
+    `)
+      .all<{ livenessJson: string | null }>(sessionId, toIso(this.now()))
+      .some(
+        ({ livenessJson }) =>
+          livenessJson === null ||
+          !this.isDead(JSON.parse(livenessJson) as SessionWaitLiveness),
+      );
   }
 
   /** Pending counts; a session without waits is absent. */

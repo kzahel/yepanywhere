@@ -715,3 +715,16 @@ it("takes ids holding slashes through the launch adapter, and no dot segments", 
       ).toMatchObject(refused);
     }
 });
+
+it("lets a peer keep a process only if it may also send it input", async () => {
+  const f = fixture();
+  const body = { ...job, keepAlive: true };
+  f.as(peer("session", "createWait"));
+  expect((await f.post(waitsPath(), job)).status).toBe(202);
+  expect(await f.post(waitsPath(), body)).toMatchObject({ status: 403 });
+  f.as(peer("session", "createWait", "createInput"));
+  expect(await f.post(waitsPath(), body)).toMatchObject({
+    status: 202,
+    body: { keepAlive: true },
+  });
+});

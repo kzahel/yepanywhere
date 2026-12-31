@@ -90,7 +90,7 @@ const optionalFields = {
     .boolean()
     .optional()
     .describe(
-      "true keeps the session's idle provider process from being stopped while this wait is pending, so it can still receive input. It ends when the wait settles or expires. Default false.",
+      "true keeps the idle provider process running while this wait is pending. Default false.",
     ),
 };
 const createShape = {
@@ -172,10 +172,7 @@ export const waitSummarySchema = z.object({
   expectedAt: time.optional(),
   expiresAt: time,
   overdue: z.boolean().describe("Pending past expectedAt."),
-  keepAlive: z
-    .boolean()
-    .optional()
-    .describe("Present and true while it can keep the idle process running."),
+  keepAlive: z.boolean().optional(),
 });
 export type SessionWaitSummary = z.infer<typeof waitSummarySchema>;
 

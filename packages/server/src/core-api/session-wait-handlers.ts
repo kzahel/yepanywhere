@@ -10,6 +10,7 @@ import { waitIdSchema } from "./command-contracts.js";
 import type { Operation } from "./contracts.js";
 import { CoreApiError } from "./errors.js";
 import {
+  assertKeepAliveAccess,
   assertWaitAccess,
   canReadWaits,
   type WaitReader,
@@ -202,6 +203,7 @@ export class SessionWaitApi {
       case "createWait": {
         const body = parse(createWaitCommand, context.body);
         const { requestId, ...wait } = body;
+        assertKeepAliveAccess(context, wait.keepAlive);
         return (sessionId) =>
           this.once(context, requestId, [operation, sessionId, wait], () =>
             this.store.put(sessionId, wait),
@@ -209,6 +211,7 @@ export class SessionWaitApi {
       }
       case "updateWait": {
         const { requestId, ...fields } = parse(updateWaitCommand, context.body);
+        assertKeepAliveAccess(context, fields.keepAlive);
         return (sessionId) =>
           this.once(
             context,
