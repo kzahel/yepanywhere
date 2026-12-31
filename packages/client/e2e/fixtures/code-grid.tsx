@@ -45,9 +45,7 @@ function Fixture() {
           issueLinks
             ? {
                 pattern: /#42/g,
-                destinations: new Map([
-                  ["#42", "https://example.org/issues/42"],
-                ]),
+                destination: () => "https://example.org/issues/42",
               }
             : null
         }

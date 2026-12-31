@@ -79,8 +79,47 @@ describe("issue mention links", () => {
       linked("<b>CI test for 43371</b>, #43371. onnx#43371 43371/3 x#12"),
     ).toEqual(["43371", "#43371", "onnx#43371", "43371", "x#12"]);
     expect(
-      linked("12 #12 143371 43371.5 $43371 host:43371 a-43371 43371ms"),
+      linked(
+        "12 #12 143371 43371.5 #43371.5 $43371 host:43371 a-43371 43371ms",
+      ),
     ).toEqual([]);
+  });
+
+  it("learns a repository or project from one link", () => {
+    const links = createIssueMentionLinks([
+      {
+        key: "own/repo#42",
+        provider: "github",
+        url: "https://github.com/own/repo/pull/42",
+      },
+      {
+        key: "apps/onnx#43371",
+        provider: "gerrit",
+        url: "https://gerrit.test/c/apps/onnx/+/43371",
+      },
+      ...["a", "b"].map((owner) => ({
+        key: `${owner}/dup#1`,
+        provider: "github" as const,
+        url: `https://github.com/${owner}/dup/issues/1`,
+      })),
+    ]);
+    const template = document.createElement("template");
+    template.innerHTML = annotateIssueMentionsHtml(
+      "repo#42 repo#99 own/repo#99 onnx#43500 a/dup#7, not dup#7 #99 43500 my-repo#9",
+      links,
+    );
+    expect(
+      [...template.content.querySelectorAll("a")].map((a) => [
+        a.textContent,
+        a.getAttribute("href"),
+      ]),
+    ).toEqual([
+      ["repo#42", "https://github.com/own/repo/pull/42"],
+      ["repo#99", "https://github.com/own/repo/issues/99"],
+      ["own/repo#99", "https://github.com/own/repo/issues/99"],
+      ["onnx#43500", "https://gerrit.test/c/apps/onnx/+/43500"],
+      ["a/dup#7", "https://github.com/a/dup/issues/7"],
+    ]);
   });
 
   it("treats Jira Cloud aliases as one known destination even with unresolved rows", () => {
@@ -95,7 +134,7 @@ describe("issue mention links", () => {
       [unresolved, root, alias],
       [root, alias, unresolved],
     ]) {
-      expect(createIssueMentionLinks(rows)?.destinations.get(root.key)).toBe(
+      expect(createIssueMentionLinks(rows)?.destination(root.key)).toBe(
         root.url,
       );
     }

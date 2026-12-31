@@ -830,13 +830,16 @@ export class IssueStore {
       ].map(site),
     );
     if (!sites.size) return [];
+    const wanted = new Set(numbers.map(({ number }) => number));
     const known = this.rows(
-      // The id range reads only Gerrit rows from the primary key.
       `SELECT id,ref_key,url FROM external_issues
-        WHERE id>='gerrit:' AND id<'gerrit;'
-        AND substr(ref_key,instr(ref_key,'#')+1) IN (SELECT value FROM json_each(?))`,
-      JSON.stringify([...new Set(numbers.map(({ number }) => number))]),
-    ).filter((row) => sites.has(site(String(row.id))));
+        WHERE id IN (SELECT value FROM json_each(?))`,
+      JSON.stringify(
+        [...sites].flatMap((base) =>
+          [...wanted].map((number) => `${base}:${number}`),
+        ),
+      ),
+    );
     return numbers.flatMap(({ number, start, end }) => {
       const matches = known.filter((row) =>
         String(row.id).endsWith(`:${number}`),
@@ -889,7 +892,7 @@ export class IssueStore {
   private namespaceIdentity(key: string, projectId: string): string | null {
     const matches = this.rows(
       `SELECT DISTINCT i.id FROM external_issues i JOIN session_issue_links l ON l.issue_id=i.id
-            JOIN session_issue_evidence e ON e.link_id=l.id WHERE e.project_id=? AND i.ref_key=? AND e.kind IN ('message-url','manual','contextual-number') LIMIT 2`,
+            JOIN session_issue_evidence e ON e.link_id=l.id WHERE e.project_id=? AND i.ref_key=? AND i.provider='github' AND e.kind IN ('message-url','manual','contextual-number') LIMIT 2`,
       projectId,
       key,
     );
@@ -956,7 +959,7 @@ export class IssueStore {
         return;
       }
       const candidates = this.rows(
-        `SELECT DISTINCT i.id FROM external_issues i JOIN session_issue_links l ON l.issue_id=i.id JOIN session_issue_evidence e ON e.link_id=l.id WHERE e.project_id=? AND i.ref_key=? AND e.kind IN ('message-url','manual','contextual-number') LIMIT 2`,
+        `SELECT DISTINCT i.id FROM external_issues i JOIN session_issue_links l ON l.issue_id=i.id JOIN session_issue_evidence e ON e.link_id=l.id WHERE e.project_id=? AND i.ref_key=? AND i.provider='github' AND e.kind IN ('message-url','manual','contextual-number') LIMIT 2`,
         project,
         key,
       );
@@ -1052,8 +1055,8 @@ export class IssueStore {
     ) SELECT items.*,confirmed_titles.confirm_title,content.title AS content_title,
       -- The most decisive verdict for this reference: one project confirming
       -- it settles the key even when another only recorded an outage.
-      (SELECT c.state FROM issue_confirmations c WHERE c.provider=items.provider AND c.ref_key=items.ref_key
-        ORDER BY CASE c.state WHEN 'confirmed' THEN 0 WHEN 'rejected' THEN 1 WHEN 'unreachable' THEN 2 ELSE 3 END LIMIT 1) AS confirm_state
+      CASE WHEN items.provider IN ('jira','github') THEN (SELECT c.state FROM issue_confirmations c WHERE c.provider=items.provider AND c.ref_key=items.ref_key
+        ORDER BY CASE c.state WHEN 'confirmed' THEN 0 WHEN 'rejected' THEN 1 WHEN 'unreachable' THEN 2 ELSE 3 END LIMIT 1) END AS confirm_state
       FROM numbered items LEFT JOIN confirmed_titles ON confirmation_provider=items.provider AND confirmation_key=items.ref_key AND title_rank=1
       LEFT JOIN issue_content content ON content.issue_id=items.id
       WHERE CASE WHEN ?<>'' THEN id=? ELSE ref_key LIKE ? ESCAPE '\\' OR items.title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR confirm_title LIKE ? ESCAPE '\\' OR content.title LIKE ? ESCAPE '\\' OR content.body LIKE ? ESCAPE '\\' END

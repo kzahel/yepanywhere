@@ -152,6 +152,8 @@ export class IssueContentRefresher {
   }
   start(force = false, id = ""): void {
     if (this.closed || !this.deps.settings().enabled) return;
+    // An item without tracker content must not displace a queued selection.
+    if (id && !this.store.contentCandidates("", id).length) return;
     if (this.running !== undefined) {
       // One latest selected item, not an unbounded click queue.
       if (id) this.pendingSelection = id;

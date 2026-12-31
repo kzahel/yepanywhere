@@ -25,7 +25,7 @@ export function IssueMentionText({
         {renderText ? renderText(plain) : plain}
         <a
           className={styles.link}
-          href={links.destinations.get(match[0])}
+          href={links.destination(match[0])}
           target="_blank"
           rel="noopener noreferrer"
           onClick={(event) => event.stopPropagation()}

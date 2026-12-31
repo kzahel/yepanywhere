@@ -284,6 +284,35 @@ describe("durable issue evidence", () => {
         .map((row) => [row.kind, row.value]),
     ).toEqual([["contextual-number", "43371"]]);
   });
+  it("keeps GitHub shorthand apart from a Gerrit project of the same name", () => {
+    const { store } = fixture();
+    const capture = (sessionId: string, text: string) =>
+      store.capture({ sessionId, projectId: "p" }, { id: text, text });
+    capture("review", "https://review.test/c/team/proj/+/43371");
+    capture("code", "GitHub team/proj#43371, then 43371");
+    expect(store.list("", "", "code").map((item) => item.provider)).toEqual([
+      "github",
+    ]);
+    capture("code", "https://github.com/team/proj/pull/43371");
+    capture("review", "again https://review.test/c/team/proj/+/43371");
+    expect(
+      store.list("", "", "code").map((item) => [item.id, item.unresolved]),
+    ).toEqual([["github:github.com:team/proj:43371", false]]);
+  });
+  it("keeps other trackers' titles when a label looks like a Gerrit one", () => {
+    const title = (text: string) => extractIssueReferences(text)[0]?.title;
+    expect(
+      title("[CHANGE-123](https://jira.test/browse/CHANGE-123)"),
+    ).toBeNull();
+    expect(
+      title("[review/tools#123](https://github.com/review/tools/pull/123)"),
+    ).toBeNull();
+    expect(
+      title(
+        "[Slow load](https://acme.slack.com/archives/C01/p1795757632725849?next=/+/1/x)",
+      ),
+    ).toBe("Slow load");
+  });
   it("deduplicates redelivery while retaining repeats and dismissal", () => {
     const { store } = fixture();
     const source = { sessionId: "one", projectId: "project" };

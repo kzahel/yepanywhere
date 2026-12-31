@@ -34,7 +34,8 @@ export { issueUrl };
 export function isReferenceLabel(label: string, key: string): boolean {
   const name = label
     .replace(/[`*_]/g, "")
-    .replace(/^(?:pr|pull request|issue|review|change)\s*/i, "")
+    .replace(/^(?:pr|pull request|issue)\s*/i, "")
+    .replace(/^(?:review|change)\s+(?=#?\d)/i, "")
     .trim()
     .toLowerCase();
   const own = key.toLowerCase();
@@ -110,7 +111,10 @@ export function extractIssueReferences(
     const label = prefix.match(/\[([^\]\n]{1,512})\]\($/)?.[1];
     // A link into the item (a changed file, a review comment) is labelled for
     // that part, not for the item.
-    const part = /\/(?:issues|pull|\+)\/[1-9]\d*\/.|#./.test(value);
+    const part =
+      parsed.provider === "gerrit"
+        ? /\/\+\/[1-9]\d*\/./.test(value)
+        : /\/(?:issues|pull)\/[1-9]\d*\/.|#./.test(value);
     refs.push({
       ...parsed,
       start,
@@ -208,21 +212,25 @@ export function bareChangeNumbers(
   const { before, digits, after } = BARE_CHANGE_NUMBER;
   // A URL, or a Markdown label whose link already names its destination.
   const skip = [
-    ...text.matchAll(/https?:\/\/[^\s<>"\])]+|\[[^\]\n]{1,512}\](?=\()/g),
-  ].map((match) => [match.index, match.index + match[0].length] as const);
-  return [
-    ...text.matchAll(new RegExp(`${before}#?(${digits})${after}`, "g")),
-  ].flatMap((match) =>
-    [...fences, ...skip].some(([a, b]) => match.index >= a && match.index < b)
-      ? []
-      : [
-          {
-            number: match[1]!,
-            start: match.index,
-            end: match.index + match[0].length,
-          },
-        ],
-  );
+    ...fences,
+    ...[
+      ...text.matchAll(/https?:\/\/[^\s<>"\])]+|\[[^\]\n]{1,512}\](?=\()/g),
+    ].map((match) => [match.index, match.index + match[0].length] as const),
+  ].sort((a, b) => a[0] - b[0]);
+  const found: Array<{ number: string; start: number; end: number }> = [];
+  // Both lists are in text order, so one pass over each is enough.
+  let next = 0;
+  let skipEnd = 0;
+  for (const match of text.matchAll(
+    new RegExp(`${before}#?(${digits})${after}`, "g"),
+  )) {
+    const start = match.index;
+    for (; next < skip.length && skip[next]![0] <= start; next++)
+      skipEnd = Math.max(skipEnd, skip[next]![1]);
+    if (start >= skipEnd)
+      found.push({ number: match[1]!, start, end: start + match[0].length });
+  }
+  return found;
 }
 
 /** Evidence never retains URL credentials, query tokens or fragment payloads. */

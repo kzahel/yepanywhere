@@ -310,22 +310,24 @@ function slackThreadUrl(url: URL): IssueUrlReference | null {
  * identity leaves the project out; the key names it for the reader.
  */
 function gerritChangeUrl(url: URL): IssueUrlReference | null {
-  const path = url.pathname.match(
-    /^((?:\/[^/]+)*?)\/c\/(.+?)\/\+\/([1-9]\d*)(?:\/.*)?$/,
-  );
-  if (!path) return null;
+  // Found by position: a pattern over both separators is quadratic in a path.
+  const plus = url.pathname.indexOf("/+/");
+  if (plus < 0) return null;
+  const number = url.pathname.slice(plus + 3).match(/^([1-9]\d*)(?:\/|$)/)?.[1];
+  const separator = url.pathname.indexOf("/c/");
+  const path = url.pathname.slice(separator + 3, plus);
+  if (!number || separator < 0 || separator + 3 >= plus) return null;
   let project: string;
   try {
-    project = decodeURIComponent(path[2]!);
+    project = decodeURIComponent(path);
   } catch {
     return null;
   }
-  const base = `${url.host.toLowerCase()}${path[1]}`;
-  const number = path[3]!;
+  const base = `${url.host.toLowerCase()}${url.pathname.slice(0, separator)}`;
   return {
     key: `${project}#${number}`,
     identity: `gerrit:${base}:${number}`,
-    url: `${url.protocol}//${base}/c/${path[2]}/+/${number}`,
+    url: `${url.protocol}//${base}/c/${path}/+/${number}`,
     provider: "gerrit",
     kind: "pr",
   };

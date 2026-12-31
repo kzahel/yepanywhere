@@ -72,6 +72,12 @@ otherwise the number stays plain text. Shorter change numbers link only as
 `project#12`. YA never contacts a Gerrit site: titles come from descriptive
 Markdown labels or a manual override, and no status is shown.
 
+One link to a GitHub item or Gerrit change also teaches the session its
+repository or project: another `owner/repo#99`, `repo#99` or `xmt-server#43500`
+links on its first mention, unless the session knows two places by that name.
+Such a link is display only; it adds nothing to the Issues list until the item
+itself is seen by URL. Jira prefixes are learned across sessions, as below.
+
 Keys without a destination and keys with conflicting destinations remain plain
 text. An unresolved entry does not override a known destination. GitHub shorthand
 (`repo#42` or `#42`) links only when it has one destination in that page.

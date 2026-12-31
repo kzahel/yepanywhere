@@ -5,21 +5,37 @@ import {
 } from "@yep-anywhere/shared/issues";
 
 export interface IssueMentionLinks {
-  destinations: ReadonlyMap<string, string>;
+  /** Where a match of `pattern` leads. */
+  destination(mention: string): string | undefined;
   pattern: RegExp;
 }
 
-/** Resolve issue mentions only when this session supplies one destination. */
+/**
+ * Resolve issue mentions only when this session supplies one destination. A
+ * link to one item also teaches its repository or Gerrit project, so another
+ * `repo#43` links on its first mention.
+ */
 export function createIssueMentionLinks(
   items: readonly Pick<IssueItem, "key" | "url" | "provider">[],
 ): IssueMentionLinks | null {
   const candidates = new Map<string, string | null>();
-  const add = (key: string, url: string) => {
-    candidates.set(
-      key,
-      candidates.has(key) && candidates.get(key) !== url ? null : url,
-    );
+  const sites = new Map<string, string | null>();
+  const learn = (
+    into: Map<string, string | null>,
+    key: string,
+    url: string,
+  ) => {
+    into.set(key, into.has(key) && into.get(key) !== url ? null : url);
   };
+  const add = (key: string, url: string) => learn(candidates, key, url);
+  const addSite = (key: string, url: string) => {
+    const name = key.slice(0, key.lastIndexOf("#"));
+    // GitHub redirects an `issues` URL to the pull request of that number.
+    const base = url.replace(/\d+$/, "").replace(/\/pull\/$/, "/issues/");
+    for (const alias of new Set([name, name.slice(name.lastIndexOf("/") + 1)]))
+      if (alias) learn(sites, alias, base);
+  };
+  const numbers: string[] = [];
   const bareNumber = new RegExp(`^${BARE_CHANGE_NUMBER.digits}$`);
   for (const item of items) {
     if (!item.url || !/^https?:\/\//i.test(item.url)) continue;
@@ -28,6 +44,8 @@ export function createIssueMentionLinks(
         ? canonicalJiraCloudBrowseUrl(item.url)
         : item.url;
     add(item.key, url);
+    if (item.provider === "github" || item.provider === "gerrit")
+      addSite(item.key, url);
     if (item.provider === "github") {
       const match = item.key.match(/^[^/]+\/([^#]+)(#[1-9]\d*)$/);
       if (match) {
@@ -45,6 +63,7 @@ export function createIssueMentionLinks(
         if (bareNumber.test(number)) {
           add(`#${number}`, url);
           add(number, url);
+          numbers.push(number, `#${number}`);
         }
       }
     }
@@ -54,25 +73,34 @@ export function createIssueMentionLinks(
     if (url) destinations.set(key, url);
   }
   if (!destinations.size) return null;
-  const alternatives = [...destinations.keys()]
-    .filter((key) => !bareNumber.test(key))
-    .sort((a, b) => b.length - a.length)
-    .map((key) => key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const numbers = [...destinations.keys()].filter((key) =>
-    bareNumber.test(key),
-  );
+  const anyOf = (texts: Iterable<string>) =>
+    [...texts]
+      .sort((a, b) => b.length - a.length)
+      .map((text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("|");
+  const bare = new Set(numbers.filter((number) => destinations.has(number)));
+  const keys = [...destinations.keys()].filter((key) => !bare.has(key));
+  const names = [...sites].flatMap(([name, base]) => (base ? [name] : []));
+  const named = [
+    ...(keys.length ? [anyOf(keys)] : []),
+    ...(names.length ? [`(?:${anyOf(names)})#[1-9]\\d*`] : []),
+  ].join("|");
   const sources = [
-    ...(alternatives.length
-      ? [`(?<![\\w/.-])(?:${alternatives.join("|")})(?![\\w/-])`]
-      : []),
-    ...(numbers.length
+    ...(named ? [`(?<![\\w/.-])(?:${named})(?![\\w/-])`] : []),
+    ...(bare.size
       ? [
-          `${BARE_CHANGE_NUMBER.before}(?:${numbers.join("|")})${BARE_CHANGE_NUMBER.after}`,
+          `${BARE_CHANGE_NUMBER.before}(?:${anyOf(bare)})${BARE_CHANGE_NUMBER.after}`,
         ]
       : []),
   ];
   return {
-    destinations,
+    destination(mention) {
+      const known = destinations.get(mention);
+      if (known) return known;
+      const hash = mention.lastIndexOf("#");
+      const base = sites.get(mention.slice(0, hash));
+      return base ? `${base}${mention.slice(hash + 1)}` : undefined;
+    },
     pattern: new RegExp(sources.join("|"), "g"),
   };
 }
@@ -112,7 +140,7 @@ export function annotateIssueMentionsHtml(
       node.splitText(start + match[0].length);
       const mention = node.splitText(start);
       const anchor = document.createElement("a");
-      anchor.href = links.destinations.get(match[0])!;
+      anchor.href = links.destination(match[0])!;
       anchor.target = "_blank";
       anchor.rel = "noopener noreferrer";
       anchor.textContent = mention.data;
