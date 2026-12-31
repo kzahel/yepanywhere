@@ -8,12 +8,24 @@ import {
   type AntigravitySummaryRow,
   isAntigravityChildRunning,
 } from "../../sessions/antigravity-summaries.js";
+import { getLogger } from "../../logging/logger.js";
+import { registerIdleSweep } from "../../lib/processIdleSweep.js";
 import type { ProviderRetentionSnapshot } from "../types.js";
+import type { AntigravityCommandOutput } from "./antigravity-command-output.js";
 import { AntigravityRootActivity } from "./antigravity-root-activity.js";
 import type { AntigravityUpdate } from "./antigravity-runtime.js";
 import { SubagentStates } from "./subagent-states.js";
 
 const DEFAULT_PROVISIONAL_SUBAGENT_GRACE_MS = 30_000;
+
+/** Shorter commands end before anyone would ask whether they are stuck. */
+const OBSERVED_COMMAND_AGE_MS = 30_000;
+
+/** Seconds until `agy` wakes its agent; null when the call set no wake. */
+function notificationTimeout(value: unknown): number | null {
+  const seconds = typeof value === "string" ? Number(value) : value;
+  return typeof seconds === "number" && seconds > 0 ? seconds : null;
+}
 
 /** ACP task edges are scoped to the live root session and end with its owner. */
 export class AntigravityBackground {
@@ -23,6 +35,8 @@ export class AntigravityBackground {
       item: ProviderWorkItem;
       detached: boolean;
       daemon: boolean;
+      /** Set for a non-daemon command, whose output is worth watching. */
+      watched?: { commandLine: string; startedAtMs: number };
       subagentId?: string;
       seenInSummaries?: boolean;
       trackedAtMs?: number;
@@ -31,6 +45,9 @@ export class AntigravityBackground {
   private lastUpdatedAt?: Date;
   private root?: AntigravityRootActivity;
   private readonly subagentStates = new SubagentStates();
+  private commandOutput?: AntigravityCommandOutput;
+  private unregisterSweep?: () => void;
+  private readingOutput?: Promise<void>;
 
   constructor(private readonly changed?: () => void) {}
 
@@ -43,6 +60,12 @@ export class AntigravityBackground {
     this.root = undefined;
     if (wasPending) this.lastUpdatedAt = new Date();
     return wasPending;
+  }
+
+  /** Watch running commands' output from the process-wide sweep. */
+  watchCommandOutput(source: AntigravityCommandOutput): void {
+    this.commandOutput = source;
+    this.syncSweep();
   }
 
   /** Any task, schedule or child known running, or a wake not yet settled. */
@@ -87,6 +110,7 @@ export class AntigravityBackground {
       if (!work) return;
       if (!inTurn && work.detached && !work.daemon) this.root?.expectReply();
       this.active.delete(id);
+      this.syncSweep();
       this.publish();
       return;
     }
@@ -103,8 +127,23 @@ export class AntigravityBackground {
       title === "Running schedule";
     if (!schedule && kind !== "execute") return;
     const raw = update.rawInput as
-      | { IsDaemon?: boolean; CommandLine?: string; CronExpression?: string }
+      | {
+          IsDaemon?: boolean;
+          CommandLine?: string;
+          CronExpression?: string;
+          NotificationTimeoutSeconds?: unknown;
+        }
       | undefined;
+    const daemon = raw?.IsDaemon === true;
+    const startedAt = new Date();
+    // A daemon is meant to outlive its turn quietly, so neither is recorded.
+    const watched =
+      !schedule && !daemon && typeof raw?.CommandLine === "string"
+        ? {
+            commandLine: raw.CommandLine,
+            startedAtMs: startedAt.getTime(),
+          }
+        : undefined;
     const [item] =
       normalizeProviderWorkItems([
         {
@@ -115,15 +154,22 @@ export class AntigravityBackground {
           providerType: name ?? kind,
           command: raw?.CommandLine,
           schedule: raw?.CronExpression,
-          startedAt: new Date().toISOString(),
+          startedAt: startedAt.toISOString(),
+          ...(watched && {
+            notificationTimeoutSeconds: notificationTimeout(
+              raw?.NotificationTimeoutSeconds,
+            ),
+          }),
         },
       ]) ?? [];
     if (!item) return;
     this.active.set(id, {
       item,
       detached: schedule || !inTurn,
-      daemon: raw?.IsDaemon === true,
+      daemon,
+      watched,
     });
+    this.syncSweep();
     this.publish();
   }
 
@@ -321,8 +367,57 @@ export class AntigravityBackground {
   clear(): void {
     if (!this.active.size && !this.root?.snapshot) return;
     this.active.clear();
+    this.syncSweep();
     this.root?.clear();
     this.publish();
+  }
+
+  /** Joins the process-wide sweep exactly while a watched command runs. */
+  private syncSweep(): void {
+    const needed =
+      !!this.commandOutput &&
+      [...this.active.values()].some(({ watched }) => watched);
+    if (needed) {
+      this.unregisterSweep ??= registerIdleSweep((now) => {
+        this.readingOutput ??= this.readCommandOutput(now)
+          .catch((error: unknown) => {
+            getLogger().warn(
+              { err: error },
+              "Failed to observe Antigravity command output",
+            );
+          })
+          .finally(() => {
+            this.readingOutput = undefined;
+          });
+      });
+    } else {
+      this.unregisterSweep?.();
+      this.unregisterSweep = undefined;
+    }
+  }
+
+  /**
+   * The sweep's period bounds how often a chatty command publishes. Output is
+   * not a change of the retained work, so `lastUpdatedAt` stays: consumers read
+   * it as the session's own progress.
+   */
+  private async readCommandOutput(now: number): Promise<void> {
+    const commands = [...this.active].flatMap(([id, { watched }]) =>
+      watched && now - watched.startedAtMs >= OBSERVED_COMMAND_AGE_MS
+        ? [{ id, ...watched }]
+        : [],
+    );
+    if (!commands.length || !this.commandOutput) return;
+    const outputs = await this.commandOutput.read(commands);
+    let changed = false;
+    for (const [id, at] of outputs) {
+      const work = this.active.get(id);
+      const lastProgressAt = at.toISOString();
+      if (!work || work.item.lastProgressAt === lastProgressAt) continue;
+      work.item = { ...work.item, lastProgressAt };
+      changed = true;
+    }
+    if (changed) this.changed?.();
   }
 
   private publish(): void {

@@ -14,6 +14,7 @@ import {
 } from "../../utils/processTree.js";
 import { getLogger } from "../../logging/logger.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
+import { applyNoninteractiveDefaults } from "./noninteractive-env.js";
 import {
   AntigravityVersionError,
   antigravityCliVersionRefusal,
@@ -474,6 +475,7 @@ export class AntigravityRuntime {
         else spawnEnv[key] = value;
       }
     }
+    applyNoninteractiveDefaults(spawnEnv);
     this.child = spawn(command, args, {
       cwd,
       env: spawnEnv,

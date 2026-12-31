@@ -7,6 +7,10 @@ import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
 import { useEffect, useId, useMemo, useState } from "react";
 import { useMinuteNow } from "../hooks/useRelativeNow";
 import { useI18n } from "../i18n";
+import {
+  commandTimeoutText,
+  longSilentCommandAge,
+} from "../lib/providerWorkSilence";
 import { formatBriefAge, formatClockTime } from "../lib/sessionAge";
 import {
   type ComposerProviderPhase,
@@ -214,11 +218,19 @@ function ComposerProviderWorkRow({ item }: { item: ProviderWorkItem }) {
       ? t("processInfoWorkRecurring", { schedule: item.schedule })
       : item.schedule
     : null;
+  const silentAge = longSilentCommandAge(item);
   return (
     <li className={styles.item}>
       <span className={styles.itemMeta}>
-        {[time, item.kind, schedule].filter(Boolean).join(" · ")}
+        {[time, item.kind, schedule, commandTimeoutText(item, t)]
+          .filter(Boolean)
+          .join(" · ")}
       </span>
+      {silentAge && (
+        <span className={styles.itemSilent}>
+          {t("providerWorkPossiblyStuck", { age: silentAge })}
+        </span>
+      )}
       {item.command !== item.label && (
         <span className={styles.itemLabel}>{item.label}</span>
       )}

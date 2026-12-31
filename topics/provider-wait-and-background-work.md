@@ -68,8 +68,8 @@ on the liveness snapshot's `providerRetention` (`ProviderWorkItem` in
 `packages/shared/src/session-liveness.ts`). Each item has an `id`, a `kind`
 (`shell`, `monitor`, `subagent`, `workflow`, `mcp`, `cron`, `sleep`,
 `other`), a `label`, the raw `providerType`, and the `source` evidence it
-came from, plus `command`, `startedAt`, `until`, `schedule`, `recurring` or
-`parentId` when known.
+came from, plus `command`, `startedAt`, `until`, `schedule`, `recurring`,
+`parentId`, `lastProgressAt` or `notificationTimeoutSeconds` when known.
 
 - **Foreground waits** are what an active turn is blocked on. Claude reports
   the main thread's blocking tasks from `task_started`
@@ -147,6 +147,22 @@ came from, plus `command`, `startedAt`, `until`, `schedule`, `recurring` or
   quiet reply ending without further text. Liveness queries can recover a
   missed notification with a point read. The native root check requires
   the summaries observer and a compatible summary schema.
+- For a non-daemon Antigravity command, `lastProgressAt` is the time of its
+  newest output, or of its start when it has printed nothing, and
+  `notificationTimeoutSeconds` is the wake the agent asked for, or null when it
+  asked for none. `agy` sends nothing over ACP between a command's start and its
+  end, whether or not the command prints
+  ([evidence](provider-wait-and-background-work.evidence.md#2026-12-31--antigravity-commands)),
+  so the output time is read from the log `agy` keeps for the task
+  (`antigravity-command-output.ts`). Its transcript names that log beside the
+  exact command line. A command that cannot be matched has no
+  `lastProgressAt`: its output is unknown, and nothing may call it silent.
+  Daemons get neither field.
+- Those logs are checked from the process-wide sweep (`lib/processIdleSweep.ts`),
+  joined only while such a command runs. The sweep's one-minute period bounds
+  publication: a command that prints publishes at most once a minute, a silent
+  one publishes once. New output does not move the snapshot's `lastUpdatedAt`,
+  which readers take as the session's own progress.
 - The Info tab of the session model panel (`ProcessInfoBody`) lists both,
   under **Waiting on** and **Background work**, from the live session
   stream; a liveness update is published on every change.
@@ -252,8 +268,31 @@ that only display it pass `reconcile: false`; every provider must honor that.
   because rows take the phase and child states per request, but it advances
   the token that conditional collection reads compare. The event also fires
   when a subagent's state changes without moving the phase, and it lists the
-  [subagent states](provider-child-sessions.md#what-a-client-shows). A
-  row-level "no output for a while" state would need a timer and is not shown.
+  [subagent states](provider-child-sessions.md#what-a-client-shows).
+- A `shell` item whose `lastProgressAt` is at least ten minutes old gets a
+  warning, in a turn or after it. The pill turns to the warning tone, leads with
+  "10h no output", and names that command even when other work is listed first;
+  its tooltip says the command may be stuck or just quiet. The expanded bar and
+  the Info tab add "no output for 10h, possibly stuck" to the item. Both also
+  show "no timeout" or "timeout 5m" when the provider reported it, at any age.
+  The
+  client applies the threshold on its shared minute clock, so the server needs
+  no timer or event for it. Work without `lastProgressAt`, which includes every
+  Claude and Codex item and every item from an older server, never gets the
+  warning.
+- The warning changes nothing else. A silent command keeps its session retained
+  for as long as it runs, because a ten-hour command can be legitimate.
+  Releasing it would let the session look idle, deliver patient input in the
+  middle of the command and reap the process that owns it.
+  (Decided 2026-12-31.)
+- `agy` runs commands on a terminal nobody watches, so YA starts it with
+  `GIT_TERMINAL_PROMPT=0`, `DEBIAN_FRONTEND=noninteractive`,
+  `GH_PROMPT_DISABLED=1`, `PIP_NO_INPUT=1`, `NPM_CONFIG_YES=true` and
+  `SSH_ASKPASS_REQUIRE=never`. A value already set by the operator or the
+  launch wins, even an empty one. YA does not set `CI`, which changes what test
+  runners and build tools do. The defaults make those tools fail where they
+  would prompt; a command that reads the terminal itself still waits
+  ([gap](../gaps/antigravity-stuck-bash-command-hangs-session.md)).
 - Inbox shows the pulsing dot for `generating`, an orange ring and pill
   naming the first foreground wait for `waiting`, and a gray ring and pill
   for `background`. Pills lead with elapsed time or the wake time so

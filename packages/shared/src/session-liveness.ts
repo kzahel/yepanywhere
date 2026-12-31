@@ -53,6 +53,18 @@ export interface ProviderWorkItem {
   schedule?: string;
   recurring?: boolean;
   parentId?: string;
+  /**
+   * ISO time of a command's newest known output, or of its start when it is
+   * known to have printed nothing. Absent when its output cannot be observed,
+   * which says nothing about silence. Moves at most once a minute.
+   */
+  lastProgressAt?: string;
+  /**
+   * Seconds after which the provider wakes its agent about a command still
+   * running, or null when the agent asked for no such wake. Absent when the
+   * provider has no such setting or did not report it.
+   */
+  notificationTimeoutSeconds?: number | null;
   /** Provider evidence the item came from. */
   source: string;
 }
@@ -158,6 +170,11 @@ export function normalizeProviderWorkItems(
     if (typeof raw.recurring === "boolean") item.recurring = raw.recurring;
     const parentId = boundedText(raw.parentId);
     if (parentId) item.parentId = parentId;
+    const lastProgressAt = boundedText(raw.lastProgressAt);
+    if (lastProgressAt) item.lastProgressAt = lastProgressAt;
+    const timeout = raw.notificationTimeoutSeconds;
+    if (timeout === null || (typeof timeout === "number" && timeout > 0))
+      item.notificationTimeoutSeconds = timeout;
     items.push(item);
   }
   return items;

@@ -7,15 +7,20 @@ import type {
   SessionLivenessSnapshot,
   SessionSandboxPolicy,
 } from "@yep-anywhere/shared";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../api/client";
 import { useActivityBusState } from "../hooks/useActivityBusState";
+import { useMinuteNow } from "../hooks/useRelativeNow";
 import type { ProcessState } from "../lib/sessionDetail/processState";
 import { type TranslationFn, useI18n } from "../i18n";
 import {
   getProviderRuntimeGuidance,
   getProviderRuntimeReasonLabel,
 } from "../lib/providerRuntimeStatus";
+import {
+  commandTimeoutText,
+  longSilentCommandAge,
+} from "../lib/providerWorkSilence";
 import { isStandardServiceTier, serviceTierLabel } from "../lib/serviceTiers";
 import type { SessionStatus } from "../types";
 import styles from "./ProcessInfoBody.module.css";
@@ -126,10 +131,7 @@ function formatMsDuration(ms: number): string {
   return `${Math.round(ms / 1000)}s`;
 }
 
-function formatTimeAgo(
-  timestamp: number | null,
-  t: (key: string, vars?: Record<string, string | number>) => string,
-): string {
+function formatTimeAgo(timestamp: number | null, t: TranslationFn): string {
   if (!timestamp) return t("processInfoNever");
   const seconds = Math.floor((Date.now() - timestamp) / 1000);
   if (seconds < 5) return t("processInfoJustNow");
@@ -191,7 +193,7 @@ const PROVIDER_WORK_ROWS = 8;
 
 function formatProviderWorkItem(
   item: ProviderWorkItem,
-  t: (key: string, vars?: Record<string, string | number>) => string,
+  t: TranslationFn,
 ): string {
   const parts = [item.kind, item.label];
   if (item.command && item.command !== item.label) parts.push(item.command);
@@ -211,6 +213,8 @@ function formatProviderWorkItem(
   } else if (item.startedAt) {
     parts.push(formatTimeAgo(new Date(item.startedAt).getTime(), t));
   }
+  const timeout = commandTimeoutText(item, t);
+  if (timeout) parts.push(timeout);
   return parts.join(" · ");
 }
 
@@ -221,20 +225,35 @@ function ProviderWorkRows({
 }: {
   label: string;
   items: ProviderWorkItem[] | undefined;
-  t: (key: string, vars?: Record<string, string | number>) => string;
+  t: TranslationFn;
 }) {
+  // An open panel must notice a command going quiet, which sends no event.
+  useMinuteNow();
   if (!items?.length) return null;
   const shown = items.slice(0, PROVIDER_WORK_ROWS);
   return (
     <>
-      {shown.map((item) => (
-        <InfoRow
-          key={item.id}
-          label={label}
-          value={formatProviderWorkItem(item, t)}
-          mono
-        />
-      ))}
+      {shown.map((item) => {
+        const silentAge = longSilentCommandAge(item);
+        return (
+          <InfoRow
+            key={item.id}
+            label={label}
+            value={
+              <>
+                {formatProviderWorkItem(item, t)}
+                {silentAge && (
+                  <span className={styles.warning}>
+                    {" · "}
+                    {t("providerWorkPossiblyStuck", { age: silentAge })}
+                  </span>
+                )}
+              </>
+            }
+            mono
+          />
+        );
+      })}
       {items.length > shown.length && (
         <InfoRow
           label={label}
@@ -253,7 +272,7 @@ function InfoRow({
   mono = false,
 }: {
   label: string;
-  value: string | number | undefined | null;
+  value: ReactNode;
   mono?: boolean;
 }) {
   if (value === undefined || value === null) return null;
@@ -655,12 +674,12 @@ export function ProcessInfoBody({
         <ProviderWorkRows
           label={t("processInfoLabelForegroundWait")}
           items={liveness?.providerRetention?.foregroundWaits}
-          t={tr}
+          t={t}
         />
         <ProviderWorkRows
           label={t("processInfoLabelBackgroundWork")}
           items={liveness?.providerRetention?.backgroundWork}
-          t={tr}
+          t={t}
         />
         <InfoRow label={t("processInfoLabelLastWake")} value={wakeValue} />
         <InfoRow

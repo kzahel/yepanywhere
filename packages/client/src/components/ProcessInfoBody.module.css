@@ -49,6 +49,10 @@
   font-size: var(--font-size-xs);
 }
 
+.warning {
+  color: var(--warning-color);
+}
+
 .loading,
 .muted {
   font-size: var(--font-size-sm);

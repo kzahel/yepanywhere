@@ -273,3 +273,30 @@ threads as they are created, and skips that if its creation receiver lags;
 `core/src/tools/handlers/multi_agents_v2/wait.rs` sends no receivers. The v1
 tools in `core/src/tools/handlers/multi_agents/` report agents only as
 `collabAgentToolCall` receivers.
+
+## 2026-12-31 — Antigravity commands
+
+`agy` 1.6.2 and 1.6.7 on Linux x64, `gemini-4-hydrogen` at low effort, driven
+over raw ACP and, for 1.6.7, through an isolated YA server. Each command ran
+with `WaitMsBeforeAsync: 500`.
+
+| Command | `tool_call` / `tool_call_update` frames |
+|---|---|
+| Prints every 2 s for 8 s | `in_progress` at start, `completed` with all output at the end |
+| `sleep 15`, no `NotificationTimeoutSeconds` | The same two frames |
+| `sleep 25` or `30`, `NotificationTimeoutSeconds: 8` | The same two frames; the agent was woken once after about 8 s, seen only as new message text |
+| `sleep 25`, `IsDaemon: true` (1.6.7) | The same two frames, and `session/prompt` returned while it ran |
+
+- `rawInput` of the first frame carries `CommandLine`, `IsDaemon` and
+  `NotificationTimeoutSeconds` as the model sent them; an omitted timeout is
+  absent.
+- `session/prompt` stays open until every non-daemon command has ended and the
+  agent has replied, although the model ended its own turn seconds after the
+  start. YA therefore reports such a command under `foregroundWaits` of an
+  `in-turn` session. On 1.6.7 a one-shot `schedule` held the prompt open too.
+- Interrupting the turn (1.6.7) ended the running command with it.
+- `brain/<id>/.system_generated/tasks/task-<step>.log` receives the output as
+  it is printed. `logs/transcript_full.jsonl` gains a `RUNNING` record when the
+  command goes to the background, with the task id and the command line after
+  `Task Description:`; a 1,060-character command of several lines matched
+  exactly. Two commands started in one step had separate logs.

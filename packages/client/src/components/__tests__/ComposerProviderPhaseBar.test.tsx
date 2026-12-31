@@ -245,6 +245,40 @@ describe("ComposerProviderPhaseBar", () => {
     expect(details?.hidden).toBe(true);
   });
 
+  it("details a silent command's silence and wake timeout", () => {
+    renderBar({
+      sessionLiveness: liveness({
+        lastStateChangeAt: iso(-11 * 3_600_000),
+        providerRetention: {
+          retained: false,
+          reasons: [],
+          foregroundWaits: [
+            {
+              ...devEnvWait,
+              startedAt: iso(-10 * 3_600_000),
+              lastProgressAt: iso(-10 * 3_600_000),
+              notificationTimeoutSeconds: null,
+            },
+            {
+              ...devEnvWait,
+              id: "exec-2",
+              lastProgressAt: iso(-60_000),
+              notificationTimeoutSeconds: 300,
+            },
+          ],
+        },
+      }),
+    });
+    fireEvent.click(screen.getByRole("button"));
+    const [silent, printing] = screen.getAllByRole("listitem");
+    expect(silent?.textContent).toContain(
+      "started 10h ago · shell · no timeout",
+    );
+    expect(silent?.textContent).toContain("no output for 10h, possibly stuck");
+    expect(printing?.textContent).toContain("shell · timeout 5m");
+    expect(printing?.textContent).not.toContain("no output");
+  });
+
   it("shows an undated pending call after observing it for the quiet window", () => {
     renderBar({ activityRenderItems: pendingBash("sleep 600") });
     act(() => vi.advanceTimersByTime(QUIET_STATUS_AFTER_MS - 1));

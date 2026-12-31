@@ -155,7 +155,8 @@ implemented here still uses ACP. CLI permission round-trips, cancellation,
 history and continuation have not been qualified as a replacement adapter.
 
 Sign in through the `agy` CLI or another official Google client. YA starts the runtime with its existing environment, native
-`GEMINI_HOME` and settings. Google owns credential storage and refresh. YA never
+`GEMINI_HOME` and settings, adding only
+[defaults that keep common tools from prompting](provider-wait-and-background-work.md#contracts). Google owns credential storage and refresh. YA never
 reads tokens, calls `authenticate` or `logout`, forwards an OAuth callback,
 switches accounts, or selects an API-billed method. A missing login fails with
 the native error; it does not start YA-managed sign-in.

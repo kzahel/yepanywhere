@@ -68,6 +68,7 @@ import {
 import { AntigravityVersionError } from "./antigravity-version.js";
 import { validateAntigravityResumeSource } from "./antigravity-resume.js";
 import { AntigravityBackground } from "./antigravity-background.js";
+import { AntigravityCommandOutput } from "./antigravity-command-output.js";
 import {
   canProbeAntigravityUsage,
   normalizeAntigravityUsage,
@@ -653,6 +654,9 @@ export class AntigravityProvider implements AgentProvider {
         options.nativeOwnerHost,
       );
       controls.id = id;
+      background.watchCommandOutput(
+        new AntigravityCommandOutput(namespace.storageScope, id),
+      );
       controls.models = buildAntigravityModels(setup);
       const config = new AntigravitySessionConfig(
         runtime,

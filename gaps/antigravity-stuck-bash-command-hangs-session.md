@@ -1,86 +1,71 @@
-# Stuck Antigravity `run_command` tasks hold sessions open indefinitely
+# An Antigravity `run_command` that never ends holds its session
 
-Antigravity (`agy` v1.6.2) sessions frequently stall in backgrounded shell
-commands—especially with Gemini 4 Neon—leaving the Yep Anywhere session
-retained indefinitely until the child process is manually killed or the
-session is stopped. Other harnesses (Claude Code, Codex) do not hit this
-failure mode nearly as often.
+Antigravity (`agy`) sessions stall in shell commands that never finish,
+especially with Gemini 4 Neon. The session stays held until someone kills the
+process or stops the session. Claude Code and Codex hit this far less often.
+YA now prevents one common cause and shows the rest; the causes that remain are
+in `agy`.
 
-## What is wrong
+## What is still wrong, in `agy`
 
-1. **Unbounded background command lifetime with no default wake:**
-   `agy` automatically backgrounds any `run_command` that exceeds
-   `WaitMsBeforeAsync` (5–10s) with no hard upper timeout and no default
-   `NotificationTimeoutSeconds`. If the model omits
-   `NotificationTimeoutSeconds` and ends its turn waiting reactively, a
-   looping or wedged command runs forever and never wakes the model.
-   `AntigravityBackground`
-   ([antigravity-background.ts](../packages/server/src/sdk/providers/antigravity-background.ts))
-   faithfully retains the session for the active `antigravity-acp-tool-call`
-   `shell` item, so the session stays held indefinitely.
-2. **Real PTY stdin (`/dev/pts/N`) blocks interactive reads instead of EOF:**
-   `agy` spawns every `run_command` attached to a PTY (`fd 0, 1, 2 ->
-   /dev/pts/N`) so `manage_task` `send_input` can feed stdin. Unlike Claude
-   Code (where stdin is `/dev/null` / immediate EOF), any command that reads
-   stdin or probes `isatty(0)` (`ssh`, `git` credential prompts, `sudo`,
-   `read`, package-manager prompts, `cat` missing an argument, malformed
-   heredocs) blocks forever waiting on the PTY.
-3. **Missing non-interactive environment defaults:**
-   `agy` sets `TERM=dumb`, `PAGER=cat`, `GIT_PAGER=cat`, and
-   `GIT_EDITOR=false`, but does not set `GIT_TERMINAL_PROMPT=0`,
-   `DEBIAN_FRONTEND=noninteractive`, `GH_PROMPT_DISABLED=1`,
-   `PIP_NO_INPUT=1`, `NPM_CONFIG_YES=true`, or `SSH_ASKPASS_REQUIRE=never`.
-   `AntigravityRuntime.connect`
-   ([antigravity-runtime.ts](../packages/server/src/sdk/providers/antigravity-runtime.ts))
-   does not currently inject those defaults either.
+1. **No default wake.** `agy` sends a command to the background after
+   `WaitMsBeforeAsync` with no upper limit and, unless the model asks, no
+   `NotificationTimeoutSeconds`. A looping or wedged command then never wakes
+   the agent.
+2. **Terminal stdin never ends.** Every command gets a PTY on stdin so that
+   `manage_task` can send it input. Whatever reads it waits forever, where
+   Claude Code's commands get end of file at once. Verified through YA on
+   2026-12-31 with 1.6.7: a bare `cat` and `read x` both blocked until killed,
+   and so did `ssh` at its host-key question. `SSH_ASKPASS_REQUIRE=never` stops
+   only the askpass program; ssh still asks on the terminal. Pipes and heredocs
+   work normally.
+
+## What YA does about it
+
+Contracts: [provider waits and background work](../topics/provider-wait-and-background-work.md#contracts).
+
+- **Non-interactive defaults** in the environment of `agy acp`
+  ([noninteractive-env.ts](../packages/server/src/sdk/providers/noninteractive-env.ts)).
+  In a real session `git ls-remote` of a missing GitHub repository failed in
+  210 ms with "terminal prompts disabled"; with `GIT_TERMINAL_PROMPT` unset, the
+  same command waited at "Username for" until killed.
+- **A warning for silent commands.** After ten minutes without output, Inbox
+  and the session page say how long the command has been silent, and the
+  session page also says whether the agent asked for a wake. `agy` 1.6.2 and 1.6.7 report nothing over ACP while a command runs,
+  even one that prints, so YA reads the output time from the task's log
+  ([evidence](../topics/provider-wait-and-background-work.evidence.md#2026-12-31--antigravity-commands)).
+
+## Rejected
+
+- **Releasing the session after a silent period.** `t3code` does this
+  (`postSettleCommandHold`). The session then looks idle, which would deliver
+  patient input in the middle of the command and let YA reap the process that
+  owns a legitimate ten-hour job. YA keeps the session retained and warns.
+- **An `agy` `PreToolUse` hook (`hooks.json`)** that overwrites `run_command`
+  with a default `NotificationTimeoutSeconds`. `agy` adds a notice about the
+  overwrite to every command's result, which costs context on each call, and
+  the hook would be a user configuration file that YA has to install.
+
+## Ideas left
+
+- Closing a terminal stdin from the `BASH_ENV` bridge
+  ([agentctl-session-env.ts](../packages/server/src/sdk/providers/agentctl-session-env.ts))
+  with `[ -t 0 ] && exec </dev/null`. It would break `manage_task` input for
+  `bash -c` commands and miss commands that `agy` runs without bash.
+- `GIT_SSH_COMMAND="ssh -oBatchMode=yes"` would make git over ssh fail instead
+  of asking. It overrides the user's `core.sshCommand`, so it is not a safe
+  default as it stands.
+- A one-click stop for a single command.
 
 ## Concrete incident
 
-Observed on 2026-12-30/31 with an Antigravity Gemini 4 Neon session
-(`d07756d2` / YA `2d4ea194`): `task-7160` launched a `bash -c` loop using
-`while pgrep -f "<script-name>" >/dev/null 2>&1; do sleep 5; done`, which
-matched its own `bash -c` command line forever. Because
-`NotificationTimeoutSeconds` was omitted, the command ran for 10h 53m with a
-0-byte log while holding the session active; killing the bash process group
-immediately returned the session to `idle`.
-
-## Why not fixed in place
-
-Choosing the right combination of non-interactive stdin/env policy, `agy`
-hook defaults, and YA-side stale-task watchdog UX (without breaking
-legitimate long-running waiters like `ya-wait.py` or `IsDaemon` commands)
-deserves a deliberate design pass rather than an ad-hoc patch while
-unsticking a live session.
-
-## Potential ideas
-
-1. **`agy` global `PreToolUse` hook (`hooks.json`):**
-   Use `agy`'s `PreToolUse` hook `"overwrite"` capability on `run_command` to
-   inject a default `NotificationTimeoutSeconds` (e.g., 300s for ordinary
-   commands, longer for explicit waiter commands) whenever the model omits it
-   and `IsDaemon` is not `true`, so hung commands wake the agent instead of
-   sleeping forever. Can optionally warn or deny obvious footguns such as
-   unguarded `while ... pgrep -f` self-matches.
-2. **Non-interactive env defaults in `AntigravityRuntime` (or shared
-   provider launch env):**
-   Inject `GIT_TERMINAL_PROMPT=0`, `DEBIAN_FRONTEND=noninteractive`,
-   `GH_PROMPT_DISABLED=1`, `PIP_NO_INPUT=1`, `NPM_CONFIG_YES=true`, and
-   `SSH_ASKPASS_REQUIRE=never` when spawning `agy acp`.
-3. **Close PTY stdin in the `BASH_ENV` bridge for non-interactive shells:**
-   In [agentctl-session-env.ts](../packages/server/src/sdk/providers/agentctl-session-env.ts),
-   adding `[ -t 0 ] && exec </dev/null` (guarded by `-t 0` so real pipes and
-   heredocs stay intact) makes `bash -c` invocations on `agy`'s PTY receive
-   immediate EOF instead of blocking on stdin. Trade-offs: disables
-   `manage_task` `send_input` for `bash -c` commands and does not cover simple
-   commands that `agy` execs directly without `bash`.
-4. **Yep Anywhere stale-command watchdog in `AntigravityBackground`:**
-   YA already tracks active `antigravity-acp-tool-call` `shell` items (`id`,
-   `command`, `startedAt`) in
-   [antigravity-background.ts](../packages/server/src/sdk/providers/antigravity-background.ts).
-   Monitoring task output progress (e.g., `task-<step>.log` mtime/size or ACP
-   activity for non-daemon, non-waiter commands) could surface a "silent /
-   possibly stuck command" indicator in the UI after a threshold and
-   optionally offer one-click termination or auto-nudge.
+2026-12-30/31, Gemini 4 Neon, `agy` 1.6.2 (`d07756d2` / YA `2d4ea194`):
+`task-7160` ran `while pgrep -f "<script-name>" >/dev/null 2>&1; do sleep 5;
+done`, which matched its own `bash -c` command line. Without
+`NotificationTimeoutSeconds` it ran for 10 h 53 min with an empty log. Killing
+the bash process group returned the session to `idle` at once. The defaults
+above would not have prevented this; the warning would have shown it after ten
+minutes.
 
 Found 2026-12-31 while investigating an Antigravity Gemini 4 Neon session
 wedged for ~11 hours on a backgrounded `run_command`.
