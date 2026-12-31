@@ -246,6 +246,44 @@ describe("durable issue evidence", () => {
     );
     expect(store.contentCandidates()).toEqual([]);
   });
+  it("tracks Gerrit changes and resolves bare numbers across sessions", () => {
+    const { store } = fixture();
+    const site = "https://gerrit.example.test/c";
+    expect(issueUrl(`${site}/xmt-server/+/43388/3/src/a.cc`)).toMatchObject({
+      key: "xmt-server#43388",
+      identity: "gerrit:gerrit.example.test:43388",
+      url: `${site}/xmt-server/+/43388`,
+      provider: "gerrit",
+    });
+    expect(issueUrl("https://h.test/r/c/a%2Fb/+/7")?.key).toBe("a/b#7");
+    expect(issueUrl("https://h.test/c/x/+/refs/heads/main")).toBeNull();
+    expect(
+      extractIssueReferences(`review [43388](${site}/xmt-server/+/43388)`)[0]
+        ?.title,
+    ).toBeNull();
+
+    const capture = (sessionId: string, id: string, text: string) =>
+      store.capture({ sessionId, projectId: sessionId }, { id, text });
+    const keys = (sessionId: string) =>
+      store.list("", "", sessionId).map((item) => item.key);
+    capture("author", "1", `Pushed ${site}/sherpa-onnx/+/43371`);
+    capture("elsewhere", "1", `Pushed https://other.test/c/lib/+/43372`);
+    // The number alone means nothing where no change on that site is named.
+    capture("unrelated", "1", "It read 43371 tokens");
+    expect(keys("unrelated")).toEqual([]);
+    capture(
+      "triage",
+      "1",
+      `review [43388](${site}/xmt-server/+/43388), CI test for 43371 (backlog), then 43372, 43399, $43371, host:43371 and 43371.5`,
+    );
+    expect(keys("triage")).toEqual(["sherpa-onnx#43371", "xmt-server#43388"]);
+    expect(
+      store
+        .evidence("gerrit:gerrit.example.test:43371")
+        .filter((row) => row.sessionId === "triage")
+        .map((row) => [row.kind, row.value]),
+    ).toEqual([["contextual-number", "43371"]]);
+  });
   it("deduplicates redelivery while retaining repeats and dismissal", () => {
     const { store } = fixture();
     const source = { sessionId: "one", projectId: "project" };

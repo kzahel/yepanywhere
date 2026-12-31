@@ -682,8 +682,8 @@ async function guessProject(
   reference: IssueUrlReference,
 ): Promise<string | undefined> {
   const repository =
-    reference.provider === "github"
-      ? reference.key.split("#")[0]!.split("/")[1]!.toLowerCase()
+    reference.provider === "github" || reference.provider === "gerrit"
+      ? reference.key.split("#")[0]!.split("/").pop()!.toLowerCase()
       : null;
   if (!repository) return undefined;
   const { projects } = await withHost(host, (connection) =>

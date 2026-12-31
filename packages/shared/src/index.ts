@@ -1848,6 +1848,7 @@ export {
   ISSUE_STATUS_COMMENT_TTL_SECONDS,
   DEFAULT_JIRA_KEY_BLOCKLIST,
   issueLookupUrl,
+  BARE_CHANGE_NUMBER,
   issueUrl,
   slackChannelPage,
   type IssueSettings,

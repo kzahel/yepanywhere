@@ -59,6 +59,30 @@ describe("issue mention links", () => {
     ).toEqual(["one/repo#42", "two/repo#42"]);
   });
 
+  it("links a Gerrit change by its number alone", () => {
+    const change = (project: string, number: number) => ({
+      key: `${project}#${number}`,
+      provider: "gerrit" as const,
+      url: `https://gerrit.test/c/${project}/+/${number}`,
+    });
+    const linked = (html: string) => {
+      const template = document.createElement("template");
+      template.innerHTML = annotateIssueMentionsHtml(
+        html,
+        createIssueMentionLinks([change("apps/onnx", 43371), change("x", 12)]),
+      );
+      return [...template.content.querySelectorAll("a")].map(
+        (a) => a.textContent,
+      );
+    };
+    expect(
+      linked("<b>CI test for 43371</b>, #43371. onnx#43371 43371/3 x#12"),
+    ).toEqual(["43371", "#43371", "onnx#43371", "43371", "x#12"]);
+    expect(
+      linked("12 #12 143371 43371.5 $43371 host:43371 a-43371 43371ms"),
+    ).toEqual([]);
+  });
+
   it("treats Jira Cloud aliases as one known destination even with unresolved rows", () => {
     const root = { ...jira, url: "https://test.atlassian.net/browse/AIP-2823" };
     const alias = {

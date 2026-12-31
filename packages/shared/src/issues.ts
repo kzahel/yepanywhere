@@ -264,7 +264,7 @@ export interface IssueUrlReference {
   /** Equal to the server's `IssueItem.id` for a resolved item. */
   identity: string;
   url: string;
-  provider: "jira" | "github" | "slack";
+  provider: "jira" | "github" | "slack" | "gerrit";
   kind: "issue" | "pr" | "thread";
   /**
    * Slack: the linked message, when it is a reply rather than the thread's
@@ -304,6 +304,44 @@ function slackThreadUrl(url: URL): IssueUrlReference | null {
   };
 }
 
+/**
+ * A Gerrit change page, `<site>/c/<project>/+/<number>`, on any host and at any
+ * patch set, file or comment under it. The number alone is unique on a site, so
+ * identity leaves the project out; the key names it for the reader.
+ */
+function gerritChangeUrl(url: URL): IssueUrlReference | null {
+  const path = url.pathname.match(
+    /^((?:\/[^/]+)*?)\/c\/(.+?)\/\+\/([1-9]\d*)(?:\/.*)?$/,
+  );
+  if (!path) return null;
+  let project: string;
+  try {
+    project = decodeURIComponent(path[2]!);
+  } catch {
+    return null;
+  }
+  const base = `${url.host.toLowerCase()}${path[1]}`;
+  const number = path[3]!;
+  return {
+    key: `${project}#${number}`,
+    identity: `gerrit:${base}:${number}`,
+    url: `${url.protocol}//${base}/c/${path[2]}/+/${number}`,
+    provider: "gerrit",
+    kind: "pr",
+  };
+}
+
+/**
+ * Regex source for a Gerrit change number written alone, such as `43371`.
+ * Fewer than five digits are too often a count, a year or a list item. The
+ * boundaries leave out ports, amounts, decimals and parts of longer names.
+ */
+export const BARE_CHANGE_NUMBER = {
+  before: "(?<![\\w/.,:$=+#-])",
+  digits: "[1-9]\\d{4,}",
+  after: "(?![\\w%-]|\\/(?!\\d)|[.,:]\\d)",
+} as const;
+
 export function canonicalJiraCloudBrowseUrl(url: string): string {
   return url.replace(
     /^(https:\/\/[a-z0-9-]+\.atlassian\.net)\/jira\/browse\//,
@@ -311,7 +349,7 @@ export function canonicalJiraCloudBrowseUrl(url: string): string {
   );
 }
 
-/** Canonical form of a GitHub issue/PR, Jira browse or Slack message URL, or null. */
+/** Canonical form of a GitHub, Jira, Slack or Gerrit item URL, or null. */
 export function issueUrl(value: string): IssueUrlReference | null {
   if (value.length > 4096) return null;
   let url: URL;
@@ -351,6 +389,8 @@ export function issueUrl(value: string): IssueUrlReference | null {
       kind,
     };
   }
+  const gerrit = gerritChangeUrl(url);
+  if (gerrit) return gerrit;
   const jira = url.pathname.match(
     /^(.*?)\/browse\/([A-Z][A-Z0-9_]*-[1-9]\d*)\/?$/i,
   );

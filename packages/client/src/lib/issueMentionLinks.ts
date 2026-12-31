@@ -1,4 +1,5 @@
 import {
+  BARE_CHANGE_NUMBER,
   canonicalJiraCloudBrowseUrl,
   type IssueItem,
 } from "@yep-anywhere/shared/issues";
@@ -19,6 +20,7 @@ export function createIssueMentionLinks(
       candidates.has(key) && candidates.get(key) !== url ? null : url,
     );
   };
+  const bareNumber = new RegExp(`^${BARE_CHANGE_NUMBER.digits}$`);
   for (const item of items) {
     if (!item.url || !/^https?:\/\//i.test(item.url)) continue;
     const url =
@@ -33,6 +35,19 @@ export function createIssueMentionLinks(
         add(match[2]!, url);
       }
     }
+    if (item.provider === "gerrit") {
+      // `group/project#43371` is also written `project#43371`, `#43371` and,
+      // most often, `43371`. A short number alone could be anything.
+      const [, name, number] =
+        item.key.match(/^(?:.*\/)?([^/]+)#([1-9]\d*)$/) ?? [];
+      if (name && number) {
+        if (`${name}#${number}` !== item.key) add(`${name}#${number}`, url);
+        if (bareNumber.test(number)) {
+          add(`#${number}`, url);
+          add(number, url);
+        }
+      }
+    }
   }
   const destinations = new Map<string, string>();
   for (const [key, url] of candidates) {
@@ -40,14 +55,25 @@ export function createIssueMentionLinks(
   }
   if (!destinations.size) return null;
   const alternatives = [...destinations.keys()]
+    .filter((key) => !bareNumber.test(key))
     .sort((a, b) => b.length - a.length)
     .map((key) => key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const numbers = [...destinations.keys()].filter((key) =>
+    bareNumber.test(key),
+  );
+  const sources = [
+    ...(alternatives.length
+      ? [`(?<![\\w/.-])(?:${alternatives.join("|")})(?![\\w/-])`]
+      : []),
+    ...(numbers.length
+      ? [
+          `${BARE_CHANGE_NUMBER.before}(?:${numbers.join("|")})${BARE_CHANGE_NUMBER.after}`,
+        ]
+      : []),
+  ];
   return {
     destinations,
-    pattern: new RegExp(
-      `(?<![\\w/.-])(?:${alternatives.join("|")})(?![\\w/-])`,
-      "g",
-    ),
+    pattern: new RegExp(sources.join("|"), "g"),
   };
 }
 

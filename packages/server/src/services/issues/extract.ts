@@ -1,6 +1,6 @@
 /** Deterministic references; no tracker calls, registry prerequisite or Git access. */
 
-import { issueUrl } from "@yep-anywhere/shared";
+import { BARE_CHANGE_NUMBER, issueUrl } from "@yep-anywhere/shared";
 
 /**
  * Version of the extraction rules in this file. Every evidence row records the
@@ -8,13 +8,13 @@ import { issueUrl } from "@yep-anywhere/shared";
  * apart from rows a later reader would produce from the same text. Bump it when
  * a change here would give a different answer for text already captured.
  */
-export const EXTRACTOR_VERSION = 4;
+export const EXTRACTOR_VERSION = 5;
 
 export interface IssueReference {
   key: string;
   identity: string | null;
   url: string | null;
-  provider: "jira" | "github" | "slack";
+  provider: "jira" | "github" | "slack" | "gerrit";
   kind: "issue" | "pr" | "thread" | "unknown";
   title: string | null;
   /** Slack: the linked reply, kept as the mention's observed value. */
@@ -27,20 +27,21 @@ export interface IssueReference {
 export { issueUrl };
 
 /**
- * Whether a link label only names its item — `#42`, `repo#42`, `PR #42`, the
- * key itself — and so says nothing a title should. Titles saved before this
+ * Whether a link label only names its item — `#42`, `42`, `repo#42`, `PR #42`,
+ * the key itself — and so says nothing a title should. Titles saved before this
  * rule are read through it too, because the first observed title is kept.
  */
 export function isReferenceLabel(label: string, key: string): boolean {
   const name = label
     .replace(/[`*_]/g, "")
-    .replace(/^(?:pr|pull request|issue)\s*/i, "")
+    .replace(/^(?:pr|pull request|issue|review|change)\s*/i, "")
     .trim()
     .toLowerCase();
   const own = key.toLowerCase();
   return (
     name === own ||
     own.endsWith(`/${name}`) ||
+    (/^\d+$/.test(name) && own.endsWith(`#${name}`)) ||
     (name.startsWith("#") && own.endsWith(name))
   );
 }
@@ -109,7 +110,7 @@ export function extractIssueReferences(
     const label = prefix.match(/\[([^\]\n]{1,512})\]\($/)?.[1];
     // A link into the item (a changed file, a review comment) is labelled for
     // that part, not for the item.
-    const part = /\/(?:issues|pull)\/[1-9]\d*\/.|#./.test(value);
+    const part = /\/(?:issues|pull|\+)\/[1-9]\d*\/.|#./.test(value);
     refs.push({
       ...parsed,
       start,
@@ -193,6 +194,34 @@ export function extractIssueReferences(
             other.start > ref.end &&
             text.slice(ref.end, other.start).match(/^\]\($/),
         )),
+  );
+}
+
+/**
+ * Numbers that could each be a Gerrit change named without its URL. Only the
+ * caller knows which changes exist, so these are candidates, not references.
+ */
+export function bareChangeNumbers(
+  text: string,
+  fences: ReadonlyArray<readonly [number, number]> = codeFences(text),
+): Array<{ number: string; start: number; end: number }> {
+  const { before, digits, after } = BARE_CHANGE_NUMBER;
+  // A URL, or a Markdown label whose link already names its destination.
+  const skip = [
+    ...text.matchAll(/https?:\/\/[^\s<>"\])]+|\[[^\]\n]{1,512}\](?=\()/g),
+  ].map((match) => [match.index, match.index + match[0].length] as const);
+  return [
+    ...text.matchAll(new RegExp(`${before}#?(${digits})${after}`, "g")),
+  ].flatMap((match) =>
+    [...fences, ...skip].some(([a, b]) => match.index >= a && match.index < b)
+      ? []
+      : [
+          {
+            number: match[1]!,
+            start: match.index,
+            end: match.index + match[0].length,
+          },
+        ],
   );
 }
 

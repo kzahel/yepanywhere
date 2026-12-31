@@ -61,6 +61,17 @@ fetches no content and checks no status, and its title comes only from a
 descriptive Markdown label or a manual override. Threads carry a Slack badge
 and appear in the session header's **Issues** section.
 
+Gerrit change links are references on any host: `<site>/c/<project>/+/<number>`,
+including links to a patch set, file or comment under it. The key names the
+project (`xmt-server#43388`) in the header menu and on the Issues page, where
+changes carry a Gerrit badge and list under **Pull requests**. In prose the key,
+`#43388` and the bare `43388` all link. A bare number needs at least five
+digits, and links only to a change already known from a URL in some session.
+The session itself must also name a change on the same Gerrit site by URL;
+otherwise the number stays plain text. Shorter change numbers link only as
+`project#12`. YA never contacts a Gerrit site: titles come from descriptive
+Markdown labels or a manual override, and no status is shown.
+
 Keys without a destination and keys with conflicting destinations remain plain
 text. An unresolved entry does not override a known destination. GitHub shorthand
 (`repo#42` or `#42`) links only when it has one destination in that page.
@@ -470,7 +481,7 @@ path, and the issue index consumes both. Nothing under `sessions/` imports
 `services/issues`, so a change to this feature cannot alter a session read.
 
 `services/issues/extract.ts` recognizes Jira browse URLs and uppercase Jira keys,
-GitHub issue/PR URLs, Slack message links, and repository-qualified
+GitHub issue/PR URLs, Slack message links, Gerrit change URLs, and repository-qualified
 `owner/repo#123` references.
 A bare `#123` needs explicit issue/PR wording and exactly one GitHub repository
 URL in the same bounded text window. Arbitrary bare numbers are ignored.
@@ -493,6 +504,14 @@ otherwise the linked message itself. Identity is
 `slack`, kind `thread`, and the URL is the root message's link. A mention of
 a reply keeps that reply's link (with `thread_ts`, without other query
 parameters) as its observed value.
+
+A Gerrit change's identity is `gerrit:<host and context path>:<number>`; the
+number is unique on its site, so the project appears only in the key and URL.
+A bare number resolved to a known change is `contextual-number` evidence. It
+is resolved when its text is captured, so a change first seen later links after
+the session is viewed again. Gerrit is an additive `provider` value: older
+clients show it as plain text in the type badge and link only its full key,
+and older servers send none.
 
 Canonical identities include the host and Jira context path or GitHub repository.
 GitHub issue and PR URLs for the same repository/number share identity; discovering

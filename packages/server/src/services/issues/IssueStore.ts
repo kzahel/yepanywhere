@@ -7,6 +7,7 @@ import type {
 import type { VisibleMessageText } from "../../sessions/message-text.js";
 import {
   type IssueReference,
+  bareChangeNumbers,
   EXTRACTOR_VERSION,
   extractIssueReferences,
   isReferenceLabel,
@@ -96,13 +97,18 @@ export interface IssueContent {
 const escaped = (value: string) => `%${value.replace(/[\\%_]/g, "\\$&")}%`;
 const unresolvedId = (project: string, key: string) =>
   `ref:${JSON.stringify([project, key])}`;
-/** Whether a sighting asks its tracker. A Slack thread has none to ask. */
+/** Whether a sighting asks its tracker. YA asks no Slack or Gerrit site. */
 function needsConfirmation(
   settings: IssueSettings,
   ref: IssueReference,
   identity: string | null,
 ): boolean {
-  if (!settings.confirmation?.enabled || ref.provider === "slack") return false;
+  if (
+    !settings.confirmation?.enabled ||
+    ref.provider === "slack" ||
+    ref.provider === "gerrit"
+  )
+    return false;
   if (identity || ref.provider === "github") return true;
   const blocked = settings.jiraKeyBlocklist ?? DEFAULT_JIRA_KEY_BLOCKLIST;
   return (
@@ -748,7 +754,11 @@ export class IssueStore {
     fences?: ReadonlyArray<readonly [number, number]>,
   ): void {
     const settings = this.settings();
-    const refs = extractIssueReferences(message.text, { fences }).filter(
+    const named = extractIssueReferences(message.text, { fences });
+    const refs = [
+      ...named,
+      ...this.bareChanges(source, message.text, named, fences),
+    ].filter(
       (ref) =>
         ref.start + offset >= ownedStart && ref.start + offset < ownedEnd,
     );
@@ -791,6 +801,61 @@ export class IssueStore {
         }
       });
     this.processResolutions();
+  }
+  /**
+   * Known Gerrit changes the text names by number alone. The change may have
+   * been seen in any session, but this one must name a change on the same site
+   * by URL, which keeps an unrelated number elsewhere from matching.
+   */
+  private bareChanges(
+    source: IssueSource,
+    text: string,
+    named: readonly IssueReference[],
+    fences?: ReadonlyArray<readonly [number, number]>,
+  ): IssueReference[] {
+    const numbers = bareChangeNumbers(text, fences);
+    if (!numbers.length) return [];
+    const site = (identity: string) =>
+      identity.slice(0, identity.lastIndexOf(":"));
+    const sites = new Set(
+      [
+        ...named.flatMap((ref) =>
+          ref.provider === "gerrit" && ref.identity ? [ref.identity] : [],
+        ),
+        ...this.rows(
+          `SELECT issue_id FROM session_issue_links WHERE session_id=?
+            AND issue_id>='gerrit:' AND issue_id<'gerrit;' AND state!='dismissed'`,
+          source.sessionId,
+        ).map((row) => String(row.issue_id)),
+      ].map(site),
+    );
+    if (!sites.size) return [];
+    const known = this.rows(
+      // The id range reads only Gerrit rows from the primary key.
+      `SELECT id,ref_key,url FROM external_issues
+        WHERE id>='gerrit:' AND id<'gerrit;'
+        AND substr(ref_key,instr(ref_key,'#')+1) IN (SELECT value FROM json_each(?))`,
+      JSON.stringify([...new Set(numbers.map(({ number }) => number))]),
+    ).filter((row) => sites.has(site(String(row.id))));
+    return numbers.flatMap(({ number, start, end }) => {
+      const matches = known.filter((row) =>
+        String(row.id).endsWith(`:${number}`),
+      );
+      if (matches.length !== 1) return [];
+      return [
+        {
+          key: String(matches[0]!.ref_key),
+          identity: String(matches[0]!.id),
+          url: String(matches[0]!.url),
+          provider: "gerrit" as const,
+          kind: "pr" as const,
+          title: null,
+          contextual: true,
+          start,
+          end,
+        },
+      ];
+    });
   }
   /** Whether the user deleted this reference from the snapshot being read. */
   private wasDeleted(source: IssueSource, key: string): boolean {
@@ -978,7 +1043,7 @@ export class IssueStore {
       UNION ALL
       SELECT NULL,ref_key,NULL,NULL,provider,'unknown',COUNT(DISTINCT session_id),current_project,MAX(activity),MAX(julianday(source_time)),0 FROM observations WHERE link_id IS NULL GROUP BY current_project,provider,ref_key
     ), numbered AS (
-      SELECT *,CASE WHEN provider='github' THEN instr(ref_key,'#')+1 WHEN provider='slack' THEN instr(ref_key,'/')+1 ELSE instr(ref_key,'-')+1 END AS number_start FROM items
+      SELECT *,CASE WHEN provider IN ('github','gerrit') THEN instr(ref_key,'#')+1 WHEN provider='slack' THEN instr(ref_key,'/')+1 ELSE instr(ref_key,'-')+1 END AS number_start FROM items
     ), confirmed_titles AS MATERIALIZED (
       -- Search joins one saved subject per key instead of rescanning confirmations per item.
       SELECT provider AS confirmation_provider,ref_key AS confirmation_key,title AS confirm_title,
@@ -987,7 +1052,7 @@ export class IssueStore {
     ) SELECT items.*,confirmed_titles.confirm_title,content.title AS content_title,
       -- The most decisive verdict for this reference: one project confirming
       -- it settles the key even when another only recorded an outage.
-      (SELECT c.state FROM issue_confirmations c WHERE c.ref_key=items.ref_key
+      (SELECT c.state FROM issue_confirmations c WHERE c.provider=items.provider AND c.ref_key=items.ref_key
         ORDER BY CASE c.state WHEN 'confirmed' THEN 0 WHEN 'rejected' THEN 1 WHEN 'unreachable' THEN 2 ELSE 3 END LIMIT 1) AS confirm_state
       FROM numbered items LEFT JOIN confirmed_titles ON confirmation_provider=items.provider AND confirmation_key=items.ref_key AND title_rank=1
       LEFT JOIN issue_content content ON content.issue_id=items.id
