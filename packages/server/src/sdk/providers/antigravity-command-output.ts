@@ -45,21 +45,18 @@ function logBornInWindow(
   startMs: number,
   deadlineMs: number,
 ): boolean {
-  const { birthtimeMs, ctimeMs, mtimeMs, size } = info;
-  // Node can substitute ctime on Unix filesystems without a birth time.
-  // An empty, untouched task log also has equal timestamps.
-  const hasBirthTime =
-    birthtimeMs > 0 &&
-    (process.platform === "win32" ||
-      birthtimeMs < ctimeMs ||
-      (size === 0 && birthtimeMs === mtimeMs));
+  const { birthtimeMs, mtimeMs } = info;
+  // Buffered output can be flushed in the same tick as log creation.
+  if (birthtimeMs > 0)
+    return birthtimeMs >= startMs && birthtimeMs <= deadlineMs;
+
   // Without birth time, allocation and last write must bracket creation
   // inside the window. A recent write alone cannot identify a new log.
-  return hasBirthTime
-    ? birthtimeMs >= startMs && birthtimeMs <= deadlineMs
-    : allocatedAtMs >= startMs &&
-        mtimeMs >= allocatedAtMs &&
-        mtimeMs <= deadlineMs;
+  return (
+    allocatedAtMs >= startMs &&
+    mtimeMs >= allocatedAtMs &&
+    mtimeMs <= deadlineMs
+  );
 }
 
 /**

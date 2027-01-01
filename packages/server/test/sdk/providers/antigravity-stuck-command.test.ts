@@ -331,6 +331,18 @@ describe("Antigravity command output", () => {
     },
   );
 
+  it("matches a log created with buffered startup output", async () => {
+    const startedAt = Math.floor(now / 1_000) * 1_000;
+    vi.setSystemTime(startedAt);
+    const command = "echo starting; sleep 600";
+    start(background, "startup", { CommandLine: command });
+    const logCreated = new Date(startedAt + 500);
+    await backgrounded(2, command, logCreated, new Date(startedAt - 4_000));
+    await printed(2, "starting\n", logCreated);
+    await sweep(startedAt + MINUTE);
+    expect(waits()[0]?.lastProgressAt).toBe(logCreated.toISOString());
+  });
+
   it.each([true, false])(
     "does not match an earlier log that printed recently (birthtime available: %s)",
     async (hasBirthTime) => {
