@@ -239,6 +239,34 @@ it("keeps the row's hover card away and does not follow the row's link", () => {
   expect(screen.getByTestId("location").textContent).toBe("/");
 });
 
+it("keeps an ordinary row's hover card away from its open subagents", () => {
+  vi.useFakeTimers();
+  render(page(sidebar([child("a")], { boss: false })));
+  const settle = () =>
+    act(() => {
+      vi.advanceTimersByTime(DEFAULT_HOVERCARD_SHOW_DELAY_MS * 2);
+    });
+  const mouse = { pointerType: "mouse", clientX: 20 };
+  const arrow = list().getByRole("button", {
+    name: "Show subagents for Boss",
+  });
+  fireEvent.click(arrow);
+  for (const target of [
+    arrow,
+    list().getByRole("link", { name: /^Child a/ }),
+  ]) {
+    fireEvent.pointerMove(target, mouse);
+    settle();
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  }
+  fireEvent.pointerMove(
+    document.querySelector("[data-session-list-item__link]")!,
+    mouse,
+  );
+  settle();
+  expect(screen.getByRole("tooltip")).toBeTruthy();
+});
+
 it("leaves the boss's worker rail alone", () => {
   const done = groupSessionSubagents([
     {

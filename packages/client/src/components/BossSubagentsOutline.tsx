@@ -110,7 +110,7 @@ function SubagentsGroup({
   return (
     <div
       className={styles.group}
-      data-boss-subagents
+      data-session-row-children
       onPointerEnter={onClearPreview}
     >
       <div className={styles.header}>

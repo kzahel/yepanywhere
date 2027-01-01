@@ -396,7 +396,8 @@ retains a visible gap before the project label; neither glyph density nor title
 truncation may make the count or project name overlap. A read row uses a quiet
 grey pill; the existing session unread state strengthens its fill and weight,
 then viewing the session settles it again without a separate child-count
-acknowledgement state.
+acknowledgement state. The session's hover card shows over its own row only,
+not over the disclosure button or the open outline.
 
 Under a [project boss](project-boss.md), whose row opens to the sessions it
 holds, the native children have a disclosure of their own above those sessions:

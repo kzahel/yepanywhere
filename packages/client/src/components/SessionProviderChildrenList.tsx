@@ -28,6 +28,7 @@ export function SessionProviderChildrenDisclosure({
   return (
     <ButtonBase
       className={styles.providerChildrenDisclosure}
+      data-session-row-children
       aria-label={label}
       title={tooltip}
       aria-expanded={expanded}

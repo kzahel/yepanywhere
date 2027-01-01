@@ -350,6 +350,7 @@ export function SessionChildrenOutline({
     <ul
       id={id}
       className={styles.outline}
+      data-session-row-children
       aria-label={label}
       onPointerEnter={(event) => {
         event.stopPropagation();
