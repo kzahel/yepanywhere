@@ -2,7 +2,8 @@
 
 Outside Bypass permissions, `agy` 1.6.4 runs a shell command in its own network
 and process namespaces unless the command asks for `BypassSandbox`. Tested
-2026-12-25:
+2026-12-25. With 1.6.7 on 2027-01-01, Ask had no sandbox and Auto did
+([modes](../topics/antigravity.md)); accept-edits and plan were not tried.
 
 - YA's socket works from inside with `curl`. The `ya-v0` command does not where
   YA's Node or checkout is in a directory the sandbox hides: a boss got exit 127

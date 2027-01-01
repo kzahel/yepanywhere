@@ -1694,6 +1694,7 @@
   "modePlanDescription": "Do not attempt edits",
   "modeBypassPermissionsDescription": "Auto-approve all",
   "modeAutoDescription": "Provider decides",
+  "modeAntigravityAutoAdvisory": "Auto uses extra context and tokens with Antigravity: commands run in its sandbox first, and may be repeated outside it.",
   "modeNextTurnBadge": "Next turn",
   "modeNextTurnHint": "Applies to the next user turn",
   "modePendingSuffix": "(pending)",

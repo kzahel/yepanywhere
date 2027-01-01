@@ -17,6 +17,7 @@ import {
 } from "../hooks/useBossStarts";
 import { SessionCreationRecovery } from "./SessionCreationRecovery";
 import styles from "../pages/SessionPage.module.css";
+import { usePermissionModeAdvisory } from "../hooks/usePermissionModeAdvisory";
 import type { WorkerReplyMode } from "../hooks/useWorkerReply";
 import { workerReplyInput } from "./WorkerReplyBanner";
 import { BtwAsideStickyCards } from "./BtwAsideStickyCards";
@@ -424,6 +425,10 @@ function FooterToolApproval(
     transcriptPositionStore,
   } = props;
   const { t } = useI18n();
+  const selectPermissionMode = usePermissionModeAdvisory(
+    effectiveProvider,
+    setPermissionMode,
+  );
   return (
     <>
       <ToolApprovalPanel
@@ -440,7 +445,7 @@ function FooterToolApproval(
       <MessageInputToolbar
         sessionId={actualSessionId}
         mode={permissionMode}
-        onModeChange={setPermissionMode}
+        onModeChange={selectPermissionMode}
         modeChangesApplyNextTurn={
           effectiveProvider === "codex" && shouldDeferMessages
         }
@@ -676,6 +681,10 @@ function FooterMessageInput(
     uploadProgress,
   } = props;
   const { t } = useI18n();
+  const selectPermissionMode = usePermissionModeAdvisory(
+    effectiveProvider,
+    setPermissionMode,
+  );
   return (
     <MessageInput
       onVoiceControl={setProjectAppVoice}
@@ -705,7 +714,7 @@ function FooterMessageInput(
       disabled={isSessionCreationPending(session?.creation)}
       placeholder={composerPlaceholder(props, selectionReply, t)}
       mode={permissionMode}
-      onModeChange={setPermissionMode}
+      onModeChange={selectPermissionMode}
       modeChangesApplyNextTurn={
         effectiveProvider === "codex" && shouldDeferMessages
       }

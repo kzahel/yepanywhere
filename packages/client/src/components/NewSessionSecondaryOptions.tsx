@@ -17,6 +17,7 @@ import {
 } from "../lib/newSessionOptions";
 import { getRecapModeDescription } from "../lib/recapModes";
 import { serviceTierLabel } from "../lib/serviceTiers";
+import { usePermissionModeAdvisory } from "../hooks/usePermissionModeAdvisory";
 import type { PermissionMode } from "../types";
 import { FilterDropdown } from "./FilterDropdown";
 import { MachineControlSessionSelection } from "./MachineControlSessionSelection";
@@ -168,6 +169,7 @@ function PermissionOption({
     effectivePermissionMode,
     handleModeSelect,
     permissionModeOptions,
+    selectedProvider,
     supportsPermissionMode,
   },
   copy,
@@ -175,6 +177,10 @@ function PermissionOption({
   isStarting,
   showOptionCaptions,
 }: NewSessionOptionProps) {
+  const selectMode = usePermissionModeAdvisory(
+    selectedProvider,
+    handleModeSelect,
+  );
   if (!supportsPermissionMode) return null;
   return (
     <NewSessionOptionSection
@@ -193,7 +199,7 @@ function PermissionOption({
         }))}
         selected={[effectivePermissionMode]}
         onChange={([value]) => {
-          if (value && !isStarting) handleModeSelect(value);
+          if (value && !isStarting) selectMode(value);
         }}
         multiSelect={false}
         fullWidth

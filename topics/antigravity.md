@@ -257,6 +257,22 @@ so bypass-permissions launches that session's server with
 `--dangerously-skip-permissions` and keeps the native `default` mode; a
 session launched that way cannot be tightened natively
 ([gap](../gaps/antigravity-bypass-launch-cannot-tighten.md)).
+
+Only `auto` ran commands in `agy`'s own sandbox when 1.6.7 was tested on
+2027-01-01; accept-edits and plan were not tried. In Ask, every step asked:
+`ls`, the same `ls` again, reading a file outside the project, and `touch`. Its
+command tool had no `BypassSandbox` parameter in Ask, so a transcript that uses
+one was not in Ask. In Auto, the model set `BypassSandbox` itself and no prompt
+came. The same small task cost:
+
+| Mode | Input tokens, first call | Model calls |
+|---|---|---|
+| Ask | 23,978 | 2 |
+| Bypass | 23,969 | 2 |
+| Auto | 24,712 | 3, one to repeat a command that failed in the sandbox |
+
+So YA's pickers show a passing note when Auto is chosen for Antigravity.
+
 Permission replies use the actual offered option IDs and never promote Allow
 once to Allow always. Native fixed-choice questions (`session/request_permission`
 with `interaction_` IDs) require an offered answer. Interactive `ask_question`
