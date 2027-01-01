@@ -191,7 +191,8 @@ describe("Antigravity command output", () => {
   beforeEach(async () => {
     await mkdir(join(generated(), "tasks"), { recursive: true });
     await mkdir(join(generated(), "logs"), { recursive: true });
-    now = Date.now();
+    // Node 22's utimes can store a fractional second 1 ms early.
+    now = Math.floor(Date.now() / 1000) * 1000;
     vi.useFakeTimers({ toFake: ["Date"], now });
     changed = vi.fn<() => void>();
     background = new AntigravityBackground(changed);
