@@ -1072,6 +1072,9 @@ its own names.
 - A [boss session](project-boss.md) also gets defaults for each thing it leaves
   out, from the settings for sessions a boss starts and then from the New Session
   defaults.
+- Effort from the New Session defaults is lowered to `high` if it is above that:
+  the operator chose it for their own sessions, not for ones agents start. An
+  explicit `thinking`, or the settings for sessions a boss starts, can be higher.
 - An effort level is a default only for a model that has it. A service tier or
   router pool applies only to the model it was saved with. A pool saved for the
   sessions a boss starts comes before the caller's own router account. When YA,

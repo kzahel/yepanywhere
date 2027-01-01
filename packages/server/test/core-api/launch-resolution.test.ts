@@ -122,7 +122,7 @@ it("gives a boss's sessions its own defaults, then the usual ones", async () => 
   ).toEqual({
     provider: "claude",
     model: "opus",
-    thinking: "on:max",
+    thinking: "on:high",
     permissionMode: "plan",
   });
   // Haiku has no such effort level, so it keeps its own default.
@@ -140,11 +140,29 @@ it("gives a boss's sessions its own defaults, then the usual ones", async () => 
   });
 });
 
+it("takes effort above high only from the request or the boss's settings", async () => {
+  expect(await resolve({ thinking: "on:max" }, { newSession })).toMatchObject({
+    thinking: "on:max",
+  });
+  const strong: NewSessionDefaults = {
+    provider: "claude",
+    providers: {
+      claude: { model: "opus", thinkingMode: "on", effortLevel: "xhigh" },
+    },
+  };
+  expect(
+    await resolve({}, { boss: { workers: strong }, newSession }),
+  ).toMatchObject({ thinking: "on:xhigh" });
+  expect(await resolve({}, { newSession: strong })).toMatchObject({
+    thinking: "on:high",
+  });
+});
+
 it("fills in defaults for other callers only when they name no harness or model", async () => {
   expect(await resolve({}, { newSession })).toMatchObject({
     provider: "claude",
     model: "opus",
-    thinking: "on:max",
+    thinking: "on:high",
     permissionMode: "bypassPermissions",
   });
   expect(await resolve({ provider: "claude" }, { newSession })).toEqual({

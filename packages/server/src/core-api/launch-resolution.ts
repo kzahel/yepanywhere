@@ -229,7 +229,7 @@ async function withDefaults(
   // A tier or a router pool chosen for one model says nothing about another.
   const forWorkers = !routed && model === chosen ? workers : {};
   const forUsual = !routed && model === usual.model ? usual : {};
-  const thinking = thinkingOf(workers) ?? thinkingOf(usual);
+  const thinking = thinkingOf(workers) ?? atMostHigh(thinkingOf(usual));
   // The harness's own default suits a model without that effort level.
   const thinks =
     body.thinking === undefined &&
@@ -319,6 +319,17 @@ function defaultRouting(
 function thinkingOf({ thinkingMode, effortLevel }: ProviderSessionDefaults) {
   if (thinkingMode !== "on") return thinkingMode;
   return `on:${effortLevel ?? "high"}` as const;
+}
+
+/**
+ * New Session defaults are what the operator picks for their own sessions, so a
+ * higher effort there is not a choice for sessions agents start. A request, or
+ * the settings for a boss's sessions, can still ask for more.
+ */
+function atMostHigh(thinking: ReturnType<typeof thinkingOf>) {
+  return thinking === "on:xhigh" || thinking === "on:max"
+    ? "on:high"
+    : thinking;
 }
 
 async function supports(
