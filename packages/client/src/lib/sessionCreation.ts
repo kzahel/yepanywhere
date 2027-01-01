@@ -3,6 +3,7 @@ import type {
   StagedAttachmentRef,
   UserMessageMetadata,
 } from "@yep-anywhere/shared";
+import { sessionPermissionModePick } from "./sessionPickStorage";
 import { generateUUID } from "./uuid";
 import type { SourceTransport } from "./transport/types";
 import type { SessionOptions } from "../api/sessionApiTypes";
@@ -176,7 +177,12 @@ export async function acceptSessionCreation(
   };
   if (!previous) saveSessionCreation(key, pending);
   try {
-    return await sendSessionCreation(transport, key, pending);
+    const receipt = await sendSessionCreation(transport, key, pending);
+    // The session page shows this until the process reports its own mode;
+    // with nothing saved it would say Ask through the launch.
+    if (options.mode)
+      sessionPermissionModePick.save(receipt.sessionId, options.mode);
+    return receipt;
   } catch (error) {
     if (isRefusedCreation(error)) settleSessionCreation(key, pending.requestId);
     throw error;

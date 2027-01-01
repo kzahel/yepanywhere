@@ -4,6 +4,7 @@ import {
   forgetSessionCreation,
   pendingSessionCreation,
 } from "../sessionCreation";
+import { sessionPermissionModePick } from "../sessionPickStorage";
 
 beforeEach(() => localStorage.clear());
 it("retries unchanged intent with the original key and exact wire metadata after pre-arrival failure", async () => {
@@ -212,4 +213,20 @@ it("recovers an accepted lost reply by read without issuing a second creation", 
   expect(
     fetch.mock.calls.filter(([, options]) => options?.method === "POST"),
   ).toHaveLength(1);
+});
+
+it("saves the mode a session was created with, for its page to show during the launch", async () => {
+  const transport = {
+    fetch: async (_path: string, options?: RequestInit) =>
+      receipt(JSON.parse(options!.body as string).requestId),
+  } as unknown as Transport;
+  const { sessionId } = await acceptSessionCreation(
+    transport,
+    "mode-key",
+    "project",
+    "hello",
+    { mode: "auto" },
+    1,
+  );
+  expect(sessionPermissionModePick.load(sessionId)).toBe("auto");
 });

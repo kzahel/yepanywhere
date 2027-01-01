@@ -15,6 +15,10 @@ See also:
 - [session-sandboxing](session-sandboxing.md) — the independent optional outer
   filesystem boundary.
 
+A session page shows the mode its process reports. Until that arrives, as in a
+new session's first turn, it shows the mode the session was created with, which
+`acceptSessionCreation` saves with the receipt.
+
 ## Auto mode and provider capability
 
 `Auto` means provider-decided approval: the provider/model classifies each
