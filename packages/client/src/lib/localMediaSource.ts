@@ -1,8 +1,12 @@
 import type { LocalResourceMediaType } from "@yep-anywhere/shared";
 import type { LocalFileScope } from "../hooks/useLocalFileScope";
 import { fetchMediaBlob } from "./fetchMediaBlob";
+import type { MediaDownloadProgress } from "./mediaDownloadProgress";
 import { getSourceRuntimeRegistry } from "./sourceRuntime";
+import { canStreamViewerMedia } from "./streamedMedia";
 import type { SourceTransport } from "./transport";
+
+export type MediaProgressListener = (progress: MediaDownloadProgress) => void;
 
 export interface LocalMediaSource {
   buildApiPath?: (path: string) => string | null;
@@ -11,6 +15,7 @@ export interface LocalMediaSource {
     apiPath: string,
     purpose: "inline" | "modal",
     signal?: AbortSignal,
+    onProgress?: MediaProgressListener,
   ) => Promise<Blob>;
   /** `mediaThumbCache` id, for a source whose thumbnails have their own route. */
   thumbnailId?: string;
@@ -96,6 +101,32 @@ export function directLocalPlayerUrl(
   return buildMediaApiPath(path, mediaSource, scope);
 }
 
+/**
+ * The API path the service worker can stream to a video or audio element when
+ * the browser cannot address the server itself. Null wherever
+ * {@link directLocalPlayerUrl} applies, for images, when a media source
+ * supplies the bytes itself, and without a worker or a streaming transport.
+ */
+export function streamedLocalPlayerApiPath(
+  path: string,
+  mediaType: LocalResourceMediaType,
+  mediaSource: LocalMediaSource | undefined,
+  transport: SourceTransport,
+  scope?: LocalFileScope,
+): string | null {
+  if (
+    mediaType === "image" ||
+    mediaSource?.fetchBlob ||
+    transport.capabilities.sameOriginUrls ||
+    !transport.capabilities.streamedResponses ||
+    !transport.fetchStream ||
+    !canStreamViewerMedia()
+  ) {
+    return null;
+  }
+  return buildMediaApiPath(path, mediaSource, scope);
+}
+
 export async function fetchLocalMediaBlob(
   path: string,
   mediaSource: LocalMediaSource | undefined,
@@ -103,14 +134,13 @@ export async function fetchLocalMediaBlob(
   transport = getSourceRuntimeRegistry().getCurrentSourceRuntime().transport,
   scope?: LocalFileScope,
   signal?: AbortSignal,
+  { onProgress }: { onProgress?: MediaProgressListener } = {},
 ): Promise<Blob> {
   const apiPath = buildMediaApiPath(path, mediaSource, scope);
   if (!apiPath) {
     throw new Error("Media is outside this view");
   }
   if (!mediaSource?.fetchBlob)
-    return fetchMediaBlob(apiPath, transport, signal);
-  return signal
-    ? mediaSource.fetchBlob(path, apiPath, purpose, signal)
-    : mediaSource.fetchBlob(path, apiPath, purpose);
+    return fetchMediaBlob(apiPath, transport, signal, { onProgress });
+  return mediaSource.fetchBlob(path, apiPath, purpose, signal, onProgress);
 }

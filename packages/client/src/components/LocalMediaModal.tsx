@@ -30,6 +30,7 @@ import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { usePublicFileSharesCreatable } from "../hooks/usePublicFileSharesCreatable";
 import { useCachedThumbnail } from "../hooks/useCachedThumbnail";
 import { useMediaSlideLoader } from "../hooks/useMediaSlideLoader";
+import { useSlideArrowKeys } from "../hooks/useSlideArrowKeys";
 import { mediaSlideKey, type MediaSlideRequest } from "../lib/mediaSlideCache";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useRetainedVersionInfo } from "../hooks/useVersion";
@@ -43,7 +44,7 @@ import {
   writeClipboardText,
   writeClipboardTextLater,
 } from "../lib/clipboard";
-import { writeClipboardImageLater } from "../lib/imageActions";
+import { downloadBlob, writeClipboardImageLater } from "../lib/imageActions";
 import { ArtifactPreview } from "./ArtifactPreview";
 import { SourceEditAction } from "./SourceEditor";
 import { ViewerFindField } from "./ViewerFindField";
@@ -60,6 +61,7 @@ import {
   localFileDoor,
   localMediaApiPath,
   type LocalMediaSource,
+  streamedLocalPlayerApiPath,
 } from "../lib/localMediaSource";
 import { toProjectRelativeViewerPath } from "../lib/projectViewerFilePath";
 import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
@@ -87,6 +89,7 @@ import {
 import {
   ResourceContextMenu,
   supportsSourceAndPreview,
+  useSaveResourceDownload,
   useStartNewSessionFromFileAction,
 } from "./FileResourceActions";
 import {
@@ -94,20 +97,21 @@ import {
   getProjectImageViewerLink,
   useImageResourceActions,
 } from "./ImageResourceActions";
-import {
-  ImageViewer,
-  type ImageViewerNavigation,
-  type ImageViewerNavigationInput,
+import type {
+  ImageViewerNavigation,
+  ImageViewerNavigationInput,
 } from "./ImageViewer";
 import styles from "./LocalMediaModal.module.css";
 import {
   useSessionArtifactLink,
   useSessionViewerSessionId,
 } from "../contexts/SessionViewerContext";
+import { MediaDownloadProgress } from "./MediaDownloadProgress";
 import { MediaModalNavigation } from "./MediaModalNavigation";
 import { Banner } from "./ui/Banner";
 import { Modal } from "./ui/Modal";
 import { useSessionAppPublicHref } from "./SessionAppLinks";
+import { VisualMediaSlide } from "./VisualMediaSlide";
 
 export interface MediaSlideTarget {
   path: string;
@@ -116,7 +120,7 @@ export interface MediaSlideTarget {
 
 interface LocalMediaModalProps {
   path: string;
-  /** Semantic source path. Null means the image has no filesystem identity. */
+  /** Semantic source path. Null means the media has no filesystem identity. */
   filePath?: string | null;
   /** Parent viewer for park/restore, or null to open a standalone modal. */
   parentViewerId?: string | null;
@@ -305,8 +309,23 @@ function mediaSlideRequest(
       transport,
       scope,
     ),
-    fetchBlob: (signal) =>
-      fetchLocalMediaBlob(path, mediaSource, "modal", transport, scope, signal),
+    streamApiPath: streamedLocalPlayerApiPath(
+      path,
+      mediaType,
+      mediaSource,
+      transport,
+      scope,
+    ),
+    fetchBlob: (signal, onProgress) =>
+      fetchLocalMediaBlob(
+        path,
+        mediaSource,
+        "modal",
+        transport,
+        scope,
+        signal,
+        { onProgress },
+      ),
   };
 }
 
@@ -343,7 +362,7 @@ export function LocalMediaModal(props: LocalMediaModalProps) {
   const managed = Boolean(
     parentViewerId === undefined &&
       sessionId &&
-      mediaType === "image" &&
+      mediaType !== "audio" &&
       registrationPath,
   );
 
@@ -465,7 +484,14 @@ function LocalMediaModalView({
       ) ?? [],
     [prefetchTargets, transport, fileScope],
   );
-  const { displayedMedia, loading, error } = useMediaSlideLoader(
+  const {
+    displayedMedia,
+    downloadProgress,
+    error,
+    fallbackToBlob,
+    loading,
+    reportPlaybackError,
+  } = useMediaSlideLoader(
     transport,
     mediaSlideRequest({ path, mediaSource }, mediaType, transport, fileScope),
     semanticFilePath,
@@ -482,9 +508,6 @@ function LocalMediaModalView({
   displayedMediaRef.current = displayedMedia;
   const imageNavigationInputRef =
     useRef<ImageViewerNavigationInput>("controls");
-  const imageNavigationRef = useRef(imageNavigation);
-  imageNavigationRef.current = imageNavigation;
-  const hasImageNavigation = Boolean(imageNavigation);
   const requestedFileName = getFileName(path);
   const displayedFileName = displayedMedia
     ? getFileName(displayedMedia.path)
@@ -502,29 +525,18 @@ function LocalMediaModalView({
     if (managedViewerId) minimizeSessionViewer(managedViewerId);
   }, [managedViewerId]);
 
-  useEffect(() => {
-    if (mediaType !== "image" || !hasImageNavigation || minimized) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.altKey || event.ctrlKey || event.metaKey) return;
-      // Arrows inside an open menu move through it, not between images.
-      if ((event.target as Element | null)?.closest?.('[role="menu"]')) return;
-      const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
-      if (!step) return;
-      event.preventDefault();
-      event.stopPropagation();
-      imageNavigationInputRef.current = "keyboard";
-      setKeyboardNavigationSequence((value) => value + 1);
-      if (step < 0) imageNavigationRef.current?.onPrevious();
-      else imageNavigationRef.current?.onNext();
-    };
-    document.addEventListener("keydown", handleKeyDown, true);
-    return () => document.removeEventListener("keydown", handleKeyDown, true);
-  }, [hasImageNavigation, mediaType, minimized]);
+  useSlideArrowKeys(Boolean(imageNavigation) && !minimized, (direction) => {
+    imageNavigationInputRef.current = "keyboard";
+    setKeyboardNavigationSequence((value) => value + 1);
+    if (direction < 0) imageNavigation?.onPrevious();
+    else imageNavigation?.onNext();
+  });
 
   const displayedImage =
     displayedMedia?.mediaType === "image" ? displayedMedia : null;
-  const imageModalActive =
-    mediaType === "image" || displayedMedia?.mediaType === "image";
+  const visualModalActive =
+    mediaType !== "audio" ||
+    (displayedMedia !== null && displayedMedia.mediaType !== "audio");
   const openDisplayedImage = useCallback(() => {
     if (displayedMediaRef.current?.mediaType === "image") {
       window.open(displayedMediaRef.current.url, "_blank", "noopener");
@@ -539,6 +551,25 @@ function LocalMediaModalView({
       : undefined,
     onOpen: openDisplayedImage,
   });
+  const saveDownload = useSaveResourceDownload();
+  const downloadDisplayedMedia = () => {
+    if (!displayedMedia) return;
+    const { blob, request } = displayedMedia;
+    if (blob) {
+      downloadBlob(blob, displayedFileName);
+      return;
+    }
+    // A player's own URL serves ranges, so read the source again in full.
+    saveDownload({
+      fileName: displayedFileName,
+      directUrl: request.directUrl ?? request.streamApiPath ?? undefined,
+      loadBlob: () => request.fetchBlob(new AbortController().signal),
+    });
+  };
+  const handlePlaybackError = () => {
+    if (displayedMedia?.streamed) fallbackToBlob();
+    else reportPlaybackError(t("mediaViewerPlaybackFailed"));
+  };
 
   return (
     <>
@@ -561,71 +592,68 @@ function LocalMediaModalView({
         }
         actions={
           <MediaModalNavigation
-            imageToolbar={imageModalActive ? setImageToolbarHost : undefined}
+            imageToolbar={visualModalActive ? setImageToolbarHost : undefined}
             navigation={imageNavigation}
           />
         }
-        headerClassName={imageModalActive ? styles.imageHeader : undefined}
+        headerClassName={visualModalActive ? styles.imageHeader : undefined}
         headerActionsClassName={
-          imageModalActive ? styles.imageHeaderActions : undefined
+          visualModalActive ? styles.imageHeaderActions : undefined
         }
         onClose={() => close(onClose)}
         onMinimize={managedViewerId ? minimize : undefined}
         minimized={minimized}
         closeOnBackGesture={dismissOnBack}
         closeOnBackspace={dismissOnBack}
-        variant={imageModalActive ? "image-viewer" : undefined}
+        variant={visualModalActive ? "image-viewer" : undefined}
       >
-        {imageModalActive ? (
-          <div
-            className={`${styles.imageFrame}${managedViewerId ? ` ${styles.imageFrameManaged}` : ""}`}
-          >
-            <ImageViewer
-              fileName={displayedFileName}
-              loadingFileName={loading ? requestedFileName : undefined}
-              initialNavigationChrome={
-                imageNavigationInputRef.current === "keyboard"
-                  ? "position"
-                  : "all"
-              }
-              keyboardNavigationSequence={keyboardNavigationSequence}
-              navigation={imageNavigation}
-              onContextMenu={imageActions.handleContextMenu}
-              onNavigationInput={(input) => {
-                imageNavigationInputRef.current = input;
-              }}
-              placeholderUrl={placeholderUrl}
-              toolbarHost={imageToolbarHost}
-              onJumpToSource={jumpToSource && (() => close(jumpToSource))}
-              url={displayedImage?.url}
-              vector={displayedImage?.vector}
-            />
-            {error ? (
-              <Banner tone="error" className={styles.imageLoadError}>
-                {imageNavigation
-                  ? t("imageViewerGalleryLoadFailed", {
-                      name: requestedFileName,
-                      error,
-                    })
-                  : error}
-              </Banner>
-            ) : null}
-          </div>
+        {visualModalActive ? (
+          <VisualMediaSlide
+            displayed={displayedMedia}
+            downloadProgress={downloadProgress}
+            error={error}
+            fileName={displayedFileName}
+            initialNavigationChrome={
+              imageNavigationInputRef.current === "keyboard"
+                ? "position"
+                : "all"
+            }
+            keyboardNavigationSequence={keyboardNavigationSequence}
+            managed={managedViewerId !== undefined}
+            navigation={imageNavigation}
+            onDownloadVideo={downloadDisplayedMedia}
+            onImageContextMenu={imageActions.handleContextMenu}
+            onJumpToSource={jumpToSource && (() => close(jumpToSource))}
+            onNavigationInput={(input) => {
+              imageNavigationInputRef.current = input;
+            }}
+            onPlaybackError={handlePlaybackError}
+            paused={minimized}
+            placeholderUrl={placeholderUrl}
+            requested={{
+              fileName: requestedFileName,
+              loading,
+              video: mediaType === "video",
+            }}
+            toolbarHost={imageToolbarHost}
+          />
         ) : (
           <div className={styles.modalContent}>
-            {loading && <div className={styles.loading}>Loading...</div>}
+            {loading && (
+              <MediaDownloadProgress
+                label={t("mediaViewerLoading", { name: requestedFileName })}
+                progress={downloadProgress}
+              />
+            )}
             {error && <Banner tone="error">{error}</Banner>}
-            {displayedMedia?.mediaType === "video" ? (
+            {displayedMedia?.mediaType === "audio" ? (
               // biome-ignore lint/a11y/useMediaCaption: user-generated local files, no captions available
-              <video
+              <audio
                 controls
                 autoPlay
-                className={styles.player}
                 src={displayedMedia.url}
+                onError={handlePlaybackError}
               />
-            ) : displayedMedia?.mediaType === "audio" ? (
-              // biome-ignore lint/a11y/useMediaCaption: user-generated local files, no captions available
-              <audio controls autoPlay src={displayedMedia.url} />
             ) : null}
           </div>
         )}

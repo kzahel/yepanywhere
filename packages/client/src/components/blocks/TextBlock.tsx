@@ -57,6 +57,7 @@ import { MentionLinkedText } from "../MentionLinkedText";
 import {
   findTurnInlineImageAnchor,
   getTurnInlineImageTargetForTarget,
+  getTurnInlineVideoForTarget,
 } from "../../lib/turnInlineMedia";
 import {
   rewriteSessionAppLinksHtml,
@@ -298,6 +299,28 @@ export const TextBlock = memo(function TextBlock({
       ? getTurnInlineImageTargetForTarget(content, renderItemId, target)
       : null;
   };
+  const openInSlideshow = (
+    media: { anchor: HTMLElement; id: string; path?: string },
+    mediaType: "image" | "video",
+    target: EventTarget | null,
+  ) =>
+    Boolean(
+      media.path &&
+        renderItemId &&
+        openSessionMedia?.(media.id, {
+          trigger:
+            target instanceof Element
+              ? (target.closest<HTMLElement>("button, a") ?? media.anchor)
+              : media.anchor,
+          pathEntry: {
+            id: media.id,
+            sourceItemId: renderItemId,
+            source: "path",
+            path: media.path,
+            mediaType,
+          },
+        }),
+    );
   const openImage = (target: EventTarget | null) => {
     const image = getImageTarget(target);
     if (image?.kind !== "link") return false;
@@ -308,23 +331,15 @@ export const TextBlock = memo(function TextBlock({
       turnImageGallery.openImage(image.id);
       return true;
     }
-    return Boolean(
-      image.path &&
-        renderItemId &&
-        openSessionMedia?.(image.id, {
-          trigger:
-            target instanceof Element
-              ? (target.closest<HTMLElement>("button, a") ?? image.anchor)
-              : image.anchor,
-          pathEntry: {
-            id: image.id,
-            sourceItemId: renderItemId,
-            source: "path",
-            path: image.path,
-            mediaType: "image",
-          },
-        }),
-    );
+    return openInSlideshow(image, "image", target);
+  };
+  const openMedia = (target: EventTarget | null) => {
+    const content = copySourceRef.current;
+    const video =
+      content && renderItemId && openSessionMedia
+        ? getTurnInlineVideoForTarget(content, renderItemId, target)
+        : null;
+    return video ? openInSlideshow(video, "video", target) : openImage(target);
   };
   const {
     modal,
@@ -336,7 +351,7 @@ export const TextBlock = memo(function TextBlock({
     closeLocalFileModal,
     closeProjectFileModal,
     contextMenuElement,
-  } = useLocalResourceClick({ openMedia: openImage });
+  } = useLocalResourceClick({ openMedia });
   useLocalMediaInlinePreviews(copySourceRef, undefined, undefined, {
     suppressAutomaticImages: turnImageGallery?.available === true,
   });

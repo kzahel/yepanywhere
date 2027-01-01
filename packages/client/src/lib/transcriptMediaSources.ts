@@ -72,7 +72,7 @@ export function createAttachmentMediaSource({
       : null;
   return {
     buildApiPath: () => remotePath ?? "attachment-preview",
-    async fetchBlob(_path, _apiPath, _purpose, signal) {
+    async fetchBlob(_path, _apiPath, _purpose, signal, onProgress) {
       const inline = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(
         previewUrl ?? "",
       );
@@ -101,14 +101,17 @@ export function createAttachmentMediaSource({
       if (cached) return cached.fullBlob;
       if (originalPath) {
         try {
-          return await fetchMediaBlob(originalPath, transport, signal);
+          return await fetchMediaBlob(originalPath, transport, signal, {
+            onProgress,
+          });
         } catch {
           signal?.throwIfAborted();
         }
       }
       const loaded = loadedBlob?.();
       if (loaded) return loaded;
-      if (remotePath) return fetchMediaBlob(remotePath, transport, signal);
+      if (remotePath)
+        return fetchMediaBlob(remotePath, transport, signal, { onProgress });
       throw new Error(unavailable);
     },
   };

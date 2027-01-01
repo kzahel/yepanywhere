@@ -40,6 +40,20 @@
   margin-left: auto;
 }
 
+/* The phone header gives the toolbar its own row, shared with the jump button.
+   Wrapping keeps a longer translated label on screen. */
+@media (width <= 600px) {
+  .headerToolbar {
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    gap: 0;
+  }
+
+  .headerToolbar .zoomLevel {
+    min-width: 2.75rem;
+  }
+}
+
 .stageShell {
   position: relative;
   flex: 1 1 0;

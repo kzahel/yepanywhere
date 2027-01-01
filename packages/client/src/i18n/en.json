@@ -4748,6 +4748,7 @@
   "mediaViewerLoading": "Loading {name}…",
   "mediaViewerLoadingProgress": "Loading {name} ({progress})",
   "mediaDownloadProgress": "Download progress",
+  "mediaViewerPlaybackFailed": "This browser cannot play this file.",
   "videoViewerControls": "Video view controls",
   "videoViewerScale": "Video scale",
   "videoViewerPlaybackControls": "Playback controls",

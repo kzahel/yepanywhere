@@ -2,6 +2,7 @@
 
 import { afterEach, expect, it, vi } from "vitest";
 import { MediaSlideCache } from "../mediaSlideCache";
+import { FakeSourceTransport } from "../transport/FakeSourceTransport";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -15,7 +16,7 @@ it("evicts by recency and byte cost while retaining the image on screen", async 
       static override revokeObjectURL = revoke;
     },
   );
-  const cache = new MediaSlideCache(3, 6);
+  const cache = new MediaSlideCache(new FakeSourceTransport(), 3, 6);
   const load = (key: string, bytes: number, foreground = false) =>
     cache.load(
       {

@@ -520,11 +520,11 @@ export const FileViewer = memo(function FileViewer({
     fileData,
   ]);
 
-  const rawObjectUrl = useFileViewerRawObjectUrl({
+  const rawMedia = useFileViewerRawObjectUrl({
     source,
     fileData,
     filePath,
-    sameOriginUrls,
+    transport,
     setError,
   });
 
@@ -640,7 +640,7 @@ export const FileViewer = memo(function FileViewer({
     projectId,
     filePath,
     sameOriginUrls,
-    rawObjectUrl,
+    rawObjectUrl: rawMedia.url,
   });
   const imageOpenUrl = loadedIsImage ? media.openUrl : null;
   const startNewSession = useStartNewSessionFromFile(projectId, filePath);
@@ -948,6 +948,8 @@ export const FileViewer = memo(function FileViewer({
           activeView={activeView}
           activeDiffFile={activeDiffFile}
           displayUrl={media.displayUrl}
+          downloadProgress={rawMedia.downloadProgress}
+          onStreamError={rawMedia.fallbackToBlob}
           imageOpenUrl={imageOpenUrl}
           onImageContextMenu={imageActions.handleContextMenu}
           sameOriginUrls={sameOriginUrls}

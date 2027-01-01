@@ -125,18 +125,6 @@
   transform: translateX(-50%);
 }
 
-.player {
-  max-width: 100%;
-  max-height: 80vh;
-  border-radius: var(--radius-md);
-}
-
-.loading {
-  padding: 2rem;
-  text-align: center;
-  color: var(--text-secondary);
-}
-
 .fileModalContent {
   display: flex;
   flex-direction: column;

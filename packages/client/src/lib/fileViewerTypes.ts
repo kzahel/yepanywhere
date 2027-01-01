@@ -4,7 +4,10 @@ import type {
   GitFileDiffMode,
 } from "@yep-anywhere/shared";
 import type { useQuoteReply } from "../contexts/QuoteReplyContext";
-import type { LocalMediaSource } from "./localMediaSource";
+import type {
+  LocalMediaSource,
+  MediaProgressListener,
+} from "./localMediaSource";
 
 export type FileViewerMode = "full" | "range";
 
@@ -33,7 +36,13 @@ export interface FileViewerSource {
     fileData: FileContentResponse,
     filePath: string,
     download: boolean,
+    options?: { signal?: AbortSignal; onProgress?: MediaProgressListener },
   ) => Promise<Blob>;
+  /**
+   * API path of the same raw bytes, for a player the service worker can
+   * stream. Absent when this source's bytes cannot be read by path.
+   */
+  getRawFileStreamPath?: (fileData: FileContentResponse) => string | null;
   createMediaSource?: (
     fileData: FileContentResponse | null,
   ) => LocalMediaSource | undefined;

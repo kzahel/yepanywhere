@@ -5,6 +5,8 @@ import {
   formatMediaBytes,
   formatMediaProgressLabel,
   formatMediaProgressSummary,
+} from "../../lib/mediaDownloadProgress";
+import {
   MediaDownloadProgress,
   type MediaDownloadProgressData,
 } from "../MediaDownloadProgress";

@@ -45,10 +45,11 @@ The client reaches the server two ways:
   browser request to `/api/...` (an `<img src>`, an anchor navigation, a raw
   `fetch`) hits the static origin and 404s.
 
-So in relay mode bytes can only arrive through `connection.fetchBlob(path)` over
-the tunnel. The relay-safe pattern is therefore: **fetch the bytes as a `Blob`
-through the connection, wrap in `URL.createObjectURL`, render that object
-URL.** A `Blob` holds the whole file in the browser's Blob storage for as long
+So in relay mode bytes can only arrive through the connection, over the tunnel.
+The relay-safe pattern is therefore: **fetch the bytes as a `Blob` with
+`connection.fetchBlob(path)`, wrap in `URL.createObjectURL`, render that object
+URL.** Video and audio viewers first try a service-worker URL that
+[streams ranges through the same connection](#relay-transfer-size). A `Blob` holds the whole file in the browser's Blob storage for as long
 as anything references it, so a direct transport, whose
 `capabilities.sameOriginUrls` says the browser can address `/api` URLs, should
 hand the browser the URL instead and let it stream (the raw routes answer
@@ -177,10 +178,31 @@ Consumers:
   file goes to disk without a page `Blob`. A page that no service worker
   controls, or a browser that does not request the worker's URL within 60 s,
   falls back to collecting a `Blob`.
-- **`fetchBlob`** (images, viewers, `LocalMediaModal`) reads the same stream
-  into its `Blob`, which removes the base64 copy and the size limit. The
-  viewer still holds the whole file while it is open; streaming viewer media
-  is a sketch:
+- **Video and audio viewers** (`LocalMediaModal`, the file viewer) play from a
+  `__ya-media/<id>/<name>` URL (`lib/streamedMedia.ts`, `public/sw.js`). The
+  worker passes each `Range` request of the player to the page, which relays
+  it as its own stream and answers inline with the server's `206`, so playback
+  starts, and a seek lands, without the bytes in between.
+  - A range is cut to 2 MiB. Players ask for open-ended ranges, and the short
+    `206` makes them return for more only as they need it.
+  - Each request is a separate stream. When the player drops one, as it does
+    while scrubbing, the page cancels that relayed stream and no other.
+  - One registration belongs to one open viewer. Closing the viewer, changing
+    slide, or leaving the page releases it and cancels its streams; its URL
+    then answers `404`. The worker also drops a registration that the page has
+    not renewed for 90 s.
+  - The viewer loads the whole file into a `Blob` instead when no service
+    worker controls the page, when the worker does not confirm the
+    registration within 2 s, when the transport does not declare
+    `streamedResponses` (native apps, plaintext connections), or when the player reports an error on the
+    streamed URL. Only an error on that `Blob` is reported as unplayable.
+- **`fetchBlob`** (images, PDFs, inline previews, and the fallback above) reads
+  the same stream into its `Blob`, which removes the base64 copy and the size
+  limit. The page holds the whole file while it is shown. Viewers pass
+  `onProgress` and show received bytes, total and percentage
+  (`lib/mediaDownloadProgress.ts`, `MediaDownloadProgress`). Inline video and
+  audio previews still wait for the whole file with a plain loading label.
+  Streaming PDFs, inline previews and native apps is a sketch:
   [relay streamed viewer media](../gaps/sketches/relay-streamed-viewer-media.md).
 
 Single-message responses keep their limits. A server that predates streaming
@@ -325,7 +347,9 @@ and the route it pulls from.
   alongside image and video: the link is labelled `(audio)`, its `+` expands
   an inline `<audio>` player, and the modal plays it. Like video, a direct
   transport hands the player the range-seekable server URL rather than a
-  `Blob`. Audio is never an image-gallery candidate.
+  `Blob`, and a relay streams it where it can. Images and videos in a session
+  transcript open the [session slideshow](#session-slideshow-loading-and-caching);
+  audio is never part of a slideshow.
 - **Image Read results and image attachments** — the filename in a grouped
   or standalone image `Read` result opens the same image viewer as an expanded
   preview. Grouped reads use the stored session media handle when present.
@@ -739,18 +763,24 @@ expansion retain their ordinary full inline presentation.
 
 ### Session slideshow, loading, and caching
 
-Opening an image from a standalone tool result, explored group, turn gallery,
-user attachment, or transcript Markdown starts the same slideshow. It includes
-the images in the loaded transcript in transcript order, even when their rows
-are outside the visible render window. The slide list is captured when the
-viewer opens. Clicking a transcript image while the slideshow is parked opens
-the viewer at that image. The composer controller's Restore action resumes the
-parked slide. A single image has no previous or next controls. Video and audio
-open their own players.
+Opening an image or video from a standalone tool result, explored group, turn
+gallery, user attachment, or transcript Markdown starts the same slideshow. It
+includes the images and videos in the loaded transcript in transcript order,
+even when their rows are outside the visible render window. The slide list is
+captured when the viewer opens. Clicking a transcript image or video while the
+slideshow is parked opens the viewer at that item. The composer controller's
+Restore action resumes the parked slide. A single item has no previous or next
+controls. Audio opens its own player. So do uploaded video attachments and
+videos in live content blocks, which the transcript catalog does not list.
+
+Images and videos share the modal, its `MediaZoomStage` controls and its
+parking. [`VideoViewer`](#video-viewer) supplies the playback bar. Parking the
+viewer, or stepping to another slide, pauses the video.
 
 The previous and next controls wrap at the ends of the list, and arrow keys
-advance from the requested position,
-including while a slide is still loading. The bottom status shows that
+advance from the requested position, including while a slide is still loading.
+Arrow keys pressed in a menu or a form control, such as the seek slider, do not
+change the slide. The bottom status shows that
 position and the incoming filename while the outgoing image remains visible.
 Image actions still apply to the displayed image. A failed slide leaves the
 previous image and its actions available, identifies the failed filename,
@@ -772,6 +802,8 @@ The modal retains up to 16 slides and 64 MiB of source blobs in a per-viewer
 least-recently-used cache. A slide larger than the byte budget is displayable
 while selected. After the active slide has loaded and decoded, its immediate
 neighbors can prefetch and share the same request if selected during loading.
+Only images are prefetched or retained. A video loads when its slide is
+selected, and leaving the slide releases its stream or `Blob`.
 Superseded requests are canceled where supported, and late responses cannot
 replace the selected slide. Closing the modal releases its object URLs and
 retires pending work.
@@ -1033,9 +1065,9 @@ Implemented in `lib/vectorImageSizing.ts` (classification),
 `VideoViewer` shows a video in the same stage as `ImageViewer`
 (`MediaZoomStage`): Fit, 100% and stepped zoom, two-finger pinch,
 Ctrl/Cmd+wheel zoom anchored under the pointer, drag to pan while zoomed,
-gallery arrows, Jump to source, and the status line. The file viewer uses it
-for project videos; a file the browser cannot decode still falls back to the
-binary card.
+gallery arrows, Jump to source, and the status line. The media modal and the
+file viewer use it. A file the browser cannot decode shows the binary card in
+the file viewer and an error in the modal; Download works in both.
 
 The video has no native controls, which would scale and pan with the picture.
 A bar below the stage stays at normal size and holds play/pause, time, a seek
@@ -1050,6 +1082,11 @@ iPhone Safari, which can only show its native player full screen.
   shorter video, and never change the slide.
 - Parking the viewer pauses the video, and restoring it does not resume it.
 - A stall during playback shows **Buffering…** over the stage.
+- On a phone the toolbar wraps within its own header row, so no control leaves
+  the screen.
+
+`e2e/video-viewer.spec.ts` (client package) checks streaming, seeking, the
+`Blob` fallback, pinch zoom and stepping in Chromium.
 
 While a tracked download runs, the status line of either viewer adds its bytes
 and percentage. If nothing is displayed yet, the stage shows a progress bar,
@@ -1398,7 +1435,8 @@ project/file-access allow-set without fallback lookup or filesystem guessing.
   until the user adds the folder (Settings → File access) or sets
   `ALLOWED_FILE_PATHS`.
 - **Context-specific media remains** — transcript tool results share inline
-  media controls, and transcript images share the session slideshow.
+  media controls, and transcript images and videos share the session
+  slideshow.
   Attachment chips, generated Markdown, and the project `FileViewer` keep
   their surface-specific presentation. Image actions converge through one
   capability-shaped client menu and shared clipboard/download operations.

@@ -11,6 +11,7 @@ import { useI18n } from "../i18n";
 import { isImageFile } from "../lib/fileViewerContent";
 import { GitDiffBody } from "../pages/GitStatusDiffPreview";
 import { ReviewCommentSplitLayout } from "../pages/ReviewCommentSplitLayout";
+import type { MediaDownloadProgress as DownloadProgress } from "../lib/mediaDownloadProgress";
 import { ArtifactPreview } from "./ArtifactPreview";
 import { DuckDbCatalog } from "./DuckDbCatalog";
 import type { FileViewSelection } from "./FileDiffViewLinks";
@@ -23,6 +24,7 @@ import {
 import { FileViewerImage } from "./FileViewerImage";
 import { getLanguageFromPath } from "./fileViewerLanguage";
 import { FileViewerSourceText } from "./FileViewerSourceText";
+import { MediaDownloadProgress } from "./MediaDownloadProgress";
 import {
   MarkdownInlineCommentHost,
   SessionFileCommentEditor,
@@ -43,6 +45,10 @@ interface FileViewerContentProps {
   activeDiffFile: GitFileChange | null;
   /** Null while an image's or player's bytes are still being fetched. */
   displayUrl: string | null | undefined;
+  /** How much of those bytes has arrived; null before the first. */
+  downloadProgress: DownloadProgress | null;
+  /** Set while a player streams: loads the whole file instead. */
+  onStreamError?: () => void;
   imageOpenUrl: string | null | undefined;
   onImageContextMenu: ComponentProps<typeof FileViewerImage>["onContextMenu"];
   sameOriginUrls: boolean;
@@ -79,11 +85,23 @@ interface LoadedFileProps extends FileViewerContentProps {
   commentAfterBlock: number | undefined;
 }
 
-function LoadingFile({ fileName }: { fileName: string }) {
+function LoadingFile({
+  fileName,
+  downloadProgress,
+}: {
+  fileName: string;
+  /** Left out when what is loading is not the file's bytes. */
+  downloadProgress?: DownloadProgress | null;
+}) {
   const { t } = useI18n();
+  const label = t("fileViewerLoading" as never, { name: fileName });
   return (
     <div className={viewerStyles.fileViewerLoading} data-file-viewer-loading>
-      {t("fileViewerLoading" as never, { name: fileName })}
+      {downloadProgress === undefined ? (
+        label
+      ) : (
+        <MediaDownloadProgress label={label} progress={downloadProgress} />
+      )}
     </div>
   );
 }
@@ -226,10 +244,17 @@ function LoadedFile(props: LoadedFileProps) {
     );
   }
   const { metadata, content, duckdbTables } = fileData;
+  const loadingMedia = (
+    <LoadingFile
+      fileName={fileName}
+      downloadProgress={props.downloadProgress}
+    />
+  );
   if (isImageFile(metadata.mimeType)) {
     return (
       <FileViewerImage
         fileName={fileName}
+        loading={loadingMedia}
         imageUrl={displayUrl}
         imageLinkUrl={props.imageOpenUrl ?? displayUrl}
         onContextMenu={props.onImageContextMenu}
@@ -253,10 +278,11 @@ function LoadedFile(props: LoadedFileProps) {
         fileName={fileName}
         sampleText={t("fileViewerFontSample" as never)}
         unsupported={binaryCard}
+        onStreamError={props.onStreamError}
         pdfjsAvailable={props.sameOriginUrls}
       />
     ) : (
-      <LoadingFile fileName={fileName} />
+      loadingMedia
     );
   }
   if (content !== undefined) {

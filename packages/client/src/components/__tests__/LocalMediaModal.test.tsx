@@ -1097,6 +1097,7 @@ describe("LocalMediaModal", () => {
       "/api/local-image?path=%2Ftmp%2Fplot.png",
       "modal",
       expect.any(AbortSignal),
+      expect.any(Function),
     );
   });
 

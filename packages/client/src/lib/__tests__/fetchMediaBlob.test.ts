@@ -2,10 +2,6 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchMediaBlob } from "../fetchMediaBlob";
-import {
-  formatDownloadBytes,
-  formatDownloadProgress,
-} from "../mediaDownloadProgress";
 import { FakeSourceTransport } from "../transport/FakeSourceTransport";
 import type { SourceTransport } from "../transport/types";
 
@@ -145,19 +141,5 @@ describe("fetchMediaBlob", () => {
       signal,
     );
     expect(onProgress).not.toHaveBeenCalled();
-  });
-});
-
-describe("media download progress formatting", () => {
-  it("uses a common unit for known totals and bytes alone for unknown or zero totals", () => {
-    expect(
-      formatDownloadProgress({ loaded: 4_404_019, total: 19_503_514 }),
-    ).toBe("4.2 / 18.6 MB (23%)");
-    expect(formatDownloadProgress({ loaded: 4_404_019, total: null })).toBe(
-      "4.2 MB",
-    );
-    expect(formatDownloadProgress({ loaded: 0, total: 0 })).toBe("0 B");
-    expect(formatDownloadBytes(1536)).toBe("1.5 KB");
-    expect(formatDownloadBytes(1024 ** 3)).toBe("1 GB");
   });
 });

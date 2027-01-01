@@ -38,7 +38,7 @@ export function FileViewerNestedViewers({
           mediaSource={mediaSource}
           dismissOnBack
           parentViewerId={
-            localMediaModal.mediaType === "image" ? parentViewerId : undefined
+            localMediaModal.mediaType === "audio" ? undefined : parentViewerId
           }
           onClose={closeLocalMediaModal}
         />

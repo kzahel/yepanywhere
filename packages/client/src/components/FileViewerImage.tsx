@@ -1,4 +1,4 @@
-import type { MouseEventHandler } from "react";
+import type { MouseEventHandler, ReactNode } from "react";
 import { useI18n } from "../i18n";
 import viewerStyles from "./FileViewer.module.css";
 
@@ -7,12 +7,14 @@ export function FileViewerImage({
   fileName,
   imageUrl,
   imageLinkUrl,
+  loading,
   onContextMenu,
 }: {
   fileName: string;
   /** Null while the bytes are still being fetched. */
   imageUrl: string | null | undefined;
   imageLinkUrl: string | null | undefined;
+  loading: ReactNode;
   onContextMenu: MouseEventHandler<HTMLAnchorElement>;
 }) {
   const { t } = useI18n();
@@ -33,12 +35,7 @@ export function FileViewerImage({
           <img src={imageUrl} alt={fileName} />
         </a>
       ) : (
-        <div
-          className={viewerStyles.fileViewerLoading}
-          data-file-viewer-loading
-        >
-          {t("fileViewerLoading" as never, { name: fileName })}
-        </div>
+        loading
       )}
     </div>
   );

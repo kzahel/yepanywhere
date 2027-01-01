@@ -51,6 +51,11 @@ interface FileViewerEmbeddedMediaProps {
   /** Shown when the browser cannot decode this particular file. */
   unsupported: ReactNode;
   /**
+   * Set while a player streams `url`: loads the whole file under a new URL,
+   * because a failed stream says nothing about whether the file can play.
+   */
+  onStreamError?: () => void;
+  /**
    * Whether the YA server's origin is addressable, which the opt-in pdf.js
    * renderer needs to load its modules.
    */
@@ -63,6 +68,7 @@ export function FileViewerEmbeddedMedia({
   fileName,
   sampleText,
   unsupported,
+  onStreamError,
   pdfjsAvailable = false,
 }: FileViewerEmbeddedMediaProps) {
   const { t } = useI18n();
@@ -70,6 +76,7 @@ export function FileViewerEmbeddedMedia({
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const [pdfjsFailedUrl, setPdfjsFailedUrl] = useState<string | null>(null);
   const fail = useCallback(() => setFailedUrl(url), [url]);
+  const failPlayer = onStreamError ?? fail;
   // pdf.js falling through leaves the browser's own viewer to try next.
   const failPdfjs = useCallback(() => setPdfjsFailedUrl(url), [url]);
   if (
@@ -118,13 +125,13 @@ export function FileViewerEmbeddedMedia({
       return (
         <div className={styles.media}>
           {/* biome-ignore lint/a11y/useMediaCaption: arbitrary project audio has no caption track */}
-          <audio controls preload="metadata" src={url} onError={fail} />
+          <audio controls preload="metadata" src={url} onError={failPlayer} />
         </div>
       );
     case "video":
       return (
         <div className={styles.video}>
-          <VideoViewer url={url} fileName={fileName} onError={fail} />
+          <VideoViewer url={url} fileName={fileName} onError={failPlayer} />
         </div>
       );
     case "font":

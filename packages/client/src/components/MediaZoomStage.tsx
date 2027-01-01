@@ -13,8 +13,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../i18n";
+import { formatMediaProgressSummary } from "../lib/mediaDownloadProgress";
 import {
-  formatMediaProgressSummary,
   MediaDownloadProgress,
   type MediaDownloadProgressData,
 } from "./MediaDownloadProgress";
@@ -352,7 +352,7 @@ function useZoomPan({
     zoomAround(requestedScale, point, mediaPointAt(point));
   };
 
-  const fit = () => setViewMode("fit");
+  const showFitted = () => setViewMode("fit");
 
   const startPinch = (first: Point, second: Point) => {
     gestureRef.current = {
@@ -481,7 +481,6 @@ function useZoomPan({
 
   return {
     currentScale,
-    fit,
     movedRef,
     pointerHandlers: {
       onPointerCancel: handlePointerCancel,
@@ -490,6 +489,7 @@ function useZoomPan({
       onPointerUp: handlePointerUp,
     },
     scale,
+    showFitted,
     stageRef,
     viewMode,
     zoomAt,
@@ -634,6 +634,7 @@ function GalleryNavigation({
         variant="secondary"
         elevated
         className={cx(styles.navigationButton, styles.previous)}
+        data-gallery-step="previous"
         label={t(labels.previous)}
         onClick={step(navigation.onPrevious)}
       >
@@ -643,6 +644,7 @@ function GalleryNavigation({
         variant="secondary"
         elevated
         className={cx(styles.navigationButton, styles.next)}
+        data-gallery-step="next"
         label={t(labels.next)}
         onClick={step(navigation.onNext)}
       >
@@ -749,10 +751,10 @@ export function MediaZoomStage({
   };
   const {
     currentScale,
-    fit,
     movedRef,
     pointerHandlers,
     scale,
+    showFitted,
     stageRef,
     viewMode,
     zoomAt,
@@ -791,7 +793,7 @@ export function MediaZoomStage({
               { value: "actual", label: t("imageViewerActualSize") },
             ]}
             value={viewMode === "fit" ? "fit" : actualSize ? "actual" : null}
-            onChange={(value) => (value === "fit" ? fit() : zoomAt(1))}
+            onChange={(value) => (value === "fit" ? showFitted() : zoomAt(1))}
           />
           <IconButton
             label={t("imageViewerZoomOut")}
@@ -848,6 +850,7 @@ export function MediaZoomStage({
           if (event.pointerType !== "touch") revealControls();
         }}
       >
+        {/* biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: a shortcut for the playback bar's button, which takes keyboard input */}
         <div
           ref={stageRef}
           className={cx(styles.stage, VIEW_MODE_CLASS[viewMode])}

@@ -6,8 +6,12 @@ import {
 } from "./transcriptMarkdownMedia";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
 
-const INLINE_IMAGE_LINK_SELECTOR =
-  'a.local-media-link[data-media-type="image"], a.local-media-link[data-ya-media-type="image"]';
+const INLINE_MEDIA_LINK_SELECTORS = {
+  image:
+    'a.local-media-link[data-media-type="image"], a.local-media-link[data-ya-media-type="image"]',
+  video:
+    'a.local-media-link[data-media-type="video"], a.local-media-link[data-ya-media-type="video"]',
+} as const;
 
 const EMBEDDED_IMAGE_SELECTOR =
   'img[data-ya-resource="local-media"][data-ya-media-type="image"]';
@@ -45,9 +49,56 @@ export interface GalleryLayoutRow {
   items: GalleryLayoutItem[];
 }
 
-function getInlineImageAnchors(root: ParentNode): HTMLAnchorElement[] {
+function getInlineMediaAnchors(
+  root: ParentNode,
+  mediaType: "image" | "video",
+): HTMLAnchorElement[] {
   return Array.from(
-    root.querySelectorAll<HTMLAnchorElement>(INLINE_IMAGE_LINK_SELECTOR),
+    root.querySelectorAll<HTMLAnchorElement>(
+      INLINE_MEDIA_LINK_SELECTORS[mediaType],
+    ),
+  );
+}
+
+/** The media link that `target` is in, or whose toggle or preview it is in. */
+function findInlineMediaLink(
+  root: ParentNode,
+  target: Element,
+  mediaType: "image" | "video",
+): { anchor: HTMLAnchorElement; path?: string; sourceIndex: number } | null {
+  const selector = INLINE_MEDIA_LINK_SELECTORS[mediaType];
+  const group =
+    target
+      .closest("button.local-media-inline-toggle")
+      ?.closest(".local-media-link-group") ??
+    target.closest(".local-media-inline-preview")?.previousElementSibling;
+  const anchor =
+    target.closest<HTMLAnchorElement>(selector) ??
+    group?.querySelector<HTMLAnchorElement>(selector);
+  if (!anchor || !root.contains(anchor)) return null;
+  const sourceIndex = getInlineMediaAnchors(root, mediaType).indexOf(anchor);
+  if (sourceIndex < 0) return null;
+  const path =
+    anchor.getAttribute("data-ya-path") ??
+    parseLocalResourceLink({ href: anchor.getAttribute("href") })?.path ??
+    undefined;
+  return { anchor, path, sourceIndex };
+}
+
+/** The transcript video a click on its link or inline preview opens. */
+export function getTurnInlineVideoForTarget(
+  root: ParentNode,
+  sourceItemId: string,
+  target: EventTarget | null,
+): { anchor: HTMLElement; id: string; path?: string } | null {
+  if (!(target instanceof Element)) return null;
+  const link = findInlineMediaLink(root, target, "video");
+  return (
+    link && {
+      anchor: link.anchor,
+      id: transcriptMarkdownMediaId(sourceItemId, link.sourceIndex, "video"),
+      path: link.path,
+    }
   );
 }
 
@@ -103,46 +154,39 @@ export function getTurnInlineImageTargetForTarget(
       anchor: embedded,
     };
   }
-  const alternateGroup =
-    toggle?.closest(".local-media-link-group") ??
-    preview?.previousElementSibling;
-  const anchor =
-    target.closest<HTMLAnchorElement>(INLINE_IMAGE_LINK_SELECTOR) ??
-    alternateGroup?.querySelector<HTMLAnchorElement>(
-      INLINE_IMAGE_LINK_SELECTOR,
-    );
-  if (!anchor || !root.contains(anchor)) return null;
-  const sourceIndex = getInlineImageAnchors(root).indexOf(anchor);
-  if (sourceIndex < 0) return null;
-  const path =
-    anchor.getAttribute("data-ya-path") ??
-    parseLocalResourceLink({ href: anchor.getAttribute("href") })?.path ??
-    undefined;
+  const link = findInlineMediaLink(root, target, "image");
+  if (!link) return null;
   return {
-    id: transcriptMarkdownMediaId(sourceItemId, sourceIndex),
+    id: transcriptMarkdownMediaId(sourceItemId, link.sourceIndex),
     kind: toggle ? "toggle" : "link",
-    path,
-    anchor,
+    path: link.path,
+    anchor: link.anchor,
   };
 }
 
-export function findTranscriptMarkdownImage(
+export function findTranscriptMarkdownMedia(
   root: ParentNode,
-  sourceIndex: number,
-  embedded: boolean | undefined,
-) {
-  return embedded
-    ? (root.querySelectorAll<HTMLElement>(EMBEDDED_IMAGE_SELECTOR)[
-        sourceIndex
-      ] ?? null)
-    : findTurnInlineImageAnchor(root, sourceIndex);
+  {
+    embedded,
+    mediaType,
+    sourceIndex,
+  }: {
+    embedded?: boolean;
+    mediaType: "image" | "video";
+    sourceIndex: number;
+  },
+): HTMLElement | null {
+  const matches = embedded
+    ? root.querySelectorAll<HTMLElement>(EMBEDDED_IMAGE_SELECTOR)
+    : getInlineMediaAnchors(root, mediaType);
+  return matches[sourceIndex] ?? null;
 }
 
 export function findTurnInlineImageAnchor(
   root: ParentNode,
   sourceIndex: number,
 ): HTMLAnchorElement | null {
-  return getInlineImageAnchors(root)[sourceIndex] ?? null;
+  return getInlineMediaAnchors(root, "image")[sourceIndex] ?? null;
 }
 
 function validImageDimensions(

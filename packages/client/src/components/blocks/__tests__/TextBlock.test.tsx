@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -464,10 +465,9 @@ describe("TextBlock", () => {
     expect(screen.getByRole("dialog").textContent).toContain("demo.mp4");
     await waitFor(() => {
       expect(
-        screen
-          .getByRole("dialog")
-          .querySelector(`.${localMediaStyles.player}`)
-          ?.getAttribute("src"),
+        within(screen.getByRole("dialog"))
+          .getByLabelText("demo.mp4", { selector: "video" })
+          .getAttribute("src"),
       ).toBe(videoUrl);
     });
     expect(fetchMock).not.toHaveBeenCalled();

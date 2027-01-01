@@ -9,7 +9,7 @@ import {
 } from "react";
 import { LocalMediaModal } from "../components/LocalMediaModal";
 import { useI18n } from "../i18n";
-import { findTranscriptMarkdownImage } from "../lib/turnInlineMedia";
+import { findTranscriptMarkdownMedia } from "../lib/turnInlineMedia";
 import { programmaticFocus } from "../lib/programmaticFocus";
 import {
   collectSessionTranscriptMedia,
@@ -97,11 +97,11 @@ export function SessionMediaGalleryProvider({
       }
       opened = pathEntry;
     }
-    if (opened?.mediaType !== "image") return false;
+    if (!opened) return false;
     openSeqRef.current += 1;
     setSelected({
       openSeq: openSeqRef.current,
-      entries: entries.filter((entry) => entry.mediaType === "image"),
+      entries,
       initialId: id,
       options: {
         ...options,
@@ -167,6 +167,7 @@ function SessionMediaGalleryViewer({
       });
     return entries.map((entry) => ({
       path: entry.path,
+      mediaType: entry.mediaType,
       mediaSource:
         (entry.id === initialId ? options.mediaSource : undefined) ??
         resolveSource(entry),
@@ -196,9 +197,11 @@ function SessionMediaGalleryViewer({
   const prefetchTargets = useMemo(
     () =>
       count > 1
-        ? [...new Set([next, previous])].flatMap(
-            (adjacent) => sources[adjacent] ?? [],
-          )
+        ? [...new Set([next, previous])].flatMap((adjacent) => {
+            const source = sources[adjacent];
+            // A video loads on demand; only stills are fetched ahead.
+            return source?.mediaType === "image" ? [source] : [];
+          })
         : undefined,
     [sources, count, next, previous],
   );
@@ -234,11 +237,11 @@ function SessionMediaGalleryViewer({
           );
           const markdown =
             row && entry.markdownSourceIndex !== undefined
-              ? findTranscriptMarkdownImage(
-                  row,
-                  entry.markdownSourceIndex,
-                  entry.embedded,
-                )
+              ? findTranscriptMarkdownMedia(row, {
+                  embedded: entry.embedded,
+                  mediaType: entry.mediaType,
+                  sourceIndex: entry.markdownSourceIndex,
+                })
               : null;
           const focusTarget = control ?? markdown ?? row;
           if (
@@ -266,7 +269,7 @@ function SessionMediaGalleryViewer({
     <LocalMediaModal
       path={entry.path}
       filePath={entry.filePath}
-      mediaType="image"
+      mediaType={entry.mediaType}
       mediaSource={target?.mediaSource}
       imageNavigation={
         count > 1
