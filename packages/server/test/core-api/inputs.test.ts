@@ -354,7 +354,7 @@ it("queues compaction then a follow-up through YA's queue and reports the compac
   });
   expect(follow.input).toEqual({
     type: "prompt",
-    delivery: "deferred",
+    delivery: "steer",
     status: "queued",
   });
   // Nothing reached the provider during the active turn.
@@ -479,6 +479,7 @@ it("cancels queued prompts, refuses unknown ids and unsupported compaction befor
   ).rejects.toMatchObject({ code: "invalid_request", status: 400 });
   const queued = await f.create("prompt-0003", {
     type: "prompt",
+    delivery: "deferred",
     text: "LATER",
   });
   expect(f.store.get(queued.id)?.input?.status).toBe("queued");
@@ -666,7 +667,11 @@ it("steers exact text without provider-command translation and releases observer
   });
   expect(f.run).not.toHaveBeenCalled();
   expect(f.queue.drain()[0]?.text).toBe("/compact");
-  await f.create("queued-close", { type: "prompt", text: "LATER" });
+  await f.create("queued-close", {
+    type: "prompt",
+    delivery: "deferred",
+    text: "LATER",
+  });
   await f.create("compact-close", { type: "compact" });
   expect(listeners.size).toBeGreaterThan(baseline);
   f.commands.close();
@@ -709,7 +714,11 @@ it.each([true, false])(
       steers: true,
       steerNowDefault,
     });
-    await f.create("queued-first", { type: "prompt", text: "FIRST" });
+    await f.create("queued-first", {
+      type: "prompt",
+      delivery: "deferred",
+      text: "FIRST",
+    });
     await f.create("then-steer", {
       type: "prompt",
       text: "SECOND",
@@ -745,10 +754,38 @@ it("holds a steer behind its sender's queued compaction", async () => {
   ]);
 });
 
+it("defaults prompt delivery to steer when neither delivery nor steerAfterSeconds is given", async () => {
+  const f = fixture({ provider: "claude", steers: true });
+  const steered = await f.create("default-steer-1", {
+    type: "prompt",
+    text: "URGENT",
+  });
+  expect(steered.input).toEqual({
+    type: "prompt",
+    delivery: "steer",
+    status: "released",
+  });
+  // Explicit default delivery produces the same retry payload hash.
+  expect(
+    (
+      await f.create("default-steer-1", {
+        type: "prompt",
+        text: "URGENT",
+        delivery: "steer",
+      })
+    ).id,
+  ).toBe(steered.id);
+  expect(f.queue.drain().map(({ text }) => text)).toEqual(["URGENT"]);
+  expect(await f.list()).toEqual([]);
+});
+
 it("lists a delivery deadline, and refuses one on an immediate steer", async () => {
   const f = fixture();
   const input = { type: "prompt", text: "SOON", steerAfterSeconds: 60 };
   const receipt = await f.create("deadline-1", input);
+  expect(
+    (await f.create("deadline-1", { ...input, delivery: "deferred" })).id,
+  ).toBe(receipt.id);
   expect(await f.list()).toMatchObject([
     {
       id: receipt.id,
@@ -765,8 +802,16 @@ it("lists a delivery deadline, and refuses one on an immediate steer", async () 
 
 it("keeps consumed input released when unrelated queued input is cancelled", async () => {
   const f = fixture();
-  const first = await f.create("joined-1", { type: "prompt", text: "ONE" });
-  const second = await f.create("joined-2", { type: "prompt", text: "TWO" });
+  const first = await f.create("joined-1", {
+    type: "prompt",
+    delivery: "deferred",
+    text: "ONE",
+  });
+  const second = await f.create("joined-2", {
+    type: "prompt",
+    delivery: "deferred",
+    text: "TWO",
+  });
   // Interrupt joins both into one provider turn.
   expect(await f.process.interrupt()).toBe(true);
   expect(f.queue.depth).toBe(1);
@@ -776,7 +821,11 @@ it("keeps consumed input released when unrelated queued input is cancelled", asy
   await waitFor(() =>
     expect(f.store.get(second.id)?.delivery).toBe("consumed"),
   );
-  const later = await f.create("joined-3", { type: "prompt", text: "THREE" });
+  const later = await f.create("joined-3", {
+    type: "prompt",
+    delivery: "deferred",
+    text: "THREE",
+  });
   await f.cancel("cancel-later", later.id);
   await waitFor(() =>
     expect(f.store.get(later.id)?.delivery).toBe("cancelled"),

@@ -209,6 +209,7 @@ async function exerciseAntigravityV0(context: TestContext) {
   });
   const followup = await send(`${session}/inputs`, {
     type: "prompt",
+    delivery: "deferred",
     text: "V0_AGY_AFTER_COMPACT",
   });
   original.finish("V0_AGY_ORIGINAL_DONE");

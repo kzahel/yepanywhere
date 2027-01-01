@@ -310,6 +310,7 @@ it.each(["superuser", "peer"] as const)(
       const input = inputRequest.parse({
         requestId: "native-input-1",
         type: "prompt",
+        delivery: "deferred",
         text: "Follow up",
       });
       const sent = await commands.input(session, input, launch);

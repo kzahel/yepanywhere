@@ -1012,7 +1012,8 @@ function newTaskHeader(flags, positionals) {
 function sendDelivery(flags) {
   const { delivery } = flags;
   const steerAfter = flags["steer-after"];
-  if (delivery === undefined && steerAfter === undefined) return {};
+  if (delivery === undefined && steerAfter === undefined)
+    return flags.compact || flags["new-task"] ? {} : { delivery: "steer" };
   const invalid = (message) =>
     new CliError("invalid_argument", message, EXIT_USAGE);
   if (flags["new-task"])
@@ -1082,7 +1083,7 @@ async function assertDeliveryDeadline(conn, base) {
   if (inputDeliveryDeadline !== true)
     throw new CliError(
       "unsupported",
-      "This server has no delivery deadlines; it needs an update or a restart. Nothing was sent. Omit --steer-after to queue it for the turn's end. Before --delivery steer, cancel or wait for your own queued input: this server lets a steer pass it",
+      "This server has no delivery deadlines; it needs an update or a restart. Nothing was sent. Use --delivery deferred to queue it for the turn's end. Before --delivery steer, cancel or wait for your own queued input: this server lets a steer pass it",
       EXIT_NOT_FOUND_OR_DENIED,
     );
 }
@@ -1376,11 +1377,11 @@ Send a prompt from stdin or --prompt. Unkeyed, it can resume a stopped session.
   --attach <file> (repeatable) --instructions <text> (for --compact)
   --new-task [--above <150k|60%|always>] [--on-exceed compact|clear]
   --resolves-wait <waitId> (repeatable; completes the wait it answers)
-  --delivery deferred|patient|steer (turn end, all work done, now)
-  --steer-after <s> (steer if the turn still runs then)
+  --delivery steer|deferred|patient (now [default], turn end, idle)
+  --steer-after <s> (queue, steer if turn still runs)
   ${TURN_HELP}
 delivery=unknown is accepted, not read. --compact waits for its receipt.
-  $ ya-v0 send s1 --prompt 'Skip step 2' --steer-after 60 --detach`,
+  $ ya-v0 send s1 --prompt 'Skip step 2' --detach`,
   follow: ` <sessionId> [--after <cursor>] [--timeout <s>] [--no-block-exit]
 Wait for a turn to settle. Resume from a conversation cursor with --after.
 Default timeout is 1800s (0 is unlimited). --no-block-exit waits through requests.
@@ -2488,10 +2489,31 @@ export async function runCli(argv, env = process.env) {
           ? `accepted receipt=${settled.id} delivery=${settled.delivery} completion=${settled.completion}${load ? [` state=${load.state}`, formatLoad({ ...load, queued: undefined }), `queued=${load.queued ?? "unknown"}`].filter(Boolean).join(" ") : ""}`
           : null,
       );
-      if (load?.turnSeconds !== undefined && load.queued > 1)
-        process.stderr.write(
-          `# ${load.queued} inputs wait behind this turn. List them with 'ya-v0 inputs ${sessionId}' and drop superseded ones with 'ya-v0 cancel-input ${sessionId} <inputId>'\n`,
-        );
+      if (load?.turnSeconds !== undefined && load.queued >= 1) {
+        const srv = serverId === "self" ? "" : ` --server ${serverId}`;
+        const thisInputQueued =
+          settled.input?.status === "queued" ||
+          (settled.input === undefined &&
+            settled.delivery !== "consumed" &&
+            settled.delivery !== "cancelled");
+        const queuedWithoutSteer =
+          thisInputQueued &&
+          !flags.compact &&
+          !delivery.steerAfterSeconds &&
+          delivery.delivery !== "steer";
+        if (queuedWithoutSteer && load.queued === 1)
+          process.stderr.write(
+            `# Queued behind an active turn (turn=${formatAge(load.turnSeconds)}) and will not be read until it ends. Cancel with 'ya-v0${srv} cancel-input ${sessionId} ${settled.id}' and resend with '--delivery steer' if it should reach the turn now.\n`,
+          );
+        else if (queuedWithoutSteer)
+          process.stderr.write(
+            `# ${load.queued} inputs wait behind this active turn (turn=${formatAge(load.turnSeconds)}) and will not be read until it ends. List them with 'ya-v0${srv} inputs ${sessionId}', drop superseded ones with 'ya-v0${srv} cancel-input ${sessionId} <inputId>', or use '--delivery steer' to reach the turn now.\n`,
+          );
+        else if (load.queued > 1)
+          process.stderr.write(
+            `# ${load.queued} inputs wait behind this turn. List them with 'ya-v0${srv} inputs ${sessionId}' and drop superseded ones with 'ya-v0${srv} cancel-input ${sessionId} <inputId>'\n`,
+          );
+      }
       if (flags.detach || flags.compact) return EXIT_SUCCESS;
 
       return await followSessionTurn(

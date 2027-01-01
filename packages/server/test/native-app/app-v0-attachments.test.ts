@@ -91,6 +91,7 @@ describe.runIf(process.env.YEP_NATIVE_APP_TESTS === "1")(
         const input = {
           requestId: "native-file-followup",
           type: "prompt",
+          delivery: "deferred",
           text: "Check the attached screenshot",
           attachmentIds: [image.attachmentId],
         };

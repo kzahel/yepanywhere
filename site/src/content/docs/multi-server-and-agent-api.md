@@ -240,14 +240,16 @@ and provider jobs and keepalive leases to finish before it stops the process.
 With the cache cap, YA allows up to a minute for a viewer to reconnect
 after the cache expires, within the server limit.
 
-A follow-up from `ya-v0 send ID` waits until the session's current turn ends,
-which can take many minutes. To reach a working session sooner:
+A follow-up from `ya-v0 send ID` steers a working session at once
+(`--delivery steer`, the default) so it does not sit unread behind a long turn.
+When a message should wait for the current turn to end instead:
 
-- `--steer-after 60` gives the message to the turn if it is still running
-  after 60 seconds.
-- `--delivery steer` does so at once.
+- `--steer-after 60` queues for turn end and steers if the turn is still
+  running after 60 seconds.
+- `--delivery deferred` waits until the current turn ends (and `--delivery patient`
+  waits until background work finishes too).
 
-Both follow your settings for your own steers and do not stop a running command.
+Steering follows your settings for your own steers and does not stop a running command.
 Claude Code moves the command to the background, reads the message, and can then
 wait for the command again.
 

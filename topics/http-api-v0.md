@@ -1207,15 +1207,18 @@ the composer's `POST /api/sessions/{id}/messages`
 and patient persistence cannot drift between humans and agents. The provider's
 native input queue is not exposed (no `direct` delivery):
 
-- `deferred` (default) is YA's regular queue, delivered at the next turn
-  boundary. `patient` waits for the turn and any background work holding the
-  session to end, then on Claude Code and Antigravity also for the default
-  quiet interval, and survives restart as `paused-after-restart`. `steer`
-  (prompts only) joins an active turn where the provider supports steering and
-  otherwise queues after it. It follows the server's settings for the user's own
-  Send, **Steer now** included, and does not stop a running tool: Claude Code
-  moves a foreground Bash command to the background, where it finishes. A session with no active turn
-  (`idle` or `background`) receives deferred and steer input at once.
+- `steer` (default for prompts when `steerAfterSeconds` is omitted) joins an
+  active turn where the provider supports steering and otherwise queues after
+  it. It follows the server's settings for the user's own Send, **Steer now**
+  included, and does not stop a running tool: Claude Code moves a foreground
+  Bash command to the background, where it finishes. `deferred` (default for
+  `type:"compact"` and when `steerAfterSeconds` is set) is YA's regular queue,
+  delivered at the next turn boundary — use it only when work should wait for
+  the current turn to end. `patient` waits for the turn and any background work
+  holding the session to end, then on Claude Code and Antigravity also for the
+  default quiet interval, and survives restart as `paused-after-restart`. A
+  session with no active turn (`idle` or `background`) receives deferred and
+  steer input at once.
 - `steerAfterSeconds` (1–86,400; prompts with `deferred` or `patient` delivery;
   revision `2026-12-30.1`, capability `inputDeliveryDeadline`) is a
   [delivery deadline](queued-messages.md#delivery-deadline): a turn still

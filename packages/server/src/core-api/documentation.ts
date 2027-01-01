@@ -39,7 +39,7 @@ const topics = {
   sessions:
     "find projects and sessions, paging, catalog.complete, sessionScope, read and follow conversations",
   create:
-    "create, AAR or direct routing, attachments, receipts, queued input, compaction, resume",
+    "create, AAR or direct routing, attachments, receipts, sending input (steer vs queued), compaction, resume",
   control:
     "answer requests, cancel, stop, switch router account, title and labels, waits on external work",
   schedules: "guardrails, one-shot and cron work",
@@ -221,9 +221,9 @@ const topicGuides: Record<
       "",
       "Creation returns 202 with a receipt {id,sessionId,state,delivery,completion,...} that lasts until the server restarts. A receipt can name a reserved sessionId during dispatching or queued. Session detail can report state=launching during that window. GET /v0/servers/{serverId}/receipts/{receiptId}/follow?waitMs=4000 to observe admission. Reissue with after={cursor}; changed replies replace the receipt. Once accepted, read /sessions/{sessionId} (or /sessions/{sessionId}/follow for state-only waits) for effective settings, routing and state. Read /sessions/{sessionId}/conversation or /conversation/follow for the actual answer.",
       "",
-      "## Queued input and compaction",
+      "## Sending input (steer vs queued) and compaction",
       "",
-      'POST /v0/servers/{serverId}/sessions/{sessionId}/inputs with Idempotency-Key and JSON {type:"prompt",text,attachmentIds?,delivery?:"deferred"|"patient"|"steer",steerAfterSeconds?} or {type:"compact",instructions?,afterCompaction?,delivery?:"deferred"|"patient"}. Input uses YA\'s queue on an active owner and changes no settings. Repeat the identical key/body to recover the same receipt. GET the same path for pending input, and POST .../inputs/{inputId}/cancel to remove one. Follow the receipt for input.status, delivery=consumed and compaction completion, and the conversation for the reply. To compact yourself and continue, queue a deferred compact, then your continuation prompt, then end your turn; compaction starts at turn end even while background tasks run. Antigravity: continuation as compact instructions, afterCompaction:"continue". GET /sessions/{sessionId}/relationships under the same server prefix for trusted creator session/server and initiated receipts. Prompt completion remains unknown; inspect the requested result in the conversation.',
+      'POST /v0/servers/{serverId}/sessions/{sessionId}/inputs with Idempotency-Key and JSON {type:"prompt",text,attachmentIds?,delivery?:"steer"|"deferred"|"patient",steerAfterSeconds?} or {type:"compact",instructions?,afterCompaction?,delivery?:"deferred"|"patient"}. Prompt delivery defaults to steer (joining an active turn at its next safe point without interrupting a running tool where supported, or immediately when idle); pass delivery:"deferred" (or steerAfterSeconds, which defaults delivery to deferred) only when the prompt should wait for the current turn to end, or delivery:"patient" to wait for background work too. Compaction defaults to deferred. Repeat the identical key/body to recover the same receipt. GET the same path for pending queued input, and POST .../inputs/{inputId}/cancel to remove one. Follow the receipt for input.status, delivery=consumed and compaction completion, and the conversation for the reply. To compact yourself and continue, queue a deferred compact, then your continuation prompt, then end your turn; compaction starts at turn end even while background tasks run. Antigravity: continuation as compact instructions, afterCompaction:"continue". GET /sessions/{sessionId}/relationships under the same server prefix for trusted creator session/server and initiated receipts. Prompt completion remains unknown; inspect the requested result in the conversation.',
       "",
       "## Resume a stopped session",
       "",

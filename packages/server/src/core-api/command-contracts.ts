@@ -351,9 +351,9 @@ const promptInput = z
     attachmentIds,
     delivery: z
       .enum(["deferred", "patient", "steer"])
-      .default("deferred")
+      .optional()
       .describe(
-        "deferred: YA's regular queue, delivered at the next turn boundary. patient: waits until the turn and any background work holding the session (state background) have ended, then on Claude Code and Antigravity also for a short quiet interval; survives restart paused. steer: joins the active turn at its next safe point, without interrupting a running tool, where the provider supports steering; otherwise queues after it. Your own earlier queued input goes ahead of it, and it waits behind a compaction you queued or one due at the turn's end. A session with no active turn receives deferred and steer input at once, also while its background work runs.",
+        "Default: steer (or deferred when steerAfterSeconds is set). steer: joins the active turn at its next safe point, without interrupting a running tool, where the provider supports steering; otherwise queues after it. Your own earlier queued input goes ahead of it, and it waits behind a compaction you queued or one due at the turn's end. deferred: YA's regular queue, delivered at the next turn boundary (use only when work should wait for the current turn to end). patient: waits until the turn and any background work holding the session (state background) have ended, then on Claude Code and Antigravity also for a short quiet interval; survives restart paused. A session with no active turn receives deferred and steer input at once, also while its background work runs.",
       ),
     steerAfterSeconds: z
       .number()
@@ -416,7 +416,28 @@ export const inputRequest = z
       input.steerAfterSeconds === undefined ||
       input.delivery !== "steer",
     "steerAfterSeconds goes with delivery deferred or patient; steer is immediate",
-  );
+  )
+  .transform((input) => {
+    if (input.type !== "prompt") return input;
+    const delivery =
+      input.delivery ??
+      (input.steerAfterSeconds !== undefined ? "deferred" : "steer");
+    return {
+      type: input.type,
+      text: input.text,
+      ...(input.attachmentIds !== undefined
+        ? { attachmentIds: input.attachmentIds }
+        : {}),
+      delivery,
+      ...(input.steerAfterSeconds !== undefined
+        ? { steerAfterSeconds: input.steerAfterSeconds }
+        : {}),
+      ...(input.resolvesWaitIds !== undefined
+        ? { resolvesWaitIds: input.resolvesWaitIds }
+        : {}),
+      requestId: input.requestId,
+    };
+  });
 export type InputRequest = z.infer<typeof inputRequest>;
 const inputProgressSchema = z.object({
   type: z.enum(["prompt", "compact"]),

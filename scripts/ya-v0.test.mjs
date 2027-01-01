@@ -1343,7 +1343,7 @@ test("send resumes a session that is not running, unless the caller's key names 
     });
     assert.equal(sent.status, EXIT_SUCCESS, sent.stderr);
     assert.deepEqual(posts, [
-      ["inputs", { type: "prompt", text: "go on" }],
+      ["inputs", { type: "prompt", text: "go on", delivery: "steer" }],
       ["resume", { prompt: "go on" }],
     ]);
     posts.length = 0;
@@ -2198,7 +2198,7 @@ test("send names the waits it answers, also when it has to resume", async (t) =>
       "Done",
       ...waits.flatMap((id) => ["--resolves-wait", id]),
     ]);
-  const prompt = { type: "prompt", text: "Done" };
+  const prompt = { type: "prompt", text: "Done", delivery: "steer" };
   assert.equal((await send("a", "b")).status, EXIT_SUCCESS);
   assert.deepEqual(posts, [
     ["inputs", { ...prompt, resolvesWaitIds: ["a", "b"] }],
@@ -2300,6 +2300,7 @@ test("send states how and by when input should arrive, and shows what still wait
       compactionBlocked: true,
     },
   };
+  let receiptOverride = null;
   const run = await cliAgainst(t, ({ req, res, url, body }) => {
     res.setHeader("Content-Type", "application/json");
     const answer = (value) => res.end(JSON.stringify(value));
@@ -2307,7 +2308,14 @@ test("send states how and by when input should arrive, and shows what still wait
       return answer({ inputDeliveryDeadline });
     if (req.method === "GET") return answer(session);
     posts.push(body);
-    answer({ id: "r1", kind: "input", state: "accepted", delivery: "unknown" });
+    answer(
+      receiptOverride ?? {
+        id: "r1",
+        kind: "input",
+        state: "accepted",
+        delivery: "unknown",
+      },
+    );
   });
   const send = (...args) => run(["send", "s1", "--prompt", "Go", ...args]);
   const prompt = { type: "prompt", text: "Go" };
@@ -2325,13 +2333,57 @@ test("send states how and by when input should arrive, and shows what still wait
 
   const text = await run([
     ...["--text", "send", "s1", "--prompt", "Go"],
-    ...["--detach", "--delivery", "steer"],
+    ...["--detach"],
   ]);
   assert.deepEqual(posts.splice(0), [{ ...prompt, delivery: "steer" }]);
   assert.match(
     text.stdout,
     /delivery=unknown .*state=in-turn turn=22m compaction-blocked queued=3\n$/,
   );
+
+  // Explicit deferred queueing warns even when only one input waits behind a running turn.
+  session = {
+    id: "s1",
+    state: "in-turn",
+    queuedInputs: 1,
+    busyness: {
+      inTurnDurationMs: 22 * 60_000,
+      queuedByDelivery: { deferred: 1, patient: 0, steer: 0 },
+    },
+  };
+  const deferredOne = await send("--detach", "--delivery", "deferred");
+  assert.equal(deferredOne.status, EXIT_SUCCESS, deferredOne.stderr);
+  assert.deepEqual(posts.splice(0), [{ ...prompt, delivery: "deferred" }]);
+  assert.match(
+    deferredOne.stderr,
+    /Queued behind an active turn \(turn=22m\).*cancel-input s1 r1.*--delivery steer/,
+  );
+
+  // Preserves --server in the warning command for peer targets.
+  const peerDeferred = await send(
+    "--server",
+    "peer1",
+    "--detach",
+    "--delivery",
+    "deferred",
+  );
+  assert.equal(peerDeferred.status, EXIT_SUCCESS, peerDeferred.stderr);
+  posts.splice(0);
+  assert.match(peerDeferred.stderr, /ya-v0 --server peer1 cancel-input s1 r1/);
+
+  // Does not suggest cancelling a prompt that was already consumed even if another input is queued.
+  receiptOverride = {
+    id: "r2",
+    kind: "input",
+    state: "accepted",
+    delivery: "consumed",
+    input: { type: "prompt", delivery: "deferred", status: "released" },
+  };
+  const consumedDeferred = await send("--detach", "--delivery", "deferred");
+  assert.equal(consumedDeferred.status, EXIT_SUCCESS, consumedDeferred.stderr);
+  posts.splice(0);
+  assert.equal(consumedDeferred.stderr, "");
+  receiptOverride = null;
 
   // An older server says less, and must not drop a deadline unsaid.
   session = { id: "s1", state: "idle", queuedInputs: 1 };
