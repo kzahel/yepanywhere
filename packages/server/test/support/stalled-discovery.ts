@@ -42,7 +42,11 @@ export function stalledDiscovery(
     readRetainedProjects,
     settle: (listed: Project[], confirmed = listed) =>
       discovery.resolve({ listed, confirmed }),
-    /** Whether `answer` waits for discovery or arrives without it. */
+    /**
+     * Whether `answer` waits for discovery or arrives without it. Any request
+     * reaching discovery counts, so one that must be known to wait before the
+     * test changes a file needs a scanner of its own.
+     */
     outcome: (answer: Promise<unknown>) =>
       Promise.race([
         reached.promise.then(() => "waits" as const),

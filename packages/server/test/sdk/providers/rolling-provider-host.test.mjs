@@ -225,7 +225,10 @@ describe.skipIf(process.platform !== "linux")("rolling provider host", () => {
       if (child.exitCode === null && !child.signalCode) child.kill();
       await done;
     }
-  });
+    // Starts and stops a real host. 24 CI runs to 2027-01-01 passed in
+    // 2104-4626ms or were killed at vitest's 5000ms default (three of them);
+    // this host takes about 800ms.
+  }, 20_000);
 
   it("never reaps a slow owner and recognizes a previous home-scoped boot", async () => {
     vi.stubEnv("HOME", root);

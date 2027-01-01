@@ -316,17 +316,20 @@ describe("opening a path while project discovery is stalled", () => {
     async () => {
       const secret = path.join(root, "secret.md");
       await writeFile(secret, "secret\n");
-      const scanner = stalledDiscovery([]);
-      const policy = createLocalResourcePathPolicy({
-        allowedPaths: [],
-        scanner,
-      });
-      const opened = policy.settled.resolveAllowedFilePath(file);
-      const named = resolveFilePath(root, file, policy);
-      expect(await scanner.outcome(opened)).toBe("waits");
+      // One scanner each, so that the file changes only once both have looked.
+      const openScanner = stalledDiscovery([]);
+      const nameScanner = stalledDiscovery([]);
+      const policyWith = (scanner: typeof openScanner) =>
+        createLocalResourcePathPolicy({ allowedPaths: [], scanner });
+      const opened =
+        policyWith(openScanner).settled.resolveAllowedFilePath(file);
+      const named = resolveFilePath(root, file, policyWith(nameScanner));
+      expect(await openScanner.outcome(opened)).toBe("waits");
+      expect(await nameScanner.outcome(named)).toBe("waits");
       await rm(file);
       await symlink(secret, file);
-      scanner.settle([projectForPath(project)]);
+      openScanner.settle([projectForPath(project)]);
+      nameScanner.settle([projectForPath(project)]);
       expect(await opened).toMatchObject({ ok: false, status: 403 });
       expect(await named).toBe(OUTSIDE_ALLOWED_FOLDERS);
     },

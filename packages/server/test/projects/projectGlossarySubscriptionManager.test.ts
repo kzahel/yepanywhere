@@ -159,6 +159,9 @@ async function createHarness(
   };
 }
 
+const realSetTimeout = globalThis.setTimeout;
+
+/** Waits in real time, also while a test has faked the timers. */
 async function waitFor(
   predicate: () => boolean,
   message: string,
@@ -166,7 +169,7 @@ async function waitFor(
   const deadline = Date.now() + 3_000;
   while (Date.now() < deadline) {
     if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => realSetTimeout(resolve, 20));
   }
   throw new Error(message);
 }
@@ -606,7 +609,6 @@ describe("ProjectGlossarySubscriptionManager", () => {
     await writeFile(join(projectPath, "docs/GLOSSARY.md"), "docs");
     observePath("GLOSSARY.md");
 
-    const realSetTimeout = globalThis.setTimeout;
     vi.useFakeTimers({ toFake: ["setInterval", "setTimeout"] });
     let first: ReturnType<typeof manager.subscribe> | null = null;
     let second: ReturnType<typeof manager.subscribe> | null = null;
@@ -629,26 +631,10 @@ describe("ProjectGlossarySubscriptionManager", () => {
       third = manager.subscribe(projectId, (event) => {
         thirdEvents.push(event);
       });
-      // `subscribe` resolves the project path via libuv before inserting into
-      // `state.subscribers`, so wait on wall-clock time rather than event-loop
-      // turns while fake timers are active.
-      const attachDeadline = Date.now() + 5_000;
-      for (
-        let attempts = 0;
-        manager.diagnostics().subscribers < 3;
-        attempts += 1
-      ) {
-        if (Date.now() >= attachDeadline) {
-          throw new Error("Subscribers did not attach");
-        }
-        await new Promise<void>((resolve) => {
-          if (attempts < 4) {
-            setImmediate(resolve);
-          } else {
-            realSetTimeout(resolve, 5);
-          }
-        });
-      }
+      await waitFor(
+        () => manager.diagnostics().subscribers === 3,
+        "Subscribers did not attach",
+      );
 
       releaseOlderRefresh.resolve(undefined);
       await Promise.all([second.ready, third.ready]);
