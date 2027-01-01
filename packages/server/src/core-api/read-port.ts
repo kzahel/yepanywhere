@@ -30,6 +30,10 @@ export interface ApiReadInput {
       relatedDirection?: string;
       relatedType?: string;
       status?: string;
+      q?: string;
+      since?: string;
+      role?: string;
+      raw?: string;
     };
   signal?: AbortSignal;
   /** Established by a trusted launch authenticator, never a request field. */

@@ -36,6 +36,11 @@ Codex jobs. `packages/server/src/sessions/antigravity-log-projection.ts`
 
 ## Proposed fix
 
+`readAntigravitySearchText` in
+`packages/server/src/sessions/antigravity-search-text.ts` already does the
+reading in step 1 for the v0 session search. It is not on the reader, so that
+neither issue indexing nor All Sessions search changed with it.
+
 1. Implement `readIssueTextBatch` on `AntigravitySessionReader` over
    `brain/<id>/.system_generated/logs/transcript_full.jsonl` using
    `readAppendSourceBatch` (with `parseAntigravityLogRecord` /

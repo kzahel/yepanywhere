@@ -11,6 +11,11 @@ import type {
   ConversationRowBatch,
   ConversationRowQuery,
 } from "../sessions/conversation-row-types.js";
+import { readAntigravitySearchText } from "../sessions/antigravity-search-text.js";
+import type {
+  IssueReadOptions,
+  IssueTextBatch,
+} from "../sessions/issue-text-types.js";
 import { codexSavedCopies } from "../sessions/codex-saved-copies.js";
 import { normalizeSession } from "../sessions/normalization.js";
 import type { Message } from "@yep-anywhere/shared/transcript/message";
@@ -78,6 +83,28 @@ export function createConversationRowReader(deps: {
     const { reader, nativeId } = rowReader(deps.readerFactory, row);
     const read = reader.readConversationRows?.bind(reader);
     return read && ((query) => read(nativeId, query));
+  };
+}
+
+/** Reads what was written in one saved session, where its harness can. */
+export function createSessionTextOpen(deps: {
+  resolve: ConversationSourceDependencies["resolve"];
+  readerFactory: SessionReaderFactory;
+}) {
+  return async (
+    sessionId: string,
+    signal: AbortSignal,
+  ): Promise<
+    ((options: IssueReadOptions) => Promise<IssueTextBatch>) | undefined
+  > => {
+    const row = await deps.resolve(sessionId, signal);
+    if (!row) throw new Error("Session transcript unavailable");
+    if (row.location.kind !== "file") return undefined;
+    const { reader, nativeId, scope } = rowReader(deps.readerFactory, row);
+    if (row.catalogFamily === "antigravity")
+      return (options) => readAntigravitySearchText(scope, nativeId, options);
+    const read = reader.readIssueTextBatch?.bind(reader);
+    return read && ((options) => read(nativeId, options));
   };
 }
 

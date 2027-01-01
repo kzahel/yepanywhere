@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Search sessions from `ya-v0`:** `ya-v0 search TEXT` finds text in recent
+  sessions' titles and messages, by default from the last 24 hours. Narrow it with
+  `--since`, `--before`, `--provider`, `--project` and `--role`.
 - **Start a session from its boss:** the **+** beside **Boss of** starts a session
   under the boss with the message box's text as its first prompt. Pick a saved
   provider, model and effort, or **…** to define one; right-click repeats the last.

@@ -28,7 +28,8 @@ turn ended while a subagent still runs
 and keeps a steer behind its sender's own queued input. Revision
 `2026-12-31.1` adds [reads around a message](#messages-around-one-message) and
 question `answers` on `respond`. Revision `2026-12-31.2` adds
-[`keepAlive`](#keeping-an-idle-session-alive) to session waits. The API remains
+[`keepAlive`](#keeping-an-idle-session-alive) to session waits. Revision
+`2027-01-01.1` adds [session search](#session-search). The API remains
 alpha and deliberately unstable.
 
 ## Inbox snapshots and following
@@ -479,6 +480,33 @@ index consolidation and cancellation propagation are deferred in the
 proposed shared architecture and consumer inventory for that follow-up,
 including reuse of the implemented Claude durable index and Codex windows.
 [Simple Client API](simple-client-api.md) owns projection and observation rules.
+
+### Session search
+
+Revision `2027-01-01.1`: `GET /v0/servers/{serverId}/session-search?q=<text>`
+(`ya-v0 search <text>`) finds text in session titles and in what users and
+agents wrote, newest session first. An older server returns 404 and omits
+`searchSessions` from `capabilities`; a peer needs a `searchSessions` grant.
+
+- The range is the last 24 hours unless `since` or `before` says otherwise.
+  `provider`, `projectId` and `role` narrow it. The calling session is left
+  out, since its transcript always holds the text it asked for.
+- YA keeps no full-text index of turns
+  ([gap](../gaps/all-sessions-search-index.md)). The session catalog gives the
+  candidates, and their transcripts are read on request. On 2027-01-01 one host
+  with a load average above 40 searched a week, 1,141 sessions, in 22 s.
+- A message match has the `messageId` to read
+  [around](#messages-around-one-message).
+- A page stops after about 6 s, within the controller's 10 s. Its cursor names
+  the last session searched, because running ones keep moving to the front.
+- `coverage` says what was not searched: providers without a bounded text
+  reader (OpenCode, Grok, Copilot) match by title only, and a transcript that is
+  missing or has an oversized record is listed as `unread`.
+- `raw=true` is for exceptional use, when the catalog is suspected of missing or
+  misdating a session. It picks the providers' own files by modification time
+  and matches whole stored records, tool calls and output included, returning
+  file and line. Those records have no checked project or author, so it is for
+  the server's operator only, and refuses `projectId` and `role`.
 
 ### Session scope
 

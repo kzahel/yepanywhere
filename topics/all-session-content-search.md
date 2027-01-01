@@ -5,6 +5,9 @@
 
 Topic: all-session-content-search
 
+See also: [v0 session search](http-api-v0.md#session-search), the same search
+for agents and the `ya-v0` command.
+
 ## Search surface
 
 The sidebar's All Sessions view owns these controls; in-session search keeps

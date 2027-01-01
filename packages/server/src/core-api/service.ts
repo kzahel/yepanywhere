@@ -83,6 +83,7 @@ export type { CoreApiSources } from "./sources.js";
 export type { ApiReadPort } from "./read-port.js";
 export { CoreApiError } from "./errors.js";
 import { CoreApiError } from "./errors.js";
+import { searchApiSessions } from "./session-search.js";
 
 const describePrincipal = (principal: ApiPrincipal) =>
   principal.kind === "limited"
@@ -420,6 +421,8 @@ export class CoreApi {
         input,
         this.waitReader(caller, input.launch),
       );
+    if (operation === "searchSessions")
+      return searchApiSessions(this.sources, caller, input);
     const query = parseCommonQuery(operation, input.query);
     const selected = input.query?.operation as Operation | undefined;
     switch (operation) {

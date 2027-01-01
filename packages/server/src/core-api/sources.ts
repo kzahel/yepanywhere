@@ -29,6 +29,7 @@ import type {
 } from "./selection-contracts.js";
 import type { SessionCommands } from "./session-commands.js";
 import type { SessionMetadataPatch } from "./session-metadata-contracts.js";
+import type { SessionSearchSource } from "./session-search.js";
 import type { SessionWaitApi } from "./session-wait-handlers.js";
 
 /** What a server supplies to the v0 dispatcher; absent members are unavailable. */
@@ -93,6 +94,7 @@ export interface CoreApiSources {
     query: SessionApiPageQuery,
     signal?: AbortSignal,
   ): Promise<{ items: ApiSession[]; hasMore: boolean; catalog: CatalogState }>;
+  sessionSearch?: SessionSearchSource;
   sessionCatalog?(signal?: AbortSignal): Promise<CatalogState>;
   providers(signal?: AbortSignal): Promise<ApiProvider[]>;
   conversation?(

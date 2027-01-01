@@ -19,6 +19,7 @@ export const agentCatalogRequest = z
       "providers",
       "selection",
       "providerUsage",
+      "searchSessions",
       "inbox",
       "followInbox",
       "sessions",

@@ -793,6 +793,52 @@ test("read --around asks for the messages near one", async (t) => {
   );
 });
 
+test("search counts ages back from now and follows pages, empty ones too", async (t) => {
+  const queries = [];
+  const pages = [
+    { items: [], nextCursor: "20", coverage: { titleOnly: ["grok"] } },
+    {
+      items: [
+        {
+          sessionId: "s",
+          provider: "claude",
+          title: "T",
+          updatedAt: "2027-01-01T00:00:00.000Z",
+          matchCount: 1,
+          matches: [{ field: "user", messageId: "m:1", preview: "a\nneedle" }],
+        },
+      ],
+      nextCursor: null,
+      coverage: { titleOnly: [] },
+    },
+  ];
+  const run = await cliAgainst(t, ({ res, url }) => {
+    const page = pages[queries.length];
+    queries.push(Object.fromEntries(url.searchParams));
+    const coverage = { searched: 20, candidates: 40, unread: [] };
+    res.end(
+      JSON.stringify({ ...page, coverage: { ...coverage, ...page.coverage } }),
+    );
+  });
+  const found = await run([
+    ...["search", "a", "needle", "--since", "3d", "--before", "1h"],
+    ...["--provider", "claude", "--text"],
+  ]);
+  assert.equal(found.status, 0, found.stderr);
+  assert.match(found.stdout, /ya-v0 read s --around m:1/);
+  assert.match(found.stderr, /searched 40 of 40 .* only titles .* grok/);
+  const [first, second] = queries;
+  assert.equal(first.q, "a needle");
+  assert.equal(
+    Date.parse(first.before) - Date.parse(first.since),
+    71 * 3_600_000,
+  );
+  assert.ok(Date.parse(first.before) < Date.now() - 3_500_000);
+  // The range must not move between pages.
+  assert.deepEqual(second, { ...first, cursor: "20" });
+  assert.equal((await run(["search"])).status, EXIT_USAGE);
+});
+
 test("control follow failure after a 202 keeps the receipt and target", async (t) => {
   const receipt = { id: "accepted-1", state: "dispatching" };
   const calls = [];

@@ -18,6 +18,10 @@ import {
   providerUsageSchema,
   usageQueryFields,
 } from "./provider-usage-contracts.js";
+import {
+  sessionSearchFields,
+  sessionSearchQuery,
+} from "./session-search-contracts.js";
 import { receiptFollowQuery, receiptFollowSchema } from "./receipt-follow.js";
 import { sessionFollowQuery } from "./session-follow-contracts.js";
 import { relatedQuery } from "./relationship-graph-contracts.js";
@@ -70,7 +74,7 @@ import {
   updateSessionMetadataBody,
 } from "./session-metadata-contracts.js";
 
-export const API_REVISION = "2026-12-31.2";
+export const API_REVISION = "2027-01-01.1";
 const paginationQuery = z.object({
   cursor: z
     .string()
@@ -352,6 +356,11 @@ const catalogSchema = z.object({
     ),
 });
 export type CatalogState = z.infer<typeof catalogSchema>;
+const sessionSearchSchema = z.object({
+  ...sessionSearchFields,
+  catalog: catalogSchema.optional().describe("Absent with raw."),
+});
+export type ApiSessionSearch = z.infer<typeof sessionSearchSchema>;
 const page = <Item extends z.ZodType>(item: Item) =>
   z.object({
     items: z.array(item),
@@ -519,6 +528,11 @@ export const operations = [
     response: providerUsageSchema,
   },
   { id: "inbox", path: "/servers/:serverId/inbox", response: inboxSchema },
+  {
+    id: "searchSessions",
+    path: "/servers/:serverId/session-search",
+    response: sessionSearchSchema,
+  },
   {
     id: "followInbox",
     path: "/servers/:serverId/inbox/follow",
@@ -834,6 +848,12 @@ export const operationDocumentation: Record<
       "Operator or granted peer read of 5-hour, weekly and model-specific limits for the target's direct provider logins. Omit provider for all. Claude and Codex are read on request without a model call and cached for a minute; the first read can take several seconds, and a repeat after a timeout joins it. Antigravity is never queried: it reports YA's last reading with observedAt, or status=not-observed. Only status=observed describes capacity. A model is limited by the least remaining among account-wide windows and those listing it. AAR account limits are accounts[].quota in selection.",
     example: "/v0/servers/self/provider-usage?provider=claude",
   },
+  searchSessions: {
+    summary: "Find text in recent sessions",
+    description:
+      "Searches the titles and the visible user and assistant messages of the sessions this caller may read, newest session first, by default over the last 24 hours. q ignores case. Narrow with since, before, provider, projectId and role. Each item has the title match and its latest 5 message matches; pass a messageId to the conversation read as around. The calling session is left out. A page ends at limit sessions or after about 6 seconds, so follow nextCursor, with the same since and before, even when items is empty. coverage names providers whose messages cannot be searched (OpenCode, Grok, Copilot) and what could not be read. Candidates come from the session catalog. If that is suspected of missing or misdating a session, an operator can pass raw=true to read the providers' own files by modification time instead: it matches whole stored records, including tool calls and output, and returns file and line.",
+    example: "/v0/servers/self/session-search?q=permission%20prompt",
+  },
   createSession: {
     summary: "Create a native session with retry identity",
     description:
@@ -919,6 +939,7 @@ const operationQueries: Partial<
   uploadAttachment: { offset: attachmentUploadOffset },
   selection: selectionQueryFields.shape,
   providerUsage: usageQueryFields.shape,
+  searchSessions: sessionSearchQuery.shape,
   followReceipt: receiptFollowQuery.shape,
   waits: waitsQuery.shape,
   schedules: scheduleOperationQueries.schedules.shape,

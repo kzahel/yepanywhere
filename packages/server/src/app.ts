@@ -36,6 +36,7 @@ import { profileSessionRelationships } from "./sessions/SessionRelationshipWrite
 import type { SessionCommands } from "./core-api/session-commands.js";
 import { CoreApiError, type ApiReadPort } from "./core-api/service.js";
 import { readServerIdentity } from "./core-api/server-identity.js";
+import { createSessionSearchSource } from "./sessions/session-search-source.js";
 import { createV0Routes } from "./routes/v0/index.js";
 import { readClaudeAiLogin } from "./sdk/providers/claude-executable.js";
 import { mountAgentAuthRouterRoutes } from "./routes/agent-auth-router.js";
@@ -1188,6 +1189,20 @@ export function createApp(options: AppOptions): AppResult {
         bosses: projectBosses,
       }),
       conversationFiles,
+      sessionSearch: createSessionSearchSource({
+        resolve: catalogConversationRows(options, {
+          retainedCollections,
+          sessionReadLifetime,
+        }),
+        readerFactory,
+        identities: options.sessionMetadataService?.identities,
+        dataDir: effectiveDataDir,
+        projectsDir: options.projectsDir,
+        codexSessionsDir,
+        grokSessionsDir,
+        piSessionsDir,
+        antigravitySessionsDir: options.antigravitySessionsDir,
+      }),
       ...(projectBosses && sessionBossSources(projectBosses)),
     },
   });

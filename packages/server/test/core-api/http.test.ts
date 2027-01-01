@@ -209,6 +209,8 @@ describe("isolated v0 application and HTTP reads", () => {
         operationMethod(operation) === "POST" ||
         operation.id === "selection" ||
         operation.id === "providerUsage" ||
+        // Needs text to find; test/core-api/session-search.test.ts.
+        operation.id === "searchSessions" ||
         operation.id === "followReceipt" ||
         operation.id === "receipt" ||
         operation.id === "relationships" ||

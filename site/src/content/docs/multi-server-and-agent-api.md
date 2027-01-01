@@ -202,6 +202,8 @@ Every resource names its target server, so the same calls work locally
   **Inbox snapshots and following** (`ya-v0 inbox`).
 - **Check direct-login subscription limits** with
   `ya-v0 usage [--provider <id>]`.
+- **Find text in recent sessions** with
+  `ya-v0 search <text> [--since 3d] [--provider <id>]`.
 - **Trace work.** Sessions record who created them; the `relationships`
   resource shows creation provenance and related sessions. Boss sessions can
   also query `?boss=caller` over v0 (there is no boss filter in the Inbox web UI).

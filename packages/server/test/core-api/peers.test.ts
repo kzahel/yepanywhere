@@ -1202,6 +1202,7 @@ it("forwards schedule operations to an authorized peer within its projects and f
       operation !== "followInbox" &&
       operation !== "updateSessionMetadata" &&
       operation !== "providerUsage" &&
+      operation !== "searchSessions" &&
       operation !== "sessionScope",
   );
   expect(legacyOperations.length).toBeLessThanOrEqual(32);

@@ -1178,7 +1178,7 @@ const VALUE_FLAGS = new Set(
   wait-timeout timeout after tail-compactions
   session wait-id source label summary eta expires resource log inspect unit pid
   status outcome resolves-wait
-  around before answer answers`.split(/\s+/),
+  around before answer answers since role`.split(/\s+/),
 );
 const BOOL_FLAGS = new Set(
   `json pretty text acli-quiet help raw all
@@ -1296,6 +1296,7 @@ Core commands
   projects       List projects or resolve a checkout path.
   models         List models, effort levels and routing choices.
   sessions       List sessions, with paging.
+  search         Find text in recent sessions.
   new            Start a native session.
   send           Send a prompt or compact a session.
   follow         Wait for a reply or pending request.
@@ -1359,6 +1360,17 @@ List sessions, optionally filtered by project or API client. --limit is the page
 size (1–100, default 50). Follow a cursor or use --all for up to ${MAX_SESSION_PAGES} pages.
 The continuation and incomplete-catalog hints go to stderr.
   $ ya-v0 sessions --project p1 --limit 100 --all`,
+  search: ` <text> [--since <when>] [--before <when>] [--provider <id>]
+       [--project <id> | --cwd <path>] [--role user|assistant] [--limit <n>] [--raw]
+Find text in session titles and in what the user and the agents wrote, newest
+session first. The default range is the last 24 hours. --since and --before take
+an age such as 90m, 6h or 3d, or an RFC 3339 time. --limit (1–100, default 20)
+is the number of sessions. Read around a hit with the command it prints with
+--text. This session is left out. What could not be searched goes to stderr.
+--raw is for exceptional use, when YA's session catalog may have missed or
+misdated a session: it reads the providers' own files by modification time and
+matches whole records, tool calls and output included.
+  $ ya-v0 search "permission prompt" --since 3d --provider antigravity --text`,
   new: ` [options]
 Prompt via stdin/--prompt; uses saved New Session defaults.
   --project <id> | --cwd <path> (no /tmp) --worktree <path>
@@ -1628,12 +1640,13 @@ function parseTime(text) {
   return real ? Date.parse(text) : Number.NaN;
 }
 
-/** A duration from now, or an RFC 3339 time, as an RFC 3339 time. */
-export function parseWhen(value, flag, now = Date.now()) {
+/** A duration from now (before it with -1), or an RFC 3339 time, as the latter. */
+export function parseWhen(value, flag, now = Date.now(), direction = 1) {
   const text = value.trim();
   const at = /^(?:\d+(?:\.\d+)?[smhdw])+$/.test(text)
     ? [...text.matchAll(/([\d.]+)([smhdw])/g)].reduce(
-        (sum, [, count, unit]) => sum + Number(count) * DURATION_MS[unit],
+        (sum, [, count, unit]) =>
+          sum + direction * Number(count) * DURATION_MS[unit],
         now,
       )
     : parseTime(text);
@@ -1645,6 +1658,95 @@ export function parseWhen(value, flag, now = Date.now()) {
       EXIT_USAGE,
     );
   return date.toISOString();
+}
+
+const MAX_SEARCH_PAGES = 50;
+
+/** Follows pages, which can be empty, until enough sessions matched. */
+async function searchSessions(conn, serverId, { flags, positionals, emit }) {
+  const q = positionals.slice(1).join(" ").trim();
+  if (!q)
+    throw new CliError(
+      "missing_argument",
+      "Usage: ya-v0 search <text>",
+      EXIT_USAGE,
+    );
+  const limit = flags.limit
+    ? parseNumber(flags.limit, "--limit", { min: 1, max: 100 })
+    : 20;
+  const now = Date.now();
+  const query = {
+    q,
+    since: parseWhen(flags.since ?? "24h", "--since", now, -1),
+    before: flags.before
+      ? parseWhen(flags.before, "--before", now, -1)
+      : new Date(now).toISOString(),
+    provider: flags.provider,
+    role: flags.role,
+    raw: flags.raw ? "true" : undefined,
+    projectId:
+      flags.project || flags.cwd
+        ? await resolveProjectId(conn, serverId, flags)
+        : undefined,
+  };
+  let cursor = flags.cursor;
+  let found = 0;
+  let searched = 0;
+  let candidates = 0;
+  let incomplete = false;
+  const titleOnly = new Set();
+  const unread = [];
+  for (let page = 0; page < MAX_SEARCH_PAGES; page++) {
+    const data = await apiJson(conn, {
+      pathname: `${serverBase(serverId)}/session-search`,
+      query: { ...query, limit: limit - found, cursor },
+    });
+    for (const item of data.items) emit(item, formatSearchText(item));
+    found += data.items.length;
+    searched += data.coverage.searched;
+    candidates = data.coverage.candidates;
+    for (const provider of data.coverage.titleOnly) titleOnly.add(provider);
+    unread.push(...data.coverage.unread);
+    incomplete ||= data.catalog?.complete === false;
+    cursor = data.nextCursor;
+    if (!cursor || found >= limit) break;
+  }
+  const hints = [
+    `searched ${searched} of ${candidates} ${flags.raw ? "files" : "sessions"} changed since ${query.since}`,
+  ];
+  if (cursor)
+    hints.push(
+      `more to search: pass --cursor '${cursor}' --since ${query.since} --before ${query.before}`,
+    );
+  else if (searched < candidates && !flags.cursor)
+    hints.push("the rest changed during the search: search again");
+  if (titleOnly.size)
+    hints.push(`only titles searched for ${[...titleOnly].join(", ")}`);
+  if (unread.length)
+    hints.push(
+      `${unread.length} not read whole: ${unread.slice(0, 10).join(", ")}${unread.length > 10 ? ", …" : ""}`,
+    );
+  if (incomplete)
+    hints.push("catalog incomplete, so missing entries are uncertain");
+  process.stderr.write(`# ${hints.join(". ")}\n`);
+  return EXIT_SUCCESS;
+}
+
+function formatSearchText(item) {
+  const more = item.matchCount - item.matches.length;
+  return [
+    [
+      item.sessionId,
+      item.provider,
+      item.updatedAt,
+      item.title ?? item.file ?? "",
+    ].join("\t"),
+    ...item.matches.map(
+      (match) =>
+        `  ${match.field}${match.line ? `:${match.line}` : ""}\t${match.timestamp ?? "-"}\t${match.preview.replace(/\s+/g, " ")}${match.messageId ? `\n    ya-v0 read ${item.sessionId} --around ${match.messageId}` : ""}`,
+    ),
+    ...(more > 0 ? [`  and ${more} earlier`] : []),
+  ].join("\n");
 }
 
 /** The session named, or the one this launch belongs to. */
@@ -2235,6 +2337,9 @@ export async function runCli(argv, env = process.env) {
       if (hints.length) process.stderr.write(`# ${hints.join(". ")}\n`);
       return EXIT_SUCCESS;
     }
+
+    case "search":
+      return searchSessions(conn, serverId, { flags, positionals, emit });
 
     case "new": {
       const router = routerFlag(flags, "router-id", "router");

@@ -406,8 +406,8 @@ it("discovers, creates and verifies a routed worker through the private HTTP ada
     // refetched createSession when their shells cut it off (2026-12-27). Each
     // command schema includes the whole Receipt structure, about 2,500 bytes.
     // Reading around one message, with its questions, added about 1,000, and
-    // keepAlive on session waits about 250.
-    expect(Buffer.byteLength(full.body)).toBeLessThan(127_250);
+    // keepAlive on session waits about 250. Session search added about 4,000.
+    expect(Buffer.byteLength(full.body)).toBeLessThan(131_500);
     expect(Buffer.byteLength(focused.body)).toBeLessThan(9500);
     const cancel = await read(
       fixture.environment,
