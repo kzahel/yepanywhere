@@ -28,9 +28,15 @@
   max-width: 40rem;
 }
 
-.media video {
-  max-width: 100%;
-  max-height: 80vh;
+/* A grid, so the viewer's own 100% height resolves against the minimum. */
+.video {
+  display: grid;
+  height: 100%;
+  min-height: min(68dvh, 720px);
+}
+
+:global([data-file-viewer-fullscreen]) .video {
+  height: calc(100dvh - 50px);
 }
 
 .font {

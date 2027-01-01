@@ -8,10 +8,6 @@
       "count": 3,
       "reason": "The three device Back/Home/Overview keys are 48 px circles, unlike ordinary app actions; retain their distinct device-navigation target."
     },
-    "components/ImageViewer.tsx": {
-      "count": 2,
-      "reason": "Gallery previous/next controls retain their round 44 px shape and centering transform over an image. Their opaque surface and shadow now come from shared elevation."
-    },
     "components/InboxTierSection.tsx": {
       "count": 1,
       "reason": "The section help trigger inherits its tier heading color so its question mark and count identify the same attention tier."
@@ -19,6 +15,10 @@
     "components/LastSessionFile.tsx": {
       "count": 1,
       "reason": "The restore-last-viewer affordance keeps its vertical centering transform and 55% opacity until hover/focus so it remains subordinate to the active viewer."
+    },
+    "components/MediaZoomStage.tsx": {
+      "count": 2,
+      "reason": "Gallery previous/next controls retain their round 44 px shape and centering transform over an image or video. Their opaque surface and shadow now come from shared elevation."
     },
     "components/SessionHeader.tsx": {
       "count": 1,

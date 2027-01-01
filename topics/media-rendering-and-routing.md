@@ -1025,8 +1025,35 @@ See [active-content-security](active-content-security.md) — an SVG remains an
 active document by that contract even where this one calls it an image.
 
 Implemented in `lib/vectorImageSizing.ts` (classification),
-`LocalMediaModal.module.css` (inline frame), and `ImageViewer.tsx` +
-`ImageViewer.module.css` (viewer fit).
+`LocalMediaModal.module.css` (inline frame), and `MediaZoomStage.tsx` +
+`MediaZoomStage.module.css` (viewer fit).
+
+## Video viewer
+
+`VideoViewer` shows a video in the same stage as `ImageViewer`
+(`MediaZoomStage`): Fit, 100% and stepped zoom, two-finger pinch,
+Ctrl/Cmd+wheel zoom anchored under the pointer, drag to pan while zoomed,
+gallery arrows, Jump to source, and the status line. The file viewer uses it
+for project videos; a file the browser cannot decode still falls back to the
+binary card.
+
+The video has no native controls, which would scale and pan with the picture.
+A bar below the stage stays at normal size and holds play/pause, time, a seek
+slider over the buffered ranges, mute, speed (1×, 1.5×, 2×, 0.5×), full screen,
+and, where there is width and browser support, picture in picture. In a narrow
+viewer the slider takes its own row. Full screen keeps the bar, except on
+iPhone Safari, which can only show its native player full screen.
+
+- A click or tap on the video toggles playback; the end of a pan or pinch
+  does not.
+- Left and Right on the focused slider seek five seconds, or a tenth of a
+  shorter video, and never change the slide.
+- Parking the viewer pauses the video, and restoring it does not resume it.
+- A stall during playback shows **Buffering…** over the stage.
+
+While a tracked download runs, the status line of either viewer adds its bytes
+and percentage. If nothing is displayed yet, the stage shows a progress bar,
+indeterminate until the total size is known.
 
 ## Image thumbnails
 

@@ -23,7 +23,7 @@ import type { YaSourceRuntime } from "../../lib/sourceRuntimeTypes";
 import { SourceRuntimeProvider } from "../../lib/sourceRuntimeReact";
 import { FakeSourceTransport } from "../../lib/transport";
 import { ImageViewer } from "../ImageViewer";
-import imageViewerStyles from "../ImageViewer.module.css";
+import imageViewerStyles from "../MediaZoomStage.module.css";
 import {
   LocalFileModal,
   LocalMediaModal,

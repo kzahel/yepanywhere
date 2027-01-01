@@ -3,6 +3,7 @@ import { usePdfjsRendererSetting } from "../hooks/usePdfjsRendererSetting";
 import { useI18n } from "../i18n";
 import styles from "./FileViewerEmbeddedMedia.module.css";
 import { PdfjsDocumentView } from "./PdfjsDocumentView";
+import { VideoViewer } from "./VideoViewer";
 
 /**
  * Non-image file kinds the browser can present natively inside the viewer.
@@ -122,9 +123,8 @@ export function FileViewerEmbeddedMedia({
       );
     case "video":
       return (
-        <div className={styles.media}>
-          {/* biome-ignore lint/a11y/useMediaCaption: arbitrary project video has no caption track */}
-          <video controls preload="metadata" src={url} onError={fail} />
+        <div className={styles.video}>
+          <VideoViewer url={url} fileName={fileName} onError={fail} />
         </div>
       );
     case "font":

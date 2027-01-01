@@ -1,25 +1,15 @@
 .viewer {
-  display: grid;
+  display: flex;
   width: 100%;
   height: 100%;
+  min-width: 0;
   min-height: 0;
-  grid-template-rows: auto minmax(0, 1fr);
-}
-
-.viewer.hasStatus {
-  grid-template-rows: auto minmax(0, 1fr) 1.75rem;
-}
-
-.viewer.toolbarPortaled {
-  grid-template-rows: minmax(0, 1fr);
-}
-
-.viewer.hasStatus.toolbarPortaled {
-  grid-template-rows: minmax(0, 1fr) 1.75rem;
+  flex-direction: column;
 }
 
 .toolbar {
   display: flex;
+  flex: none;
   min-width: 0;
   align-items: center;
   gap: var(--space-1);
@@ -52,6 +42,7 @@
 
 .stageShell {
   position: relative;
+  flex: 1 1 0;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -127,8 +118,8 @@
 
 .position {
   display: flex;
+  flex: 0 0 1.75rem;
   min-width: 0;
-  min-height: 1.75rem;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
@@ -181,7 +172,7 @@
   max-height: none;
 }
 
-.image {
+.media {
   display: block;
   max-width: 100%;
   max-height: 100%;
@@ -190,7 +181,7 @@
   border-radius: var(--radius-sm);
 }
 
-.surface.fit .image {
+.surface.fit .media {
   max-width: calc(100cqw - 2rem);
   max-height: calc(100cqh - 2rem);
 }
@@ -198,12 +189,22 @@
 /* A raster fit is bounded by its natural size; a vector has none to be bounded
    by, so fitting one means taking the whole stage and letting object-fit keep
    the aspect ratio. */
-.surface.fit .image.vector {
+.surface.fit .media.vector {
   width: calc(100cqw - 2rem);
   height: calc(100cqh - 2rem);
 }
 
-.surface.zoom .image {
+.surface.zoom .media {
   max-width: none;
   max-height: none;
+}
+
+.footer {
+  flex: none;
+  min-width: 0;
+}
+
+/* Clear of the gallery arrows at either edge. */
+.progress {
+  max-width: calc(100% - 6rem);
 }

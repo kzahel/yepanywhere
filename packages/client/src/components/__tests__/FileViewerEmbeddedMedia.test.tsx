@@ -102,3 +102,29 @@ describe("FileViewerEmbeddedMedia PDF", () => {
     expect(destroy).toHaveBeenCalled();
   });
 });
+
+describe("FileViewerEmbeddedMedia video", () => {
+  it("plays in the shared viewer and falls back when it cannot decode", () => {
+    const { container } = render(
+      <I18nProvider>
+        <FileViewerEmbeddedMedia
+          kind="video"
+          url="/clip.mkv"
+          fileName="clip.mkv"
+          sampleText=""
+          unsupported={<p>cannot display</p>}
+        />
+      </I18nProvider>,
+    );
+    const video = container.querySelector("video");
+    expect(video?.controls).toBe(false);
+    expect(video?.autoplay).toBe(false);
+    expect(screen.getByRole("toolbar")).toBeTruthy();
+    // The file viewer's header owns the download.
+    expect(screen.queryByRole("link")).toBeNull();
+
+    if (video) fireEvent.error(video);
+    expect(container.querySelector("video")).toBeNull();
+    expect(screen.getByText("cannot display")).toBeTruthy();
+  });
+});
