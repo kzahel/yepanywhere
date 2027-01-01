@@ -21,6 +21,7 @@ import type {
   PromptCacheKeepaliveSettings,
   ProjectQueueReadinessCommand,
   SubagentMaxDepth,
+  TimedAccessSettings,
 } from "@yep-anywhere/shared";
 import type { MediaGallerySettings } from "@yep-anywhere/shared/media-gallery";
 import type { FileAccessSettings } from "../middleware/file-access.js";
@@ -197,6 +198,8 @@ export interface ServerSettings {
   newSessionDefaults?: NewSessionDefaults;
   /** Boss sessions: enablement, edited prompts and launch choices. */
   projectBoss?: ProjectBossSettings;
+  /** Time-limited host accesses opened with a one-time code. */
+  timedAccess?: TimedAccessSettings;
   /** Short model names a launch through the API may use. */
   launchModelNames?: LaunchModelNames;
   /** Defaults applied by browser clients when their local value is unset. */

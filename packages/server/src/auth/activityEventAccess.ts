@@ -57,6 +57,8 @@ export function limitedActivityEvent(
     case "browser-tab-disconnected":
     case "worker-activity-changed":
     case "safe-restart-changed":
+    // Opening host access is the superuser's, and it names their sessions.
+    case "timed-access-changed":
       return null;
 
     // Session waits are not shown to a limited user on any read.

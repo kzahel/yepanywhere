@@ -3,6 +3,36 @@ import { OPTIONAL_SERVER_CAPABILITY_BIT_ALLOCATIONS } from "./server-capability-
 import type { ServerCapabilityDefinition } from "./server-capability-definition.js";
 
 export const SETTINGS_SERVER_CAPABILITIES = {
+  timedAccess: {
+    id: CAPABILITY_ID_ALLOCATIONS.timedAccess.id,
+    name: "timed-access",
+    kind: "permanent",
+    area: "settings",
+    introducedIn: "0.16.1",
+    advertisement: { kind: "version-implied" },
+    description:
+      "Time-limited host accesses the user opens with a one-time code from the session page, and the commands waiting for them.",
+    clientFallback:
+      "Hide the Timed access settings category and the session control, and send no request.",
+    serverContract: {
+      routes: [
+        "GET /api/timed-access/status",
+        "GET /api/timed-access/settings",
+        "PUT /api/timed-access/settings",
+        "POST /api/timed-access/:id/open",
+        "POST /api/timed-access/:id/close",
+        "POST /api/timed-access/:id/decline",
+      ],
+      routeModules: ["packages/server/src/routes/timed-access.ts"],
+      requestFields: ["enabled", "accesses", "code", "hours"],
+      responseFields: ["enabled", "accesses", "snapshot"],
+      events: ["timed-access-changed"],
+    },
+    lifecycle: {
+      kind: "permanent",
+      reason: "Older servers have no route that could take the code.",
+    },
+  },
   providerSteeringModes: {
     id: CAPABILITY_ID_ALLOCATIONS.providerSteeringModes.id,
     name: "provider-steering-modes",

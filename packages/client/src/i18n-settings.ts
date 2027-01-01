@@ -175,6 +175,15 @@ export function getSettingsCategories(
       },
     },
     {
+      id: "timed-access",
+      label: t("settingsTimedAccessTitle"),
+      description: t("settingsTimedAccessDescription"),
+      requires: {
+        anyCapability: [SERVER_CAPABILITIES.timedAccess.name],
+        unsupportedMessage: t("settingsTimedAccessUnsupportedServer"),
+      },
+    },
+    {
       id: "notifications",
       label: t("settingsNotificationsTitle"),
       description: t("settingsNotificationsDescription"),

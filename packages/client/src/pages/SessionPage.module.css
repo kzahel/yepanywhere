@@ -104,6 +104,12 @@
     / minmax(0, 1fr);
 }
 
+@media (width >= 1100px) {
+  .sessionSplit.session-split[data-access-panel] {
+    padding-inline-end: 320px;
+  }
+}
+
 .messages {
   grid-area: messages;
   min-width: 0;

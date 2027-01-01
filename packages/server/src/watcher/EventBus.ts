@@ -6,7 +6,10 @@ import type {
  * Simple in-memory pub/sub event bus for file change and session status events.
  */
 
-import type { SessionClearloopBadge } from "@yep-anywhere/shared";
+import type {
+  SessionClearloopBadge,
+  TimedAccessSnapshot,
+} from "@yep-anywhere/shared";
 import type { ProviderSubagentState } from "@yep-anywhere/shared/provider-child-status";
 import type {
   AgentActivity,
@@ -364,6 +367,14 @@ interface NetworkBindingChangedEvent {
   timestamp: string;
 }
 
+/** A time-limited access opened, closed, failed, or is being waited for. */
+interface TimedAccessChangedEvent {
+  type: "timed-access-changed";
+  /** Holds no code, command or path. */
+  snapshot: TimedAccessSnapshot;
+  timestamp: string;
+}
+
 /** Event emitted when a browser tab connects to the activity stream */
 interface BrowserTabConnectedEvent {
   type: "browser-tab-connected";
@@ -430,6 +441,7 @@ export type BusEvent =
   | SessionForkedEvent
   | SessionUpdatedEvent
   | NetworkBindingChangedEvent
+  | TimedAccessChangedEvent
   | BrowserTabConnectedEvent
   | BrowserTabDisconnectedEvent
   | CacheMissBillingEvent;

@@ -24,6 +24,7 @@ import { ProjectBossBar } from "./ProjectBossBar";
 import { ProjectBossMenuItems } from "./ProjectBossMenuItems";
 import { SessionCreatorBar, SessionPeerLauncherBar } from "./SessionCreatorBar";
 import { SessionWorktreeBadge } from "./SessionWorktreeBadge";
+import { TimedAccessChip } from "./TimedAccessChip";
 import { SidebarLauncher } from "./SidebarLauncher";
 import { Badge } from "./ui/Badge";
 import { ButtonBase, IconButton } from "./ui/Button";
@@ -45,6 +46,7 @@ import type { useSessionHeaderLayout } from "../hooks/useSessionHeaderLayout";
 import type { useSessionRewindControls } from "../hooks/useSessionRewindControls";
 import type { useSessionRightPane } from "../hooks/useSessionRightPane";
 import type { useSessionTitleEditing } from "../hooks/useSessionTitleEditing";
+import type { TimedAccess } from "../hooks/useTimedAccess";
 import type { useVersion } from "../hooks/useVersion";
 import type { useNavigationLayout } from "../layouts";
 import type { SessionModelConfig } from "../lib/sessionModelConfig";
@@ -233,6 +235,7 @@ export interface SessionHeaderProps {
   titleEditMode: ReturnType<typeof useSessionTitleEditing>["titleEditMode"];
   titleRowRef: RefObject<HTMLDivElement | null>;
   titleTooltip: string;
+  timedAccess?: TimedAccess;
   versionInfo: ReturnType<typeof useVersion>["version"];
 }
 
@@ -1034,6 +1037,7 @@ export function SessionHeader(props: SessionHeaderProps) {
             )}
           </div>
         </div>
+        {props.timedAccess && <TimedAccessChip access={props.timedAccess} />}
         <SessionHeaderControls {...props} />
       </div>
       <ProjectBossBar

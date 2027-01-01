@@ -48,6 +48,7 @@ import {
   parseGatewayServices,
   parseLongContextEffortWarningSettings,
   parseSpeechVoiceBackends,
+  parseTimedAccessSettings,
   DEFAULT_LONG_CONTEXT_EFFORT_WARNING_SETTINGS,
 } from "@yep-anywhere/shared";
 import { reconcileGatewaySettings } from "./gatewayServiceSettings.js";
@@ -251,6 +252,10 @@ function normalizeLoadedSettings(
   const normalized = { ...DEFAULT_SERVER_SETTINGS, ...settings };
   if (settings.rendez !== undefined) {
     normalized.rendez = parseRendezSettings(settings.rendez);
+  }
+  if (settings.timedAccess !== undefined) {
+    const timedAccess = parseTimedAccessSettings(settings.timedAccess);
+    normalized.timedAccess = timedAccess.ok ? timedAccess.settings : undefined;
   }
   if (settings.mediaGallery !== undefined) {
     normalized.mediaGallery = normalizeMediaGallerySettings(

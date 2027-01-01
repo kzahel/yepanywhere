@@ -36,6 +36,7 @@ const NON_COLLECTION_EVENT_TYPES: ReadonlySet<BusEvent["type"]> = new Set([
   "backend-reloaded",
   "safe-restart-changed",
   "network-binding-changed",
+  "timed-access-changed",
   "browser-tab-connected",
   "browser-tab-disconnected",
   "worker-activity-changed",

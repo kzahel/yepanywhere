@@ -62,6 +62,7 @@ export const settingsCategoryEmojiIcons: Record<string, string> = {
   environment: "⚙️",
   about: "ℹ️",
   "machine-control": "🖥️",
+  "timed-access": "🔓",
   emulator: "🤖",
   development: "🛠️",
 };
@@ -309,6 +310,15 @@ export const settingsCategoryIcons: Record<string, ReactNode> = {
     </Icon>
   ),
 
+  "timed-access": (
+    <Icon>
+      {/* Open padlock */}
+      <rect x="4" y="11" width="16" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 7.5-2" />
+      <path d="M12 15v2" />
+    </Icon>
+  ),
+
   emulator: (
     <Icon>
       {/* Robot head */}
@@ -350,6 +360,7 @@ const CATEGORY_CLASSES: Record<string, string | undefined> = {
   environment: iconsStyles.iconEnvironment,
   about: iconsStyles.iconAbout,
   "machine-control": iconsStyles.iconMachineControl,
+  "timed-access": iconsStyles.iconTimedAccess,
   emulator: iconsStyles.iconEmulator,
   development: iconsStyles.iconDevelopment,
 };

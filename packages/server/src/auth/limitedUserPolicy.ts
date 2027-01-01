@@ -113,6 +113,7 @@ const DENIED_PREFIXES: readonly string[] = [
   "/api/desktop",
   "/api/onboarding",
   "/api/speech-vocabulary",
+  "/api/timed-access",
 ];
 
 /** Identity and catalog reads every principal needs to render the app. */

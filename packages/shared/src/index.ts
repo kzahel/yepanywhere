@@ -1174,6 +1174,19 @@ export {
 } from "./host-awake.js";
 
 export {
+  DEFAULT_TIMED_ACCESS_SETTINGS,
+  TIMED_ACCESS_LIMITS,
+  parseTimedAccessSettings,
+  type TimedAccessAction,
+  type TimedAccessDefinition,
+  type TimedAccessRequest,
+  type TimedAccessSettings,
+  type TimedAccessSnapshot,
+  type TimedAccessState,
+  type TimedAccessStatusSource,
+} from "./timed-access.js";
+
+export {
   BROWSER_SETTINGS_BACKUP_VERSION,
   type BrowserSettingsBackup,
   type BrowserSettingsBackupResponse,

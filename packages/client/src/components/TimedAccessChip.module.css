@@ -1,0 +1,94 @@
+.chip {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  min-height: 28px;
+  margin-inline: var(--space-2);
+  padding-inline: 10px;
+  border: 1px solid
+    color-mix(in srgb, var(--access-tone) 45%, var(--border-color));
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--access-tone) 12%, transparent);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  --access-tone: var(--text-muted);
+}
+
+.chip > svg {
+  color: var(--access-tone);
+}
+
+.chip[data-access-state="open"] {
+  --access-tone: var(--success-color);
+}
+
+.chip[data-access-state="ending"],
+.chip[data-access-state="asking"] {
+  --access-tone: var(--warning-color);
+}
+
+.chip[data-access-state="asking"] {
+  animation: timed-access-ask 1.6s ease-in-out infinite;
+}
+
+.chip:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+
+.name {
+  overflow: hidden;
+  max-width: 10rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.time {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@keyframes timed-access-ask {
+  50% {
+    background: color-mix(in srgb, var(--access-tone) 34%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chip[data-access-state="asking"] {
+    animation: none;
+  }
+}
+
+@media (width <= 700px) {
+  .name {
+    display: none;
+  }
+
+  .chip {
+    margin-inline: var(--space-1);
+  }
+
+  /* The title needs the room, and the panel beside it says the same. */
+  .chip[data-access-state="asking"] .time,
+  .chip[data-access-state="closed"] .time {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .chip {
+    position: relative;
+    min-height: 32px;
+  }
+
+  /* A finger-sized target around a pill that stays inside the header. */
+  .chip::after {
+    position: absolute;
+    inset: -7px -2px;
+    content: "";
+  }
+}

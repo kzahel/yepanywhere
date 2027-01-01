@@ -151,6 +151,11 @@ const CATEGORY_COMPONENTS: Record<string, React.ComponentType> = {
       default: m.MachineControlSettings,
     })),
   ),
+  "timed-access": lazy(() =>
+    import("./TimedAccessSettings").then((m) => ({
+      default: m.TimedAccessSettings,
+    })),
+  ),
   emulator: lazy(() =>
     import("./EmulatorSettings").then((m) => ({ default: m.EmulatorSettings })),
   ),
