@@ -142,6 +142,8 @@ export interface FileViewerProps {
    * segment's folder list. Without it the file opens in a nested viewer.
    */
   onNavigateFile?: (filePath: string) => void;
+  /** Pauses a video or audio file while the viewer is out of sight. */
+  paused?: boolean;
   /** A folder whose path-segment list opens on arrival (`folder=` in a URL). */
   initialFolder?: string;
 }
@@ -184,6 +186,7 @@ export const FileViewer = memo(function FileViewer({
   headerLeading,
   scrollMemory,
   onNavigateFile,
+  paused = false,
   initialFolder,
 }: FileViewerProps) {
   const { t } = useI18n();
@@ -227,7 +230,21 @@ export const FileViewer = memo(function FileViewer({
     basePath,
     filePath,
   );
-  const [fileData, setFileData] = useState<FileContentResponse | null>(null);
+  const [loadedFile, setLoadedFile] = useState<{
+    data: FileContentResponse;
+    projectId: string;
+    filePath: string;
+    source: FileViewerSource;
+  } | null>(null);
+  const fileData = loadedFile?.data ?? null;
+  // The last file stays loaded until its replacement arrives, and its bytes
+  // must not be fetched, or shown, under the new file's name.
+  const requestedFileData =
+    loadedFile?.projectId === projectId &&
+    loadedFile.filePath === filePath &&
+    loadedFile.source === source
+      ? loadedFile.data
+      : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, markCopied] = useCopiedFeedback();
@@ -480,7 +497,7 @@ export const FileViewer = memo(function FileViewer({
             source,
             reloadRequest,
           };
-          setFileData(data);
+          setLoadedFile({ data, projectId, filePath, source });
           if (showingSource) {
             setLoading(false);
             return;
@@ -522,7 +539,7 @@ export const FileViewer = memo(function FileViewer({
 
   const rawMedia = useFileViewerRawObjectUrl({
     source,
-    fileData,
+    fileData: requestedFileData,
     filePath,
     transport,
     setError,
@@ -636,7 +653,7 @@ export const FileViewer = memo(function FileViewer({
   );
   const media = fileViewerMediaUrls({
     source,
-    fileData,
+    fileData: requestedFileData,
     projectId,
     filePath,
     sameOriginUrls,
@@ -950,6 +967,7 @@ export const FileViewer = memo(function FileViewer({
           displayUrl={media.displayUrl}
           downloadProgress={rawMedia.downloadProgress}
           onStreamError={rawMedia.fallbackToBlob}
+          paused={paused}
           imageOpenUrl={imageOpenUrl}
           onImageContextMenu={imageActions.handleContextMenu}
           sameOriginUrls={sameOriginUrls}

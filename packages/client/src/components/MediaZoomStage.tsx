@@ -255,8 +255,9 @@ function useZoomPan({
   const stageRef = useRef<HTMLDivElement>(null);
   const pointersRef = useRef(new Map<number, Point>());
   const gestureRef = useRef<Gesture | null>(null);
-  // Outlives the pointer sequence, because its click arrives afterwards.
-  const movedRef = useRef(false);
+  // A pan or a second finger. Outlives the pointer sequence, because its click
+  // arrives afterwards.
+  const notTapRef = useRef(false);
   const [viewMode, setViewMode] = useState<MediaViewMode>("fit");
   const [scale, setScale] = useState(1);
 
@@ -385,7 +386,6 @@ function useZoomPan({
       return;
     }
     if (gesture.distance <= 0) return;
-    movedRef.current = true;
     zoomAround(
       gesture.scale * (pointerDistance(first, second) / gesture.distance),
       midpoint(first, second),
@@ -400,7 +400,7 @@ function useZoomPan({
     const dx = point.x - gesture.x;
     const dy = point.y - gesture.y;
     if (Math.abs(dx) + Math.abs(dy) > PAN_THRESHOLD_PX) {
-      movedRef.current = true;
+      notTapRef.current = true;
     }
     if (!stage || viewMode === "fit") return;
     stage.scrollLeft = gesture.scrollLeft - dx;
@@ -417,7 +417,7 @@ function useZoomPan({
         event.target !== event.currentTarget;
       if (!draggable) return;
     }
-    if (pointersRef.current.size === 0) movedRef.current = false;
+    notTapRef.current = pointersRef.current.size > 0;
     event.currentTarget.setPointerCapture(event.pointerId);
     pointersRef.current.set(event.pointerId, {
       x: event.clientX,
@@ -448,13 +448,21 @@ function useZoomPan({
     startRemainingPointerPan();
   };
 
+  // Capture can end without an up or cancel. The stage also hears a child lose
+  // the implicit capture that it takes over itself.
+  const handleLostPointerCapture = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (event.target === event.currentTarget) handlePointerCancel(event);
+  };
+
   const handlePointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!pointersRef.current.delete(event.pointerId)) return;
     startRemainingPointerPan();
     if (
       event.pointerType === "touch" &&
       pointersRef.current.size === 0 &&
-      !movedRef.current
+      !notTapRef.current
     ) {
       onTouchTap();
     }
@@ -481,8 +489,9 @@ function useZoomPan({
 
   return {
     currentScale,
-    movedRef,
+    notTapRef,
     pointerHandlers: {
+      onLostPointerCapture: handleLostPointerCapture,
       onPointerCancel: handlePointerCancel,
       onPointerDown: handlePointerDown,
       onPointerMove: handlePointerMove,
@@ -751,7 +760,7 @@ export function MediaZoomStage({
   };
   const {
     currentScale,
-    movedRef,
+    notTapRef,
     pointerHandlers,
     scale,
     showFitted,
@@ -856,7 +865,7 @@ export function MediaZoomStage({
           className={cx(styles.stage, VIEW_MODE_CLASS[viewMode])}
           {...pointerHandlers}
           onClick={(event) => {
-            if (url && !movedRef.current && clickedInside(event, surfaceRef)) {
+            if (url && !notTapRef.current && clickedInside(event, surfaceRef)) {
               onMediaClick?.();
             }
           }}

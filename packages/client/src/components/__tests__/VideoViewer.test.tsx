@@ -133,6 +133,56 @@ describe("VideoViewer playback", () => {
     expect(play).toHaveBeenCalledTimes(1);
   });
 
+  it("does not take a still two-finger touch for a tap", () => {
+    render(viewer());
+    const video = loadClip();
+    pointer(video, "pointerdown", { clientX: 100, pointerId: 1 });
+    pointer(video, "pointerdown", { clientX: 200, pointerId: 2 });
+    pointer(video, "pointerup", { clientX: 200, pointerId: 2 });
+    pointer(video, "pointerup", { clientX: 100, pointerId: 1 });
+    fireEvent.click(video);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it("forgets a pointer whose capture is lost", () => {
+    render(viewer());
+    const video = loadClip();
+    const captured = vi.mocked(Element.prototype.setPointerCapture);
+    pointer(video, "pointerdown", { clientX: 100, pointerId: 1 });
+    // A child losing its implicit capture to the stage ends nothing.
+    pointer(video, "lostpointercapture", { pointerId: 1 });
+    pointer(video, "pointerdown", { clientX: 200, pointerId: 2 });
+    const stage = captured.mock.contexts[0] as Element;
+    pointer(stage, "lostpointercapture", { pointerId: 1 });
+    pointer(stage, "lostpointercapture", { pointerId: 2 });
+
+    // With a stale pointer left, this finger would count as a second one.
+    pointer(video, "pointerdown", { clientX: 100, pointerId: 3 });
+    pointer(video, "pointerup", { clientX: 100, pointerId: 3 });
+    fireEvent.click(video);
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an outgoing video paused whatever tries to play it", () => {
+    const { rerender } = render(viewer({ autoPlay: true }));
+    const video = loadClip();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    play.mockClear();
+    rerender(viewer({ autoPlay: true, outgoing: true }));
+    expect(video.paused).toBe(true);
+    expect(video.autoplay).toBe(false);
+    for (const name of ["Play", "Mute"])
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name }).disabled,
+      ).toBe(true);
+    expect(screen.getByRole<HTMLInputElement>("slider").disabled).toBe(true);
+    fireEvent.click(video);
+    expect(play).not.toHaveBeenCalled();
+    // A media key starts the element itself.
+    act(() => void video.play());
+    expect(video.paused).toBe(true);
+  });
+
   it("pauses when its viewer is parked and does not resume", () => {
     const { rerender } = render(viewer({ autoPlay: true }));
     const video = loadClip();

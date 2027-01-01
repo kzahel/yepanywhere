@@ -843,6 +843,7 @@ export function FileViewerModal({
       parentViewerId={managedViewerId}
       scrollMemory={scrollMemory}
       onNavigateFile={onNavigateFile}
+      paused={minimized}
     />
   );
   const viewer = quoteReply ? (

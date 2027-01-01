@@ -7,7 +7,7 @@ import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, Request } from "@playwright/test";
 import {
   configureRemoteAccess,
   disableRelay,
@@ -142,6 +142,152 @@ function countReceivedBytes(page: Page): () => number {
   return () => received;
 }
 
+/**
+ * Passes this page's relayed file bytes until `hold` of them have arrived, then
+ * keeps back every later message, in order, until the test lets it through.
+ */
+async function holdRelayedBody(page: Page) {
+  // Body chunks are far larger than any other message this page receives.
+  const isChunk = (message: string | Buffer) => message.length > 64 * 1024;
+  const held: (() => void)[] = [];
+  let remaining = Number.POSITIVE_INFINITY;
+  let heldChunks = 0;
+  await page.routeWebSocket(/.*/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      const chunk = isChunk(message);
+      const pass = () => {
+        if (chunk) remaining -= message.length;
+        socket.send(message);
+      };
+      if (remaining > 0 && held.length === 0) return pass();
+      heldChunks += chunk ? 1 : 0;
+      held.push(() => {
+        heldChunks -= chunk ? 1 : 0;
+        pass();
+      });
+    });
+  });
+  const pass = (count: number) => {
+    for (const release of held.splice(0, count)) release();
+  };
+  return {
+    hold: (bytes: number) => {
+      remaining = bytes;
+    },
+    isHolding: () => heldChunks > 0,
+    passOne: () => pass(1),
+    release: () => {
+      remaining = Number.POSITIVE_INFINITY;
+      pass(held.length);
+    },
+  };
+}
+
+interface MediaRange {
+  start: number;
+  length: number;
+  status: number;
+}
+
+/** The player's requests to the service worker, as the browser sees them. */
+function watchMediaRequests(page: Page) {
+  const ranges: MediaRange[] = [];
+  const open = new Set<Request>();
+  const isMedia = (request: Request) => request.url().includes("/__ya-media/");
+  page.on("request", (request) => {
+    if (isMedia(request)) open.add(request);
+  });
+  page.on("requestfinished", (request) => open.delete(request));
+  page.on("requestfailed", (request) => open.delete(request));
+  page.on("response", (response) => {
+    if (!isMedia(response.request())) return;
+    const [, start, end] =
+      /^bytes (\d+)-(\d+)\//.exec(response.headers()["content-range"] ?? "") ??
+      [];
+    ranges.push({
+      start: Number(start),
+      length: Number(end) - Number(start) + 1,
+      status: response.status(),
+    });
+  });
+  return {
+    expectBoundedRanges: () => {
+      expect(ranges.length).toBeGreaterThan(0);
+      for (const { length, status } of ranges) {
+        expect(status).toBe(206);
+        expect(length).toBeGreaterThan(0);
+        expect(length).toBeLessThanOrEqual(MAX_RANGE_BYTES);
+      }
+    },
+    openCount: () => open.size,
+    ranges,
+  };
+}
+
+/**
+ * Records the ranges whose cancellation reaches the page, which relays them.
+ * Call before the page loads; `cancelledRanges` reads the record.
+ */
+async function recordCancelledRanges(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const cancelled: string[] = [];
+    Object.assign(window, { cancelledRanges: cancelled });
+    const ranges = new WeakMap<MessagePort, string>();
+    const onmessage = Object.getOwnPropertyDescriptor(
+      MessagePort.prototype,
+      "onmessage",
+    );
+    Object.defineProperty(MessagePort.prototype, "onmessage", {
+      ...onmessage,
+      set(this: MessagePort, handler: (event: MessageEvent) => void) {
+        onmessage?.set?.call(this, (event: MessageEvent) => {
+          const [requestPort] = event.ports;
+          const range = ranges.get(this);
+          if (event.data?.type === "request" && requestPort)
+            ranges.set(requestPort, event.data.range);
+          else if (event.data?.type === "cancel" && range)
+            cancelled.push(range);
+          handler.call(this, event);
+        });
+      },
+    });
+  });
+}
+
+function cancelledRanges(page: Page): Promise<string[]> {
+  return page.evaluate(
+    () => (window as unknown as { cancelledRanges: string[] }).cancelledRanges,
+  );
+}
+
+/** Opens the clip over the relay and waits until it plays from a stream. */
+async function openStreamedClip(page: Page): Promise<Locator> {
+  const clip = page.getByRole("link", { name: "clip.webm" });
+  await expect(clip).toBeVisible({ timeout: 20_000 });
+  await expect
+    .poll(() =>
+      page.evaluate(() => navigator.serviceWorker?.controller != null),
+    )
+    .toBe(true);
+  await clip.click();
+  const video = viewer(page).locator("video");
+  await expect(video).toHaveAttribute("src", /\/__ya-media\//);
+  await expect.poll(() => currentTime(video)).toBeGreaterThan(0);
+  return video;
+}
+
+async function expectSettledSeek(video: Locator): Promise<void> {
+  await expect
+    .poll(() =>
+      video.evaluate(
+        (element: HTMLVideoElement) =>
+          !element.seeking && element.readyState >= 2,
+      ),
+    )
+    .toBe(true);
+}
+
 function viewer(page: Page): Locator {
   return page.getByRole("dialog");
 }
@@ -203,35 +349,13 @@ test.describe("transcript video over the relay", () => {
   }) => {
     test.setTimeout(60_000);
     const receivedBytes = countReceivedBytes(page);
-    const ranges: { start: number; length: number; status: number }[] = [];
-    page.on("response", (response) => {
-      if (!response.url().includes("/__ya-media/")) return;
-      const [, start, end] =
-        /^bytes (\d+)-(\d+)\//.exec(
-          response.headers()["content-range"] ?? "",
-        ) ?? [];
-      ranges.push({
-        start: Number(start),
-        length: Number(end) - Number(start) + 1,
-        status: response.status(),
-      });
-    });
+    const media = watchMediaRequests(page);
+    await recordCancelledRanges(page);
     const session = await seedMediaSession(baseURL, "video-relay-stream");
     try {
       await openOverRelay(page, remotePreviewURL, relayWsURL, session.path);
-      const clip = page.getByRole("link", { name: "clip.webm" });
-      await expect(clip).toBeVisible({ timeout: 20_000 });
-      await expect
-        .poll(() =>
-          page.evaluate(() => navigator.serviceWorker?.controller != null),
-        )
-        .toBe(true);
-
       const bytesBefore = receivedBytes();
-      await clip.click();
-      const video = viewer(page).locator("video");
-      await expect(video).toHaveAttribute("src", /\/__ya-media\//);
-      await expect.poll(() => currentTime(video)).toBeGreaterThan(0);
+      const video = await openStreamedClip(page);
       expect(
         await video.evaluate((element: HTMLVideoElement) => [
           element.videoWidth,
@@ -248,30 +372,23 @@ test.describe("transcript video over the relay", () => {
       await viewer(page).getByRole("button", { name: "Pause" }).click();
       const seekTarget = VIDEO_SECONDS - 2;
       await seekTo(page, seekTarget);
-      await expect
-        .poll(() =>
-          video.evaluate(
-            (element: HTMLVideoElement) =>
-              !element.seeking && element.readyState >= 2,
-          ),
-        )
-        .toBe(true);
+      await expectSettledSeek(video);
       expect(await currentTime(video)).toBeCloseTo(seekTarget, 0);
-      expect(ranges.some(({ start }) => start > VIDEO.length * 0.8)).toBe(true);
-      expect(ranges.every(({ status }) => status === 206)).toBe(true);
-      expect(
-        ranges.every(({ length }) => length > 0 && length <= MAX_RANGE_BYTES),
-      ).toBe(true);
+      expect(media.ranges.some(({ start }) => start > VIDEO.length * 0.8)).toBe(
+        true,
+      );
+      media.expectBoundedRanges();
       expect(receivedBytes() - bytesBefore).toBeLessThan(VIDEO.length * 0.6);
       await recordUiCapture(page, "video-viewer-desktop");
 
       // Aborting a request stops its relayed transfer.
       const streamUrl = (await video.getAttribute("src")) ?? "";
+      const abortedRange = "bytes=15728640-";
       const bytesBeforeAbort = receivedBytes();
-      const outcome = await page.evaluate(async (url) => {
+      const abortClip = async ([url, range]: readonly [string, string]) => {
         const abort = new AbortController();
         const response = await fetch(url, {
-          headers: { Range: "bytes=15728640-" },
+          headers: { Range: range },
           signal: abort.signal,
         });
         const reader = response.body?.getReader();
@@ -286,10 +403,24 @@ test.describe("transcript video over the relay", () => {
         );
         abort.abort();
         return drained;
-      }, streamUrl);
-      expect(outcome).toBe("aborted");
-      // Nothing waits for bytes that stop coming, so allow them time to arrive.
-      await page.waitForTimeout(300);
+      };
+      expect(
+        await page.evaluate(abortClip, [streamUrl, abortedRange] as const),
+      ).toBe("aborted");
+      await expect.poll(() => cancelledRanges(page)).toContain(abortedRange);
+      // The page sent that cancel to the server before it relays this, so what
+      // the server had already sent of the aborted range is here by then.
+      expect(
+        await page.evaluate(
+          async (url) =>
+            (
+              await (
+                await fetch(url, { headers: { Range: "bytes=0-0" } })
+              ).arrayBuffer()
+            ).byteLength,
+          streamUrl,
+        ),
+      ).toBe(1);
       expect(receivedBytes() - bytesBeforeAbort).toBeLessThan(
         MAX_RANGE_BYTES * 0.75,
       );
@@ -327,6 +458,56 @@ test.describe("transcript video over the relay", () => {
     }
   });
 
+  test("keeps one stream through a rapid scrub and lands where it ends", async ({
+    page,
+    baseURL,
+    remotePreviewURL,
+    relayWsURL,
+  }) => {
+    test.setTimeout(60_000);
+    const media = watchMediaRequests(page);
+    const session = await seedMediaSession(baseURL, "video-relay-scrub");
+    try {
+      await openOverRelay(page, remotePreviewURL, relayWsURL, session.path);
+      const video = await openStreamedClip(page);
+      const streamUrl = await video.getAttribute("src");
+      const slider = viewer(page).getByRole("slider", { name: "Seek" });
+      const track = await slider.boundingBox();
+      if (!track) throw new Error("The seek slider has no box to drag");
+      const at = (fraction: number) =>
+        [track.x + track.width * fraction, track.y + track.height / 2] as const;
+      const seeks = await video.evaluateHandle((element) => {
+        const counted = { count: 0 };
+        element.addEventListener("seeking", () => {
+          counted.count += 1;
+        });
+        return counted;
+      });
+      await page.mouse.move(...at(0.05));
+      await page.mouse.down();
+      for (const fraction of [0.95, 0.2, 0.8, 0.4, 0.7])
+        await page.mouse.move(...at(fraction), { steps: 12 });
+      await page.mouse.up();
+      expect(
+        await seeks.evaluate(({ count }: { count: number }) => count),
+      ).toBeGreaterThan(5);
+
+      // The clip plays on from wherever the last of those seeks put it.
+      await expectSettledSeek(video);
+      const landed = await currentTime(video);
+      expect(landed).toBeGreaterThan(VIDEO_SECONDS * 0.65);
+      expect(landed).toBeLessThan(VIDEO_SECONDS * 0.85);
+      await expect.poll(() => currentTime(video)).toBeGreaterThan(landed);
+      // Abandoned ranges ended, and none of them cost the viewer its stream.
+      await expect.poll(media.openCount).toBeLessThanOrEqual(1);
+      media.expectBoundedRanges();
+      await expect(video).toHaveAttribute("src", streamUrl ?? "");
+      await expect(viewer(page).getByRole("alert")).toHaveCount(0);
+    } finally {
+      await session.remove();
+    }
+  });
+
   test.describe("without a service worker", () => {
     test.use({ serviceWorkers: "block", viewport: PHONE });
 
@@ -338,53 +519,39 @@ test.describe("transcript video over the relay", () => {
     }) => {
       test.setTimeout(60_000);
       const session = await seedMediaSession(baseURL, "video-relay-blob");
+      const body = await holdRelayedBody(page);
       try {
         await openOverRelay(page, remotePreviewURL, relayWsURL, session.path);
         const clip = page.getByRole("link", { name: "clip.webm" });
         await expect(clip).toBeVisible({ timeout: 20_000 });
-        // The bar is on screen only briefly, so record every state it takes.
-        await page.evaluate(() => {
-          const seen: { text: string; value: number; overflow: number }[] = [];
-          Object.assign(window, { seenProgress: seen });
-          new MutationObserver(() => {
-            const bar = document.querySelector('[role="progressbar"]');
-            const value = Number(bar?.getAttribute("aria-valuenow") ?? 0);
-            if (!bar || seen.at(-1)?.value === value) return;
-            seen.push({
-              text: bar.getAttribute("aria-valuetext") ?? "",
-              value,
-              overflow:
-                document.documentElement.scrollWidth - window.innerWidth,
-            });
-          }).observe(document.body, {
-            attributes: true,
-            childList: true,
-            subtree: true,
-          });
-        });
+        body.hold(VIDEO.length * 0.4);
         await clip.click();
+        const bar = viewer(page).getByRole("progressbar");
+        await expect.poll(body.isHolding, { timeout: 30_000 }).toBe(true);
+        // Updates are throttled, so the last bytes before the hold may not
+        // show. Each later message arrives alone and reports the exact count.
+        await expect
+          .poll(async () => {
+            body.passOne();
+            return Number(await bar.getAttribute("aria-valuenow"));
+          })
+          .toBeGreaterThanOrEqual(40);
+        expect(Number(await bar.getAttribute("aria-valuenow"))).toBeLessThan(
+          60,
+        );
+        await expect(bar).toHaveAttribute(
+          "aria-valuetext",
+          /^\d+\.\d \/ \d+\.\d MB \(4\d%\)$/,
+        );
+        await expect(viewer(page).locator("video")).toHaveCount(0);
+        await expectNoHorizontalOverflow(page);
+
+        body.release();
         const video = viewer(page).locator("video");
         await expect(video).toHaveAttribute("src", /^blob:/, {
           timeout: 30_000,
         });
         await expect.poll(() => currentTime(video)).toBeGreaterThan(0);
-
-        const progress = await page.evaluate(
-          () =>
-            (
-              window as unknown as {
-                seenProgress: {
-                  text: string;
-                  value: number;
-                  overflow: number;
-                }[];
-              }
-            ).seenProgress,
-        );
-        expect(
-          progress.filter(({ value }) => value > 0 && value < 100).length,
-        ).toBeGreaterThan(1);
-        expect(progress.every(({ overflow }) => overflow === 0)).toBe(true);
         await expectNoHorizontalOverflow(page);
       } finally {
         await session.remove();
@@ -441,6 +608,10 @@ test.describe("transcript video on a phone", () => {
         });
       await touch("touchStart", 40);
       await touch("touchMove", 60);
+      await touch("touchMove", 80);
+      // Fingers that lift while moving start a fling, and Chromium spends the
+      // next tap on stopping it. Rest them for longer than its velocity window.
+      await page.waitForTimeout(100);
       await touch("touchMove", 80);
       await touch("touchEnd");
       await expect

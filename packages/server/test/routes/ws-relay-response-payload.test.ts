@@ -39,12 +39,13 @@ it("refuses a declared overflow unread, by who is asking", async () => {
   const overflows = async (
     bytes: number,
     ...[encoding, audience]: [
-      Parameters<typeof readRelayResponseBody>[1],
       Parameters<typeof readRelayResponseBody>[2],
+      Parameters<typeof readRelayResponseBody>[3],
     ]
   ) =>
     (
       await readRelayResponseBody(
+        "GET",
         declaring(bytes),
         encoding,
         audience,

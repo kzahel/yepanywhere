@@ -41,6 +41,7 @@ export class NativeSourceTransport implements SourceTransport, Connection {
   readonly mode = "secure" as const;
   readonly capabilities: {
     sameOriginUrls: boolean;
+    streamedBodies?: boolean;
     packagedArtifactViewerVersion?: 1;
     scopedPreviewFiles?: boolean;
     openHtmlPreview?: SourceTransport["capabilities"]["openHtmlPreview"];
@@ -99,6 +100,7 @@ export class NativeSourceTransport implements SourceTransport, Connection {
     this.bridge = new NativeTransportBridge(channel);
     this.responseBodies = new NativeResponseBodies(this.bridge);
     this.ready = this.bridge.ready.then((descriptor) => {
+      if (descriptor.responseStreams) this.capabilities.streamedBodies = true;
       if (descriptor.packagedArtifactViewerVersion === 1)
         this.capabilities.packagedArtifactViewerVersion = 1;
       if (descriptor.isolatedHtmlPreview) {
@@ -521,11 +523,15 @@ export class NativeSourceTransport implements SourceTransport, Connection {
   fetchStream(path: string, init?: RequestInit): Promise<Response> {
     return this.fetchResponse(path, init);
   }
-  async fetchBlob(path: string): Promise<Blob> {
+  async fetchBlob(path: string, signal?: AbortSignal): Promise<Blob> {
     await this.ready;
+    signal?.throwIfAborted();
     if (this.bridge.descriptor?.responseStreams)
-      return (await this.fetchStream(path)).blob();
-    return this.protocol.fetchBlob(path);
+      return (await this.fetchStream(path, { signal })).blob();
+    const blob = await this.protocol.fetchBlob(path);
+    // Shells without response streams cannot stop the transfer itself.
+    signal?.throwIfAborted();
+    return blob;
   }
   subscribeSession(
     id: string,

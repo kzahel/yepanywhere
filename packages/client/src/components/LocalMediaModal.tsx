@@ -46,6 +46,7 @@ import {
 } from "../lib/clipboard";
 import { downloadBlob, writeClipboardImageLater } from "../lib/imageActions";
 import { ArtifactPreview } from "./ArtifactPreview";
+import { AudioPlayer } from "./AudioPlayer";
 import { SourceEditAction } from "./SourceEditor";
 import { ViewerFindField } from "./ViewerFindField";
 import {
@@ -377,6 +378,15 @@ export function LocalMediaModal(props: LocalMediaModalProps) {
     if (mountedRef.current) onCloseRef.current();
   }, []);
 
+  // The session host keeps a viewer whose transcript row goes away. The
+  // slideshow is not a row: once replaced, nothing could open it again.
+  const slideshow = transcriptGallery !== undefined;
+  useEffect(() => {
+    if (!managed) clearSessionViewer(managedViewerId);
+    else if (slideshow) return () => clearSessionViewer(managedViewerId);
+    return undefined;
+  }, [managed, managedViewerId, slideshow]);
+
   // Inline navigation callbacks must not re-register the managed viewer.
   const navigationRef = useRef(imageNavigation);
   navigationRef.current = imageNavigation;
@@ -490,6 +500,7 @@ function LocalMediaModalView({
     error,
     fallbackToBlob,
     loading,
+    outgoing,
     reportPlaybackError,
   } = useMediaSlideLoader(
     transport,
@@ -628,6 +639,7 @@ function LocalMediaModalView({
               imageNavigationInputRef.current = input;
             }}
             onPlaybackError={handlePlaybackError}
+            outgoing={outgoing}
             paused={minimized}
             placeholderUrl={placeholderUrl}
             requested={{
@@ -647,12 +659,11 @@ function LocalMediaModalView({
             )}
             {error && <Banner tone="error">{error}</Banner>}
             {displayedMedia?.mediaType === "audio" ? (
-              // biome-ignore lint/a11y/useMediaCaption: user-generated local files, no captions available
-              <audio
-                controls
+              <AudioPlayer
                 autoPlay
-                src={displayedMedia.url}
                 onError={handlePlaybackError}
+                paused={minimized}
+                url={displayedMedia.url}
               />
             ) : null}
           </div>

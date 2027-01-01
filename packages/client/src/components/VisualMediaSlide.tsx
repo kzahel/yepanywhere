@@ -25,6 +25,7 @@ export function VisualMediaSlide({
   onDownloadVideo,
   onImageContextMenu,
   onPlaybackError,
+  outgoing,
   paused,
   placeholderUrl,
   requested,
@@ -40,6 +41,8 @@ export function VisualMediaSlide({
   onDownloadVideo: () => void;
   onImageContextMenu: (event: MouseEvent<Element>) => void;
   onPlaybackError: () => void;
+  /** Another slide was asked for, and `displayed` only fills the stage. */
+  outgoing: boolean;
   paused: boolean;
   placeholderUrl?: string;
   requested: { fileName: string; loading: boolean; video: boolean };
@@ -89,8 +92,9 @@ export function VisualMediaSlide({
           loadingFileName={loadingFileName}
           onDownload={onDownloadVideo}
           onError={onPlaybackError}
-          // A replaced video must not keep talking while the next slide loads.
-          paused={paused || requested.loading}
+          // A replaced video stays silent even if the next slide fails.
+          outgoing={outgoing}
+          paused={paused}
           url={displayed?.url}
         />
       ) : (

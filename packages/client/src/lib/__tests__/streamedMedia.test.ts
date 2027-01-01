@@ -121,3 +121,84 @@ describe("registerStreamedMedia fallback", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe("registerStreamedMedia requests", () => {
+  const ready = Promise.resolve({ scope: "https://example.test/" });
+
+  it("stops waiting for the worker as soon as its owner gives up", async () => {
+    const post = mockServiceWorker(ready);
+    const sent = new Promise<MessagePort>((resolve) => {
+      post.mockImplementationOnce((_message, [port]: [MessagePort]) =>
+        resolve(port),
+      );
+    });
+    const abort = new AbortController();
+    const result = registerStreamedMedia(
+      "/file",
+      "a.mp4",
+      streamingTransport(),
+      { signal: abort.signal },
+    );
+    const workerPort = await sent;
+    abort.abort();
+    await expect(result).resolves.toBeNull();
+    expect(post.mock.calls.at(-1)?.[0].type).toBe("streamed-media-unregister");
+    workerPort.close();
+
+    await expect(
+      registerStreamedMedia("/file", "a.mp4", streamingTransport(), {
+        signal: abort.signal,
+      }),
+    ).resolves.toBeNull();
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses a whole file in answer to a range without reading it", async () => {
+    const post = mockServiceWorker(ready);
+    let workerPort!: MessagePort;
+    post.mockImplementationOnce((_message, [port]: [MessagePort]) => {
+      workerPort = port;
+      port.start();
+      port.postMessage({ type: "registered" });
+    });
+    const pull = vi.fn();
+    const cancel = vi.fn();
+    const transport = streamingTransport();
+    transport.fetchStream.mockImplementation(
+      async () =>
+        new Response(
+          new ReadableStream({ pull, cancel }, { highWaterMark: 0 }),
+          { headers: { "content-length": "5000000" } },
+        ),
+    );
+    const handle = await registerStreamedMedia("/file", "a.mp4", transport);
+    const request = (range: string | null) => {
+      const { port1, port2 } = new MessageChannel();
+      const reply = new Promise<{ type: string; status?: number }>(
+        (resolve) => {
+          port1.onmessage = ({ data }) => {
+            resolve(data);
+            port1.close();
+          };
+        },
+      );
+      workerPort.postMessage(
+        { type: "request", requestId: 1, method: "GET", range },
+        [port2],
+      );
+      return reply;
+    };
+
+    expect(await request("bytes=0-")).toMatchObject({ type: "error" });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(pull).not.toHaveBeenCalled();
+    expect(transport.fetchStream.mock.calls[0]?.[1].signal.aborted).toBe(true);
+    // Without a range, the whole file is what was asked for.
+    expect(await request(null)).toMatchObject({
+      type: "response",
+      status: 200,
+    });
+    handle?.release();
+    workerPort.close();
+  });
+});

@@ -226,6 +226,52 @@ describe("FilePathLink", () => {
     expect(source.loadFile).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["video", "clip.mp4", "video/mp4"],
+    ["audio", "take.mp3", "audio/mpeg"],
+  ])(
+    "pauses a project %s file while parked and leaves it paused",
+    async (kind, filePath, mimeType) => {
+      const play = vi
+        .spyOn(HTMLMediaElement.prototype, "play")
+        .mockResolvedValue();
+      const pause = vi
+        .spyOn(HTMLMediaElement.prototype, "pause")
+        .mockImplementation(() => {});
+      const source: FileViewerSource = {
+        loadFile: async () => ({
+          metadata: { isText: false, mimeType, path: filePath, size: 7 },
+          rawUrl: `/api/projects/project-id/files/raw?path=${filePath}`,
+        }),
+      };
+      render(
+        <SessionViewerHarness>
+          <FileViewerModal
+            projectId="project-id"
+            filePath={filePath}
+            source={source}
+            onClose={() => {}}
+          />
+        </SessionViewerHarness>,
+      );
+      await waitFor(() =>
+        expect(screen.getByRole("dialog").querySelector(kind)).toBeTruthy(),
+      );
+      const player = screen.getByRole("dialog").querySelector(kind);
+      expect(pause).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: `Park ${filePath}` }));
+      expect(pause.mock.contexts).toEqual([player]);
+      fireEvent.click(
+        screen.getByRole("button", { name: `Restore ${filePath}` }),
+      );
+      expect(screen.getByRole("dialog").querySelector(kind)).toBe(player);
+      expect(play).not.toHaveBeenCalled();
+      fireEvent.click(
+        screen.getByRole("button", { name: `Close ${filePath}` }),
+      );
+    },
+  );
+
   it("keeps a session viewer through source-link replacement", () => {
     vi.stubGlobal(
       "fetch",

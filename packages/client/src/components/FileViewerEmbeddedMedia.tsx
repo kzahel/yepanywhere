@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { usePdfjsRendererSetting } from "../hooks/usePdfjsRendererSetting";
 import { useI18n } from "../i18n";
+import { AudioPlayer } from "./AudioPlayer";
 import styles from "./FileViewerEmbeddedMedia.module.css";
 import { PdfjsDocumentView } from "./PdfjsDocumentView";
 import { VideoViewer } from "./VideoViewer";
@@ -55,6 +56,8 @@ interface FileViewerEmbeddedMediaProps {
    * because a failed stream says nothing about whether the file can play.
    */
   onStreamError?: () => void;
+  /** Turning this on pauses a player; turning it off does not resume it. */
+  paused?: boolean;
   /**
    * Whether the YA server's origin is addressable, which the opt-in pdf.js
    * renderer needs to load its modules.
@@ -69,6 +72,7 @@ export function FileViewerEmbeddedMedia({
   sampleText,
   unsupported,
   onStreamError,
+  paused = false,
   pdfjsAvailable = false,
 }: FileViewerEmbeddedMediaProps) {
   const { t } = useI18n();
@@ -124,14 +128,18 @@ export function FileViewerEmbeddedMedia({
     case "audio":
       return (
         <div className={styles.media}>
-          {/* biome-ignore lint/a11y/useMediaCaption: arbitrary project audio has no caption track */}
-          <audio controls preload="metadata" src={url} onError={failPlayer} />
+          <AudioPlayer url={url} paused={paused} onError={failPlayer} />
         </div>
       );
     case "video":
       return (
         <div className={styles.video}>
-          <VideoViewer url={url} fileName={fileName} onError={failPlayer} />
+          <VideoViewer
+            url={url}
+            fileName={fileName}
+            paused={paused}
+            onError={failPlayer}
+          />
         </div>
       );
     case "font":

@@ -11,12 +11,20 @@ import type {
   ToolCallItem,
   UserPromptItem,
 } from "@yep-anywhere/shared/transcript/items";
+import {
+  type ComponentProps,
+  type ComponentType,
+  Fragment,
+  type ReactNode,
+} from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TextBlock } from "../../components/blocks/TextBlock";
 import { ToolResultMediaRows } from "../../components/blocks/ToolResultMediaRows";
+import { SessionViewerProvider } from "../../components/SessionManagedViewer";
 import { TranscriptPathMediaRef } from "../../components/TranscriptPathMediaRef";
 import { I18nProvider } from "../../i18n";
 import { asClientSummarySourceKey } from "../../lib/clientSummaryStore";
+import { getSessionViewerSnapshot } from "../../lib/sessionViewerController";
 import { SourceRuntimeProvider } from "../../lib/sourceRuntimeReact";
 import type { YaSourceRuntime } from "../../lib/sourceRuntimeTypes";
 import { transcriptMarkdownMediaId } from "../../lib/transcriptMarkdownMedia";
@@ -77,7 +85,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("steps through transcript videos without fetching them ahead", async () => {
+function renderTranscript(
+  scrollToRenderId?: ComponentProps<
+    typeof SessionMediaGalleryProvider
+  >["scrollToRenderId"],
+  SessionViewerBoundary: ComponentType<{ children: ReactNode }> = Fragment,
+) {
   const fetchBlob = vi.fn(
     async (path: string) =>
       new Blob(["media"], {
@@ -91,6 +104,53 @@ it("steps through transcript videos without fetching them ahead", async () => {
     summary: {} as YaSourceRuntime["summary"],
     sessionDetails: {} as YaSourceRuntime["sessionDetails"],
   };
+  render(
+    <I18nProvider>
+      <SourceRuntimeProvider runtime={runtime}>
+        <SessionViewerBoundary>
+          <SessionMetadataProvider
+            projectId="p"
+            projectPath="/repo"
+            sessionId="s"
+          >
+            <SessionMediaGalleryProvider
+              items={[prompt, answer, tool]}
+              scrollToRenderId={scrollToRenderId}
+            >
+              <div data-message-list>
+                <div data-render-id="prompt">
+                  <TranscriptPathMediaRef
+                    path="/repo/bug.mp4"
+                    label="bug"
+                    mediaType="video"
+                    galleryId={transcriptMarkdownMediaId("prompt", 0, "video")}
+                  />
+                </div>
+                <div data-render-id="answer">
+                  <TextBlock
+                    text=""
+                    renderItemId="answer"
+                    augmentHtml={answer.augmentHtml}
+                  />
+                </div>
+                <div data-render-id="tool">
+                  <ToolResultMediaRows
+                    displayName="Recorded"
+                    media={[stored]}
+                    status="complete"
+                  />
+                </div>
+              </div>
+            </SessionMediaGalleryProvider>
+          </SessionMetadataProvider>
+        </SessionViewerBoundary>
+      </SourceRuntimeProvider>
+    </I18nProvider>,
+  );
+  return fetchBlob;
+}
+
+it("steps through transcript videos without fetching them ahead", async () => {
   const scrollToRenderId = vi.fn(
     (
       _id: string,
@@ -101,47 +161,7 @@ it("steps through transcript videos without fetching them ahead", async () => {
       onResolved?: (found: boolean) => void,
     ) => onResolved?.(true),
   );
-  render(
-    <I18nProvider>
-      <SourceRuntimeProvider runtime={runtime}>
-        <SessionMetadataProvider
-          projectId="p"
-          projectPath="/repo"
-          sessionId="s"
-        >
-          <SessionMediaGalleryProvider
-            items={[prompt, answer, tool]}
-            scrollToRenderId={scrollToRenderId}
-          >
-            <div data-message-list>
-              <div data-render-id="prompt">
-                <TranscriptPathMediaRef
-                  path="/repo/bug.mp4"
-                  label="bug"
-                  mediaType="video"
-                  galleryId={transcriptMarkdownMediaId("prompt", 0, "video")}
-                />
-              </div>
-              <div data-render-id="answer">
-                <TextBlock
-                  text=""
-                  renderItemId="answer"
-                  augmentHtml={answer.augmentHtml}
-                />
-              </div>
-              <div data-render-id="tool">
-                <ToolResultMediaRows
-                  displayName="Recorded"
-                  media={[stored]}
-                  status="complete"
-                />
-              </div>
-            </div>
-          </SessionMediaGalleryProvider>
-        </SessionMetadataProvider>
-      </SourceRuntimeProvider>
-    </I18nProvider>,
-  );
+  const fetchBlob = renderTranscript(scrollToRenderId);
   for (const [name, title, position] of [
     ["bug", "bug.mp4", 1],
     ["capture.mp4", "capture.mp4", 4],
@@ -183,4 +203,22 @@ it("steps through transcript videos without fetching them ahead", async () => {
   await waitFor(() => expect(document.activeElement).toBe(walkthrough));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(scrollToRenderId.mock.calls[0]?.[0]).toBe("answer");
+});
+
+it("drops a parked slideshow when media without a path replaces it", async () => {
+  renderTranscript(undefined, ({ children }) => (
+    <SessionViewerProvider sessionId="s">{children}</SessionViewerProvider>
+  ));
+  fireEvent.click(screen.getByRole("link", { name: "Walkthrough" }));
+  await screen.findByLabelText("walk.mp4", { selector: "video" });
+  fireEvent.click(screen.getByRole("button", { name: "Minimize" }));
+  expect(getSessionViewerSnapshot()).toMatchObject({
+    filePath: "/repo/walk.mp4",
+    minimized: true,
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "capture.mp4" }));
+  await screen.findByLabelText("capture.mp4", { selector: "video" });
+  expect(getSessionViewerSnapshot()).toBeNull();
+  expect(screen.queryByLabelText("walk.mp4", { selector: "video" })).toBeNull();
 });

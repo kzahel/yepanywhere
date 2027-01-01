@@ -106,9 +106,14 @@ function declaredResponseExceedsLimit(
   return Number(contentLength) > maxBytes;
 }
 
-/** The response headers a relayed response carries to the client, if any. */
+/**
+ * The response headers a relayed response carries to the client, if any. Only
+ * a HEAD keeps its `Content-Length`: there it is the answer, while a relayed
+ * body already has its own length.
+ */
 export function relayedResponseHeaders(
   response: Response,
+  method: string,
 ): Record<string, string> | undefined {
   const headers: Record<string, string> = {};
   for (const [key, value] of response.headers.entries()) {
@@ -116,6 +121,7 @@ export function relayedResponseHeaders(
     if (
       normalizedKey.startsWith("x-") ||
       normalizedKey === "content-type" ||
+      (normalizedKey === "content-length" && method === "HEAD") ||
       normalizedKey === "content-range" ||
       normalizedKey === "accept-ranges" ||
       normalizedKey === "etag" ||
@@ -184,13 +190,21 @@ const OVERFLOW_BODIES: Record<RelayResponseAudience, object> = {
 
 type RelayResponseBody = Awaited<ReturnType<typeof readResponseBody>>;
 
-/** Reads the body up to its limit; a declared overflow is never read. */
+/**
+ * Reads the body up to its limit; a declared overflow is never read. A HEAD
+ * describes a body it does not send, so its declared length has no limit.
+ */
 export async function readRelayResponseBody(
+  method: string,
   response: Response,
   encoding: RelayBodyEncoding,
   audience: RelayResponseAudience,
   signal: AbortSignal | undefined,
 ): Promise<RelayResponseBody> {
+  if (method === "HEAD") {
+    void response.body?.cancel().catch(() => undefined);
+    return { bytes: new Uint8Array(), overflow: false, observedBytes: 0 };
+  }
   let maxBytes: number | undefined;
   if (audience !== "file") maxBytes = LEGACY_PUBLIC_SHARE_RELAY_MAX_BYTES;
   else if (encoding === "base64") maxBytes = RELAY_BINARY_RESPONSE_MAX_BYTES;
@@ -246,7 +260,7 @@ export function sendRelayResponse(
   send: SendFn,
   frameMode: RequestResponseFrameMode,
 ): void {
-  const headers = relayedResponseHeaders(response);
+  const headers = relayedResponseHeaders(response, request.method);
   if (overflow) {
     getLogger().warn(
       `[WS Relay] ${audience === "file" ? "File" : "Public share"} response capped: method=${request.method}, kind=${audience}, status=${response.status}, bytes=${observedBytes}`,

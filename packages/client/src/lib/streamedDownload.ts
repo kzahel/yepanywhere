@@ -8,6 +8,8 @@ import { generateUUID } from "./uuid";
 const STREAMED_DOWNLOAD_PATH = "__ya-download";
 /** Messages to the worker keep it alive while the browser is still saving. */
 const KEEPALIVE_INTERVAL_MS = 10_000;
+/** How long the worker may take to confirm that it took a download. */
+const REGISTRATION_TIMEOUT_MS = 5_000;
 
 /** Whether a service worker controls this page and can serve a download. */
 export function canStreamDownloadToDisk(): boolean {
@@ -39,8 +41,9 @@ function transferable(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
  * streamed body moves at the pace of the disk.
  *
  * Resolves once the body has been handed over or the user cancelled the
- * download; rejects when the body cannot be read. A browser that never
- * requests the worker's URL gets the body as a `Blob` download instead.
+ * download; rejects when the body cannot be read. When the worker does not take
+ * the download, or the browser never requests its URL, nothing has been read
+ * yet, so the body is saved as a `Blob` download instead.
  */
 export async function saveStreamedDownload(
   response: Response,
@@ -61,26 +64,68 @@ export async function saveStreamedDownload(
     response.headers.get("content-type") ?? "application/octet-stream";
 
   return new Promise<void>((resolve, reject) => {
-    const keepalive = setInterval(() => {
-      worker.postMessage({ type: "streamed-download-keepalive", id });
-    }, KEEPALIVE_INTERVAL_MS);
     let settled = false;
-    const finish = (error?: Error, cancelBody = false) => {
+    let registered = false;
+    let keepalive: ReturnType<typeof setInterval> | undefined;
+    let registration: ReturnType<typeof setTimeout> | undefined;
+
+    /** The one way out: every outcome releases the worker and the timers. */
+    const finish = (
+      outcome:
+        | { type: "saved" }
+        | { type: "cancelled" }
+        | { type: "failed"; error: Error }
+        | { type: "unclaimed" },
+    ) => {
       if (settled) return;
       settled = true;
       clearInterval(keepalive);
+      clearTimeout(registration);
       port.close();
-      // The worker's response owns the transfer now; leave the frame until
-      // the browser has had time to hand it to the download manager.
-      setTimeout(() => frame.remove(), KEEPALIVE_INTERVAL_MS);
-      if (cancelBody) void reader.cancel().catch(() => undefined);
-      if (error) reject(error);
-      else resolve();
+      if (outcome.type === "saved" || outcome.type === "cancelled") {
+        // The worker's response owns the transfer now; leave the frame until
+        // the browser has had time to hand it to the download manager.
+        setTimeout(() => frame.remove(), KEEPALIVE_INTERVAL_MS);
+      } else {
+        frame.remove();
+      }
+      switch (outcome.type) {
+        case "saved":
+          resolve();
+          return;
+        case "cancelled":
+          void reader.cancel().catch(() => undefined);
+          resolve();
+          return;
+        case "failed":
+          void reader.cancel().catch(() => undefined);
+          reject(outcome.error);
+          return;
+        case "unclaimed":
+          collectBody(reader, contentType).then((blob) => {
+            downloadBlob(blob, fileName);
+            resolve();
+          }, reject);
+      }
+    };
+    const post = (message: object, transfer: Transferable[] = []) => {
+      try {
+        worker.postMessage(message, transfer);
+      } catch (error) {
+        finish(
+          registered
+            ? { type: "failed", error: toError(error) }
+            : { type: "unclaimed" },
+        );
+      }
     };
 
     port.onmessage = (event: MessageEvent<WorkerMessage>) => {
+      if (settled) return;
       switch (event.data?.type) {
         case "registered":
+          registered = true;
+          clearTimeout(registration);
           // A frame navigation reaches the worker's fetch handler; a
           // download-attribute link does not in every browser.
           frame.src = new URL(
@@ -95,40 +140,37 @@ export async function saveStreamedDownload(
               if (settled) return;
               if (done) {
                 port.postMessage({ type: "done" });
-                finish();
+                finish({ type: "saved" });
                 return;
               }
               const bytes = transferable(value);
               port.postMessage({ type: "chunk", bytes }, [bytes.buffer]);
             },
-            (error: unknown) => {
-              const failure =
-                error instanceof Error ? error : new Error(String(error));
-              port.postMessage({ type: "error", message: failure.message });
-              finish(failure);
+            (reason: unknown) => {
+              const error = toError(reason);
+              port.postMessage({ type: "error", message: error.message });
+              finish({ type: "failed", error });
             },
           );
           return;
         case "cancel":
-          finish(undefined, true);
+          finish({ type: "cancelled" });
           return;
         case "expired":
-          // The browser never asked the worker for the URL, so nothing has
-          // been read yet: save the body the way a page without a worker does.
-          if (settled) return;
-          settled = true;
-          clearInterval(keepalive);
-          port.close();
-          frame.remove();
-          collectBody(reader, contentType).then((blob) => {
-            downloadBlob(blob, fileName);
-            resolve();
-          }, reject);
+          finish({ type: "unclaimed" });
           return;
       }
     };
 
-    worker.postMessage(
+    keepalive = setInterval(
+      () => post({ type: "streamed-download-keepalive", id }),
+      KEEPALIVE_INTERVAL_MS,
+    );
+    registration = setTimeout(
+      () => finish({ type: "unclaimed" }),
+      REGISTRATION_TIMEOUT_MS,
+    );
+    post(
       {
         type: "streamed-download",
         id,
@@ -139,6 +181,10 @@ export async function saveStreamedDownload(
       [channel.port2],
     );
   });
+}
+
+function toError(reason: unknown): Error {
+  return reason instanceof Error ? reason : new Error(String(reason));
 }
 
 async function collectBody(

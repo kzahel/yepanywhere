@@ -101,6 +101,11 @@ export interface SourceTransportCapabilities {
   /** Can deliver and cancel a response before its producer reaches EOF. */
   readonly streamedResponses?: boolean;
   /**
+   * `fetchStream` delivers a finite body as it arrives and can cancel it, on a
+   * source that does not support everything `streamedResponses` promises.
+   */
+  readonly streamedBodies?: boolean;
+  /**
    * True when same-origin URLs, such as image or file URLs under `/api`, reach
    * this source. Media consumers branch on this, never on transport kind.
    */

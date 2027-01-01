@@ -13,6 +13,7 @@ import { I18nProvider } from "../../i18n";
 import { asClientSummarySourceKey } from "../../lib/clientSummaryStore";
 import {
   clearCurrentSessionViewer,
+  getSessionViewerSnapshot,
   useSessionViewerController,
 } from "../../lib/sessionViewerController";
 import { SourceRuntimeProvider } from "../../lib/sourceRuntimeReact";
@@ -303,10 +304,12 @@ describe("LocalMediaModal video", () => {
     expect(video.currentTime).toBe(5);
     expect(screen.getByText("2 of 3")).toBeTruthy();
 
-    // The outgoing video stays, paused, above the incoming bytes.
+    // The outgoing video stays, paused, above the incoming bytes, but its
+    // stream ends.
     fireEvent.keyDown(video, { key: "ArrowRight" });
     expect(screen.getByLabelText("two.mp4", { selector: "video" })).toBe(video);
     expect(pause).toHaveBeenCalled();
+    expect(release).toHaveBeenCalledTimes(1);
     await act(async () => png.send(2 * MIB));
     expect(
       await screen.findByText(
@@ -317,7 +320,6 @@ describe("LocalMediaModal video", () => {
     // Its late failure is not the incoming slide's.
     fireEvent.error(video);
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(release).not.toHaveBeenCalled();
     await act(async () => png.close());
     await screen.findByRole("img", { name: "three.png" });
     expect(release).toHaveBeenCalledTimes(1);
@@ -326,6 +328,123 @@ describe("LocalMediaModal video", () => {
     await findVideo("two.mp4");
     expect(registerStreamedMedia).toHaveBeenCalledTimes(2);
     expect(fetchStream).toHaveBeenCalledTimes(2);
+  });
+
+  it("streams a slide again after a quick step away and back", async () => {
+    const released: string[] = [];
+    let pending: (() => void) | undefined;
+    let streams = 0;
+    vi.mocked(registerStreamedMedia).mockImplementation(
+      async (_path, fileName, _transport, options) => {
+        const url = `https://app.test/__ya-media/${++streams}/${fileName}`;
+        if (fileName === "two.mp4") {
+          await new Promise<void>((resolve) => {
+            pending = resolve;
+            options?.signal?.addEventListener("abort", () => resolve());
+          });
+          if (options?.signal?.aborted) return null;
+        }
+        return { url, release: () => released.push(url) };
+      },
+    );
+    renderModal(
+      <Slideshow slides={["/tmp/one.mp4", "/tmp/two.mp4"]} />,
+      relayTransport(vi.fn<FetchStream>()),
+    );
+    const first = (await findVideo("one.mp4")).getAttribute("src");
+    const arrow = (key: string) => fireEvent.keyDown(document.body, { key });
+
+    arrow("ArrowRight");
+    await waitFor(() => expect(pending).toBeDefined());
+    expect(released).toEqual([first]);
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Play" }).disabled,
+    ).toBe(true);
+    arrow("ArrowLeft");
+    // The video on screen is the requested one, but nothing serves it.
+    expect(screen.getByText("1 of 2 · Loading one.mp4…")).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        screen
+          .getByLabelText("one.mp4", { selector: "video" })
+          .getAttribute("src"),
+      ).toBe("https://app.test/__ya-media/3/one.mp4"),
+    );
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Play" }).disabled,
+    ).toBe(false);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(released).toEqual([first]);
+  });
+
+  it("registers again when the page returns from the back/forward cache", async () => {
+    renderModal(
+      <LocalMediaModal
+        path="/tmp/clip.mp4"
+        mediaType="video"
+        onClose={() => {}}
+      />,
+      relayTransport(vi.fn<FetchStream>()),
+    );
+    await findVideo("clip.mp4");
+    await act(async () => {
+      fireEvent(
+        window,
+        Object.assign(new Event("pageshow"), { persisted: true }),
+      );
+    });
+    expect((await findVideo("clip.mp4")).getAttribute("src")).toBe(
+      "https://app.test/__ya-media/2/clip.mp4",
+    );
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves no live video behind a slide that fails to load", async () => {
+    const fetchStream = vi.fn<FetchStream>(async () => {
+      throw new Error("Relay closed");
+    });
+    renderModal(
+      <Slideshow slides={["/tmp/one.mp4", "/tmp/two.png"]} />,
+      relayTransport(fetchStream),
+    );
+    const video = await findVideo("one.mp4");
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Relay closed",
+    );
+    expect(release).toHaveBeenCalledTimes(1);
+    play.mockClear();
+    fireEvent.click(video);
+    expect(play).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Play" }).disabled,
+    ).toBe(true);
+
+    fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+    await waitFor(() => expect(registerStreamedMedia).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  it("drops its parked viewer when its media has no path to register", async () => {
+    const ui = (filePath: string | null) => (
+      <I18nProvider>
+        <SessionViewerProvider sessionId="session-1">
+          <LocalMediaModal
+            path="/tmp/clip.mp4"
+            filePath={filePath}
+            mediaType="video"
+            onClose={() => {}}
+          />
+        </SessionViewerProvider>
+      </I18nProvider>
+    );
+    const view = render(ui("/tmp/clip.mp4"));
+    await findVideo("clip.mp4");
+    fireEvent.click(screen.getByRole("button", { name: "Minimize" }));
+    expect(getSessionViewerSnapshot()?.minimized).toBe(true);
+    view.rerender(ui(null));
+    expect(getSessionViewerSnapshot()).toBeNull();
+    expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
   it("falls back for streamed audio with the same progress", async () => {

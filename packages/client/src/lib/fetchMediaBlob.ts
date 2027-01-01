@@ -15,9 +15,10 @@ export async function fetchMediaBlob(
   options?: { onProgress?: (progress: MediaDownloadProgress) => void },
 ): Promise<Blob> {
   const onProgress = options?.onProgress;
+  const { streamedBodies, streamedResponses } = transport.capabilities;
   if (
     (signal || onProgress) &&
-    transport.capabilities.streamedResponses &&
+    (streamedResponses || streamedBodies) &&
     transport.fetchStream
   ) {
     const response = await fetchStreamedMediaResponse(apiPath, transport, {

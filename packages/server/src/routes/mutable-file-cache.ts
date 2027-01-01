@@ -168,12 +168,12 @@ type ByteRangeSelection =
 function selectByteRange(
   requestHeaders: Headers,
   size: number,
-  metadata: MutableFileCacheMetadata,
+  lastModified: string | undefined,
 ): ByteRangeSelection {
   const header = requestHeaders.get("Range");
   if (header === null) return { kind: "whole" };
   const ifRange = requestHeaders.get("If-Range");
-  if (ifRange !== null && ifRange.trim() !== metadata.lastModified) {
+  if (ifRange !== null && ifRange.trim() !== lastModified) {
     return { kind: "whole" };
   }
   const match = /^\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*$/i.exec(header);
@@ -193,11 +193,44 @@ function selectByteRange(
 }
 
 /**
+ * Answer a GET for `size` bytes: `206` for one satisfiable byte range (so
+ * media elements can seek without fetching everything), `416` for an
+ * unsatisfiable one, otherwise all of them. `headers` describes the whole
+ * representation, including `Content-Length`. `openBody` receives the
+ * inclusive range to send and runs only when there is a body.
+ */
+export function createByteRangeResponse(
+  requestHeaders: Headers,
+  size: number,
+  headers: Headers,
+  openBody: (start: number, end: number) => BodyInit,
+  lastModified?: string,
+): Response {
+  const responseHeaders = new Headers(headers);
+  responseHeaders.set("Accept-Ranges", "bytes");
+  const selection = selectByteRange(requestHeaders, size, lastModified);
+  if (selection.kind === "unsatisfiable") {
+    responseHeaders.set("Content-Range", `bytes */${size}`);
+    responseHeaders.set("Content-Length", "0");
+    return new Response(null, { headers: responseHeaders, status: 416 });
+  }
+  if (selection.kind === "whole") {
+    return new Response(openBody(0, size - 1), { headers: responseHeaders });
+  }
+  const { start, end } = selection;
+  responseHeaders.set("Content-Range", `bytes ${start}-${end}/${size}`);
+  responseHeaders.set("Content-Length", String(end - start + 1));
+  return new Response(openBody(start, end), {
+    headers: responseHeaders,
+    status: 206,
+  });
+}
+
+/**
  * Answer a GET from an open file snapshot, taking ownership of its handle:
- * `304` when the client's copy is current, `206` for one satisfiable byte
- * range (so media elements can seek without fetching the whole file), `416`
- * for an unsatisfiable one, otherwise the whole file. `headers` carries the
- * full-file representation headers, including `Content-Length`.
+ * `304` when the client's copy is current, otherwise the whole file or the
+ * {@link createByteRangeResponse | range} the request names. `headers` carries
+ * the full-file representation headers, including `Content-Length`.
  */
 export async function createMutableFileResponse(
   requestHeaders: Headers,
@@ -210,39 +243,17 @@ export async function createMutableFileResponse(
     if (isMutableFileNotModified(requestHeaders, metadata)) {
       return createNotModifiedResponse(headers);
     }
-    const size = snapshot.stats.size;
-    const responseHeaders = new Headers(headers);
-    responseHeaders.set("Accept-Ranges", "bytes");
-    const selection = selectByteRange(requestHeaders, size, metadata);
-    if (selection.kind === "unsatisfiable") {
-      responseHeaders.set("Content-Range", `bytes */${size}`);
-      responseHeaders.set("Content-Length", "0");
-      return new Response(null, { headers: responseHeaders, status: 416 });
-    }
-    const range =
-      selection.kind === "range"
-        ? { start: selection.start, end: selection.end }
-        : { start: 0 };
-    if (selection.kind === "range") {
-      responseHeaders.set(
-        "Content-Range",
-        `bytes ${selection.start}-${selection.end}/${size}`,
-      );
-      responseHeaders.set(
-        "Content-Length",
-        String(selection.end - selection.start + 1),
-      );
-    }
-    const stream = openedFileStream(
-      handle,
-      range.start,
-      selection.kind === "range" ? selection.end : size - 1,
+    const { handle: opened, stats } = snapshot;
+    return createByteRangeResponse(
+      requestHeaders,
+      stats.size,
+      headers,
+      (start, end) => {
+        handle = undefined;
+        return openedFileStream(opened, start, end);
+      },
+      metadata.lastModified,
     );
-    handle = undefined;
-    return new Response(stream, {
-      headers: responseHeaders,
-      status: selection.kind === "range" ? 206 : 200,
-    });
   } finally {
     await handle?.close();
   }

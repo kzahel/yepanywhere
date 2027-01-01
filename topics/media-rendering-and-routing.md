@@ -176,29 +176,44 @@ Consumers:
   `__ya-download/<id>/<name>` URL that the page opens in a hidden frame,
   pulling each piece from the page only as the browser writes the last, so the
   file goes to disk without a page `Blob`. A page that no service worker
-  controls, or a browser that does not request the worker's URL within 60 s,
-  falls back to collecting a `Blob`.
+  controls, a worker that does not confirm the download within 5 s, or a
+  browser that does not request the worker's URL within 60 s, falls back to
+  collecting a `Blob`. Nothing has been read by then, so the same response
+  supplies it. A failure after the worker confirms cancels the transfer and
+  fails the download.
 - **Video and audio viewers** (`LocalMediaModal`, the file viewer) play from a
   `__ya-media/<id>/<name>` URL (`lib/streamedMedia.ts`, `public/sw.js`). The
   worker passes each `Range` request of the player to the page, which relays
   it as its own stream and answers inline with the server's `206`, so playback
   starts, and a seek lands, without the bytes in between.
-  - A range is cut to 2 MiB. Players ask for open-ended ranges, and the short
-    `206` makes them return for more only as they need it.
+  - A range with an explicit start (`bytes=N-` or `bytes=N-M`) is cut to
+    2 MiB. Players ask for open-ended ranges, and the short `206` makes them
+    return for more only as they need it. Any other form, such as the suffix
+    range `bytes=-N`, passes through at the length the player asked for.
+  - A successful answer to a ranged `GET` that is not `206` means the server
+    ignored the range. The page cancels that body unread and fails the
+    request, because every further range would send the whole file again. The
+    player's error then starts the `Blob` fallback below.
   - Each request is a separate stream. When the player drops one, as it does
     while scrubbing, the page cancels that relayed stream and no other.
-  - One registration belongs to one open viewer. Closing the viewer, changing
-    slide, or leaving the page releases it and cancels its streams; its URL
-    then answers `404`. The worker also drops a registration that the page has
-    not renewed for 90 s.
+  - One registration belongs to one open viewer. Closing the viewer, choosing
+    another slide, or leaving the page releases it and cancels its streams;
+    its URL then answers `404`. A page that returns from the back/forward
+    cache registers its open viewer again, and playback starts over. The
+    worker also drops a registration that the page has not renewed for 90 s.
   - The viewer loads the whole file into a `Blob` instead when no service
     worker controls the page, when the worker does not confirm the
     registration within 2 s, when the transport does not declare
-    `streamedResponses` (native apps, plaintext connections), or when the player reports an error on the
-    streamed URL. Only an error on that `Blob` is reported as unplayable.
+    `streamedResponses` (native apps, plaintext connections), or when the
+    player reports an error on the streamed URL. Only an error on that `Blob`
+    is reported as unplayable.
+  - This path is verified in Chromium only. WebKit, including Safari and
+    installed iOS PWAs, has not been run against it.
 - **`fetchBlob`** (images, PDFs, inline previews, and the fallback above) reads
   the same stream into its `Blob`, which removes the base64 copy and the size
-  limit. The page holds the whole file while it is shown. Viewers pass
+  limit. The page holds the whole file while it is shown. Native apps whose
+  shell streams response bodies declare `streamedBodies`: their viewers still
+  load a `Blob`, but report its bytes and cancel it on close. Viewers pass
   `onProgress` and show received bytes, total and percentage
   (`lib/mediaDownloadProgress.ts`, `MediaDownloadProgress`). Inline video and
   audio previews still wait for the whole file with a plain loading label.
@@ -214,6 +229,8 @@ request deadline (`API_REQUEST_DEADLINE_MS`):
 - A file or binary-media body larger than 64 MiB is refused with `413` before
   the server reads it (`RELAY_BINARY_RESPONSE_MAX_BYTES` in
   `routes/ws-relay-handlers.ts`), which also bounds what the server buffers.
+- A `HEAD` has no body to limit. It is answered at any file size, and is the
+  one relayed response that keeps its `Content-Length`.
 - A smaller body whose encoded message still exceeds the limit fails with the
   same `413`. Base64 makes that roughly 48 MiB for incompressible bytes;
   encrypted connections that negotiate compression can carry larger
@@ -248,7 +265,10 @@ URL-backed `<video>` or `<audio>` seeks without downloading the whole file.
 Multiple ranges, malformed ranges, and an `If-Range` other than the current
 `Last-Modified` date receive the whole file; the weak stat `ETag` never
 satisfies `If-Range`. `createMutableFileResponse`
-(`routes/mutable-file-cache.ts`) owns this for all three.
+(`routes/mutable-file-cache.ts`) owns this for all three. Session media
+handles (`/api/projects/:id/sessions/:sid/media/:mediaId`) select ranges the
+same way, for preserved files and for bytes held in memory, and keep their own
+`Cache-Control`.
 
 Rendered `/api/local-file` Markdown documents are `private, no-store` rather
 than stat-validated because their HTML also depends on the running renderer,
@@ -775,12 +795,17 @@ videos in live content blocks, which the transcript catalog does not list.
 
 Images and videos share the modal, its `MediaZoomStage` controls and its
 parking. [`VideoViewer`](#video-viewer) supplies the playback bar. Parking the
-viewer, or stepping to another slide, pauses the video.
+viewer, or stepping to another slide, pauses the video. Until the next slide
+is ready, an outgoing video stays as a still picture: its stream has ended and
+its playback controls are disabled. Stepping back to it loads it again.
+
+Media without a file path cannot be parked, so opening it replaces a parked
+slideshow and removes its composer controller.
 
 The previous and next controls wrap at the ends of the list, and arrow keys
 advance from the requested position, including while a slide is still loading.
-Arrow keys pressed in a menu or a form control, such as the seek slider, do not
-change the slide. The bottom status shows that
+Arrow keys pressed in a menu, a radio group such as Fit/100%, or a form
+control such as the seek slider do not change the slide. The bottom status shows that
 position and the incoming filename while the outgoing image remains visible.
 Image actions still apply to the displayed image. A failed slide leaves the
 previous image and its actions available, identifies the failed filename,
@@ -1076,17 +1101,18 @@ and, where there is width and browser support, picture in picture. In a narrow
 viewer the slider takes its own row. Full screen keeps the bar, except on
 iPhone Safari, which can only show its native player full screen.
 
-- A click or tap on the video toggles playback; the end of a pan or pinch
-  does not.
+- A click or tap on the video toggles playback. The end of a pan does not,
+  and neither does any touch that used two fingers, even if they never moved.
 - Left and Right on the focused slider seek five seconds, or a tenth of a
   shorter video, and never change the slide.
 - Parking the viewer pauses the video, and restoring it does not resume it.
+  The same holds for the audio player in the modal and the file viewer.
 - A stall during playback shows **Buffering…** over the stage.
 - On a phone the toolbar wraps within its own header row, so no control leaves
   the screen.
 
-`e2e/video-viewer.spec.ts` (client package) checks streaming, seeking, the
-`Blob` fallback, pinch zoom and stepping in Chromium.
+`e2e/video-viewer.spec.ts` (client package) checks streaming, seeking, rapid
+scrubbing, the `Blob` fallback, pinch zoom and stepping in Chromium.
 
 While a tracked download runs, the status line of either viewer adds its bytes
 and percentage. If nothing is displayed yet, the stage shows a progress bar,

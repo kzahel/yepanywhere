@@ -1,7 +1,5 @@
-import { createReadStream } from "node:fs";
 import { isUrlProjectId } from "@yep-anywhere/shared";
 import { Hono } from "hono";
-import { stream } from "hono/streaming";
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
 import type { MediaThumbnailService } from "../media/MediaThumbnailService.js";
 import {
@@ -12,6 +10,13 @@ import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import { findSessionToolResultMedia } from "../media/session-tool-result-media.js";
 import type { SessionLaunchFolderSource } from "../supervisor/session-launch-folder.js";
+import {
+  createByteRangeResponse,
+  createMutableFileCacheMetadata,
+  createMutableFileResponse,
+  type MutableFileSnapshot,
+  openMutableFileSnapshot,
+} from "./mutable-file-cache.js";
 
 interface ToolResultMediaRoutesDeps {
   scanner: ProjectScanner;
@@ -58,29 +63,56 @@ export function createToolResultMediaRoutes(
       );
       if (thumbnail) return thumbnail;
 
-      c.header("Content-Type", media.mimeType);
-      c.header("Content-Length", media.byteLength.toString());
-      c.header(
-        "Cache-Control",
-        media.persistent
+      const headers = new Headers({
+        "Content-Type": media.mimeType,
+        "Content-Length": media.byteLength.toString(),
+        "Cache-Control": media.persistent
           ? "private, max-age=31536000, immutable"
           : "private, no-store",
-      );
-      c.header("X-Content-Type-Options", "nosniff");
-
-      return stream(c, async (body) => {
-        if (media.bytes) {
-          await body.write(media.bytes);
-          return;
-        }
-        if (media.path) {
-          for await (const chunk of createReadStream(media.path)) {
-            await body.write(chunk);
-          }
-        }
+        "X-Content-Type-Options": "nosniff",
       });
+      const { bytes } = media;
+      if (bytes) {
+        return createByteRangeResponse(
+          c.req.raw.headers,
+          bytes.byteLength,
+          headers,
+          (start, end) =>
+            bytes.subarray(start, end + 1) as Uint8Array<ArrayBuffer>,
+        );
+      }
+      const snapshot = media.path
+        ? await openStoredMedia(media.path)
+        : undefined;
+      if (!snapshot) return c.json({ error: "Media not found" }, 404);
+      headers.set("Content-Length", snapshot.stats.size.toString());
+      // Hono answers HEAD by dropping a GET's body, which would leave the
+      // opened file to garbage collection.
+      if (c.req.method === "HEAD") {
+        await snapshot.handle.close();
+        headers.set("Accept-Ranges", "bytes");
+        return new Response(null, { headers });
+      }
+      return createMutableFileResponse(
+        c.req.raw.headers,
+        snapshot,
+        createMutableFileCacheMetadata(snapshot.stats),
+        headers,
+      );
     },
   );
 
   return routes;
+}
+
+/** The stored file, or null when retention removed it after the lookup. */
+async function openStoredMedia(
+  path: string,
+): Promise<MutableFileSnapshot | null> {
+  try {
+    return await openMutableFileSnapshot(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
 }

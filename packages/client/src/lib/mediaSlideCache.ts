@@ -103,13 +103,22 @@ export class MediaSlideCache {
     }
   }
 
-  /** Drops a displayed stream that failed, so the next load gets a `Blob`. */
-  abandonStream(key: string): boolean {
+  /**
+   * Ends the displayed slide's stream, if it has one, so that its next load
+   * registers a new one. Returns whether its URL stopped answering.
+   */
+  releaseStream(): boolean {
     const slide = this.displayed;
-    if (slide?.key !== key || !slide.releaseStream) return false;
-    this.blobOnly.add(key);
+    if (!slide?.releaseStream) return false;
     this.displayed = undefined;
     releaseSlide(slide);
+    return true;
+  }
+
+  /** Drops a displayed stream that failed, so the next load gets a `Blob`. */
+  abandonStream(key: string): boolean {
+    if (this.displayed?.key !== key || !this.releaseStream()) return false;
+    this.blobOnly.add(key);
     return true;
   }
 
@@ -189,6 +198,7 @@ export class MediaSlideCache {
       streamApiPath,
       getPathBasename(path),
       this.transport,
+      { signal },
     );
     if (signal.aborted) {
       handle?.release();

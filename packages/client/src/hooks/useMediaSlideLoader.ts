@@ -13,6 +13,7 @@ import {
   type MediaSlideRequest,
 } from "../lib/mediaSlideCache";
 import type { SourceTransport } from "../lib/transport";
+import { usePageRestored } from "./usePageRestored";
 
 export interface DisplayedSlide extends MediaSlide {
   path: string;
@@ -36,6 +37,8 @@ export function useMediaSlideLoader(
   const [displayed, setDisplayed] = useState<{
     cache: MediaSlideCache;
     slide: DisplayedSlide;
+    /** Its stream ended; the slide only fills the stage until the next one. */
+    retired?: boolean;
   } | null>(null);
   const [failure, setFailure] = useState<{
     cache: MediaSlideCache;
@@ -47,21 +50,24 @@ export function useMediaSlideLoader(
     key: string;
     progress: MediaDownloadProgress;
   } | null>(null);
-  const [blobRetries, setBlobRetries] = useState(0);
+  const [reloads, setReloads] = useState(0);
   const { key } = request;
   const displayedMedia = displayed?.cache === cache ? displayed.slide : null;
   const error =
     failure?.cache === cache && failure.key === key ? failure.message : null;
-  const ready = displayedMedia?.key === key;
+  const ready = displayedMedia?.key === key && !displayed?.retired;
   const loading = !ready && error === null;
 
   useLayoutEffect(() => () => cache.clear(), [cache]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a retry loads the same slide again
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a reload fetches the same slide again
   useLayoutEffect(() => {
     const target = requestRef.current;
     let obsolete = false;
     cache.abortExcept(new Set([key]));
+    // An outgoing video keeps its last frame, but not its transfer.
+    if (!cache.has(key) && cache.releaseStream())
+      setDisplayed((current) => current && { ...current, retired: true });
     setFailure(null);
     setTransfer(null);
 
@@ -113,11 +119,13 @@ export function useMediaSlideLoader(
     return () => {
       obsolete = true;
     };
-  }, [cache, filePath, key, blobRetries]);
+  }, [cache, filePath, key, reloads]);
 
   useEffect(() => {
     if (!ready) return;
-    cache.abortExcept(new Set(prefetchRequests.map((target) => target.key)));
+    cache.abortExcept(
+      new Set([key, ...prefetchRequests.map((target) => target.key)]),
+    );
     for (const target of prefetchRequests) {
       // Players load on demand: one video can outweigh the whole cache.
       if (target.mediaType !== "image") continue;
@@ -134,8 +142,13 @@ export function useMediaSlideLoader(
   const fallbackToBlob = useCallback(() => {
     if (!ready || !cache.abandonStream(key)) return;
     setDisplayed(null);
-    setBlobRetries((count) => count + 1);
+    setReloads((count) => count + 1);
   }, [cache, key, ready]);
+  usePageRestored(() => {
+    if (!ready || !cache.releaseStream()) return;
+    setDisplayed(null);
+    setReloads((count) => count + 1);
+  });
   const reportPlaybackError = useCallback(
     (message: string) => {
       if (ready) setFailure({ cache, key, message });
@@ -153,6 +166,8 @@ export function useMediaSlideLoader(
     error,
     fallbackToBlob,
     loading,
+    /** `displayedMedia` is the slide before the requested one. */
+    outgoing: displayedMedia !== null && !ready,
     reportPlaybackError,
   };
 }

@@ -49,6 +49,8 @@ interface FileViewerContentProps {
   downloadProgress: DownloadProgress | null;
   /** Set while a player streams: loads the whole file instead. */
   onStreamError?: () => void;
+  /** Set while the viewer is parked: a player must not go on unseen. */
+  paused: boolean;
   imageOpenUrl: string | null | undefined;
   onImageContextMenu: ComponentProps<typeof FileViewerImage>["onContextMenu"];
   sameOriginUrls: boolean;
@@ -279,6 +281,7 @@ function LoadedFile(props: LoadedFileProps) {
         sampleText={t("fileViewerFontSample" as never)}
         unsupported={binaryCard}
         onStreamError={props.onStreamError}
+        paused={props.paused}
         pdfjsAvailable={props.sameOriginUrls}
       />
     ) : (

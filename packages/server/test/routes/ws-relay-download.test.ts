@@ -1,5 +1,5 @@
 import type { HttpBindings } from "@hono/node-server";
-import type { RelayResponse } from "@yep-anywhere/shared";
+import type { RelayRequest, RelayResponse } from "@yep-anywhere/shared";
 import {
   BinaryFormat,
   TRANSPORT_REASSEMBLY_MAX_BYTES,
@@ -19,7 +19,7 @@ const attachment = {
   "Content-Disposition": "attachment",
 };
 
-async function relayResponse(response: Response, query = "") {
+async function relayResponse(response: Response, query = "", method = "GET") {
   const app = new Hono<{ Bindings: HttpBindings }>();
   app.get("/api/file", () => response);
   const state = createConnectionState();
@@ -36,7 +36,7 @@ async function relayResponse(response: Response, query = "") {
     {
       type: "request",
       id: "download",
-      method: "GET",
+      method: method as RelayRequest["method"],
       path: `/api/file${query}`,
     },
     createSendFn(ws, state),
@@ -146,6 +146,19 @@ describe("relay file downloads", () => {
     expect(result.status).toBe(413);
     expect(result.body).toMatchObject({ retryable: false });
     expect(pulls).toBeLessThanOrEqual(1);
+  });
+
+  it("answers HEAD for an oversized file with its length", async () => {
+    const oversized = String(RELAY_BINARY_RESPONSE_MAX_BYTES + 1);
+    const video = () =>
+      new Response(new ReadableStream<Uint8Array>(), {
+        headers: { "Content-Type": "video/mp4", "Content-Length": oversized },
+      });
+    const head = await relayResponse(video(), "", "HEAD");
+    expect(head.status).toBe(200);
+    expect(head.headers?.["content-length"]).toBe(oversized);
+    expect(head.body).toEqual({ _binary: true, data: "" });
+    expect((await relayResponse(video())).status).toBe(413);
   });
 
   it("fails only the request when a relayed file exceeds one message", async () => {

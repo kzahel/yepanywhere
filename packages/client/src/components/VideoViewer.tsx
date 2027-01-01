@@ -173,9 +173,11 @@ function PlayerIcon({ children }: { children: ReactNode }) {
 }
 
 function SeekBar({
+  disabled,
   onSeek,
   playback,
 }: {
+  disabled: boolean;
   onSeek: (seconds: number) => void;
   playback: PlaybackState;
 }) {
@@ -188,7 +190,7 @@ function SeekBar({
 
   const handleArrowRef = useRef<(event: KeyboardEvent) => void>(() => {});
   handleArrowRef.current = (event) => {
-    if (event.target !== inputRef.current) return;
+    if (disabled || event.target !== inputRef.current) return;
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     const direction = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
     if (!direction) return;
@@ -232,7 +234,7 @@ function SeekBar({
         max={duration}
         step={0.1}
         value={position}
-        disabled={duration === 0}
+        disabled={disabled || duration === 0}
         aria-label={t("videoViewerSeek")}
         aria-valuetext={t("videoViewerSeekPosition", {
           current: formatPlaybackTime(position),
@@ -250,9 +252,11 @@ function SeekBar({
  */
 function PlaybackBar({
   containerRef,
+  disabled,
   video,
 }: {
   containerRef: RefObject<HTMLElement | null>;
+  disabled: boolean;
   video: HTMLVideoElement | null;
 }) {
   const { t } = useI18n();
@@ -260,7 +264,7 @@ function PlaybackBar({
   const fullscreen = useIsFullscreen(containerRef);
   const rateLabel = `${playback.rate}×`;
   const control = (action: (video: HTMLVideoElement) => void) => ({
-    disabled: !video,
+    disabled: disabled || !video,
     onClick: () => {
       if (video) action(video);
     },
@@ -294,6 +298,7 @@ function PlaybackBar({
             : null}
         </span>
         <SeekBar
+          disabled={disabled}
           playback={playback}
           onSeek={(seconds) => {
             if (video) video.currentTime = seconds;
@@ -378,6 +383,7 @@ function videoDimensions(video: HTMLVideoElement): MediaDimensions | null {
 export function VideoViewer({
   autoPlay = false,
   onError,
+  outgoing = false,
   paused = false,
   ...stage
 }: MediaZoomStageSharedProps & {
@@ -385,6 +391,8 @@ export function VideoViewer({
   downloadHref?: string;
   /** The browser could not load or decode `url`. */
   onError?: () => void;
+  /** Only the picture is still wanted: pauses the video and keeps it paused. */
+  outgoing?: boolean;
   /** Turning this on pauses playback; turning it off does not resume it. */
   paused?: boolean;
 }) {
@@ -403,8 +411,8 @@ export function VideoViewer({
   }, [url]);
 
   useLayoutEffect(() => {
-    if (paused) video?.pause();
-  }, [paused, video]);
+    if (paused || outgoing) video?.pause();
+  }, [outgoing, paused, video]);
 
   return (
     <MediaZoomStage
@@ -413,7 +421,7 @@ export function VideoViewer({
       dimensions={dimensions}
       viewerRef={viewerRef}
       onMediaClick={() => {
-        if (video) togglePlayback(video);
+        if (video && !outgoing) togglePlayback(video);
       }}
       overlay={
         buffering ? (
@@ -423,7 +431,13 @@ export function VideoViewer({
           </div>
         ) : null
       }
-      footer={<PlaybackBar containerRef={viewerRef} video={video} />}
+      footer={
+        <PlaybackBar
+          containerRef={viewerRef}
+          disabled={outgoing}
+          video={video}
+        />
+      }
       renderMedia={(media) => (
         // biome-ignore lint/a11y/useMediaCaption: local files have no caption track
         <video
@@ -433,11 +447,15 @@ export function VideoViewer({
           src={url}
           aria-label={stage.fileName}
           playsInline
-          autoPlay={autoPlay && !paused}
+          autoPlay={autoPlay && !paused && !outgoing}
           preload="metadata"
           onLoadedMetadata={(event) =>
             setDimensions(videoDimensions(event.currentTarget))
           }
+          // Media keys and picture in picture bypass the disabled controls.
+          onPlay={(event) => {
+            if (outgoing) event.currentTarget.pause();
+          }}
           onWaiting={() => setBuffering(true)}
           onPlaying={stopBuffering}
           onCanPlay={stopBuffering}

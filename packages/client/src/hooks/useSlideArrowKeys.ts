@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 
-/** Where the arrow keys already mean something: an open menu, a form control. */
+/** Where the arrow keys already mean something: a menu, options, a form control. */
 const ARROW_KEY_OWNERS =
-  '[role="menu"], input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+  '[role="menu"], [role="radiogroup"], [role="radio"], input, textarea, select, [contenteditable]:not([contenteditable="false"])';
 
 /** Steps a media viewer's slides with Left and Right while `enabled`. */
 export function useSlideArrowKeys(

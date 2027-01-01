@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { fetchMediaBlob } from "../../fetchMediaBlob";
 import { NativeSourceTransport } from "../NativeSourceTransport";
 import { NativeTransportFixture } from "./nativeTransportFixture";
 
@@ -240,4 +241,69 @@ it("retries a safe read interrupted before headers after the native lease resume
   await host.emit({ type: "state", phase: "CONNECTED" });
   expect((await (await pending).text()).length).toBe(2 * 1024 * 1024);
   expect(starts).toBe(2);
+});
+
+it("reports a native file's progress and stops its transfer on abort", async () => {
+  const { host, source } = await setup();
+  const piece = new Uint8Array(64 * 1024).fill(5);
+  let reads = 0;
+  const total = piece.length * 2;
+  const headers = {
+    "content-type": "video/mp4",
+    "content-length": String(total),
+  };
+  host.handler = (command) => {
+    if (command.method === "responseStart")
+      return {
+        streaming: true,
+        responseId: command.id,
+        status: 200,
+        length: total,
+        headers,
+      };
+    reads += 1;
+    return reads <= 2 ? piece : { done: true };
+  };
+  const onProgress = vi.fn();
+  const blob = await fetchMediaBlob("/api/movie", source, undefined, {
+    onProgress,
+  });
+  expect(blob.size).toBe(total);
+  expect(blob.type).toBe("video/mp4");
+  expect(onProgress).toHaveBeenCalledWith({ loaded: piece.length, total });
+  expect(onProgress).toHaveBeenLastCalledWith({ loaded: total, total });
+  // Viewers still may not register a worker URL for this source.
+  expect(source.capabilities).not.toHaveProperty("streamedResponses");
+
+  for (const read of [
+    (signal: AbortSignal) =>
+      fetchMediaBlob("/api/movie", source, signal, { onProgress }),
+    (signal: AbortSignal) => source.fetchBlob("/movie", signal),
+  ]) {
+    const abort = new AbortController();
+    host.commands.length = 0;
+    const reading = new Promise<void>((started) => {
+      host.handler = (command) => {
+        if (command.method === "responseStart")
+          return {
+            streaming: true,
+            responseId: command.id,
+            status: 200,
+            length: total,
+            headers,
+          };
+        started();
+        return new Promise(() => {});
+      };
+    });
+    const stopped = expect(read(abort.signal)).rejects.toThrow("Closed viewer");
+    await reading;
+    abort.abort(new Error("Closed viewer"));
+    await stopped;
+    await vi.waitFor(() =>
+      expect(host.commands.some(({ method }) => method === "cancel")).toBe(
+        true,
+      ),
+    );
+  }
 });

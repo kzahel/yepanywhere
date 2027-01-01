@@ -5,7 +5,7 @@ import type {
   UrlProjectId,
 } from "@yep-anywhere/shared";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, type Stats } from "node:fs";
 import { lstat, mkdir, readFile, realpath, stat } from "node:fs/promises";
 import path, { dirname, isAbsolute, join, resolve } from "node:path";
 import { registerIdleSweep } from "../lib/processIdleSweep.js";
@@ -25,6 +25,7 @@ const DEFAULT_MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 const DEFAULT_MAX_VIDEO_BYTES = 64 * 1024 * 1024;
 const DEFAULT_TRANSIENT_MEDIA_MAX_BYTES = 64 * 1024 * 1024;
 const DEFAULT_TRANSIENT_MEDIA_TTL_MS = 30 * 60 * 1000;
+const MAX_VERIFIED_BLOBS = 256;
 const SAFE_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
 const MEDIA_ID_RE = /^[A-Za-z0-9_-]{43}$/;
 const CONTENT_HASH_RE = /^[a-f0-9]{64}$/;
@@ -119,6 +120,11 @@ export class ToolResultMediaStore {
     ToolResultMediaCatalogEntry & { bytes: Buffer; lastAccessedAt: number }
   >();
   private transientMediaBytes = 0;
+  /**
+   * Blobs whose bytes matched their hash, by path and the stat they had then.
+   * A player asks for one video in many ranges; each must not read all of it.
+   */
+  private readonly verifiedBlobs = new Map<string, string>();
   private closed = false;
   /** Expires transient media while no insert or read arrives to prune it. */
   private unregisterTransientSweep: (() => void) | null = null;
@@ -387,7 +393,7 @@ export class ToolResultMediaStore {
       if (
         !blobStats?.isFile() ||
         blobStats.size !== entry.byteLength ||
-        !(await fileMatchesContentHash(blobPath, entry.contentHash))
+        !(await this.verifyBlob(blobPath, blobStats, entry.contentHash))
       ) {
         continue;
       }
@@ -400,6 +406,23 @@ export class ToolResultMediaStore {
       };
     }
     return null;
+  }
+
+  private async verifyBlob(
+    path: string,
+    { ctimeMs, dev, ino, mtimeMs, size }: Stats,
+    contentHash: string,
+  ): Promise<boolean> {
+    const identity = [contentHash, dev, ino, size, mtimeMs, ctimeMs].join(":");
+    if (this.verifiedBlobs.get(path) === identity) return true;
+    this.verifiedBlobs.delete(path);
+    if (!(await fileMatchesContentHash(path, contentHash))) return false;
+    this.verifiedBlobs.set(path, identity);
+    if (this.verifiedBlobs.size > MAX_VERIFIED_BLOBS) {
+      const oldest = this.verifiedBlobs.keys().next().value;
+      if (oldest !== undefined) this.verifiedBlobs.delete(oldest);
+    }
+    return true;
   }
 
   private async resolvePermittedSourcePath(

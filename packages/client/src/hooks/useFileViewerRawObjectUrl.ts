@@ -1,5 +1,5 @@
 import type { FileContentResponse } from "@yep-anywhere/shared";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { getEmbeddedMediaKind } from "../components/FileViewerEmbeddedMedia";
 import { isImageFile } from "../lib/fileViewerContent";
 import type { FileViewerSource } from "../lib/fileViewerTypes";
@@ -7,6 +7,7 @@ import type { MediaDownloadProgress } from "../lib/mediaDownloadProgress";
 import { registerStreamedMedia } from "../lib/streamedMedia";
 import { getPathBasename } from "../lib/text";
 import type { SourceTransport } from "../lib/transport";
+import { usePageRestored } from "./usePageRestored";
 
 interface RawFileMedia {
   url: string | null;
@@ -33,20 +34,30 @@ export function useFileViewerRawObjectUrl({
   transport: SourceTransport;
   setError: (message: string) => void;
 }): RawFileMedia {
-  const [media, setMedia] = useState<{
-    url: string;
-    streamed: boolean;
-  } | null>(null);
-  const [downloadProgress, setDownloadProgress] =
-    useState<MediaDownloadProgress | null>(null);
+  const { sameOriginUrls } = transport.capabilities;
   /** The loaded file whose stream failed, until it is loaded again. */
   const [blobOnly, setBlobOnly] = useState<FileContentResponse | null>(null);
   const streamable = blobOnly !== fileData;
-  const { sameOriginUrls } = transport.capabilities;
+  const [restores, setRestores] = useState(0);
+  // Identifies one load, so that what an earlier one left is never shown.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a restored page loads again
+  const load = useMemo(
+    () => ({ fileData, filePath, sameOriginUrls, source, streamable }),
+    [fileData, filePath, restores, sameOriginUrls, source, streamable],
+  );
+  type Load = typeof load;
+  const [media, setMedia] = useState<{
+    load: Load;
+    url: string;
+    streamed: boolean;
+  } | null>(null);
+  const [transfer, setTransfer] = useState<{
+    load: Load;
+    progress: MediaDownloadProgress;
+  } | null>(null);
 
   useEffect(() => {
-    setMedia(null);
-    setDownloadProgress(null);
+    const { fileData, filePath, sameOriginUrls, source, streamable } = load;
     const mimeType = fileData?.metadata.mimeType;
     const kind = mimeType ? getEmbeddedMediaKind(mimeType) : null;
     const { fetchRawFileBlob } = source;
@@ -70,26 +81,26 @@ export function useFileViewerRawObjectUrl({
         ? source.getRawFileStreamPath?.(fileData)
         : null;
 
-    const load = async () => {
+    const fetchUrl = async () => {
       const stream = streamPath
         ? await registerStreamedMedia(
             streamPath,
             getPathBasename(filePath),
             transport,
-            { contentType: mimeType },
+            { contentType: mimeType, signal },
           )
         : null;
       if (stream) {
         release = stream.release;
         if (signal.aborted) release();
-        else setMedia({ url: stream.url, streamed: true });
+        else setMedia({ load, url: stream.url, streamed: true });
         return;
       }
       if (signal.aborted) return;
       const blob = await fetchRawFileBlob(fileData, filePath, false, {
         signal,
         onProgress: (progress) => {
-          if (!signal.aborted) setDownloadProgress(progress);
+          if (!signal.aborted) setTransfer({ load, progress });
         },
       });
       if (signal.aborted) return;
@@ -99,9 +110,9 @@ export function useFileViewerRawObjectUrl({
         blob.type === mimeType ? blob : new Blob([blob], { type: mimeType }),
       );
       release = () => URL.revokeObjectURL(url);
-      setMedia({ url, streamed: false });
+      setMedia({ load, url, streamed: false });
     };
-    void load().catch((err) => {
+    void fetchUrl().catch((err) => {
       if (signal.aborted) return;
       setError(err instanceof Error ? err.message : String(err));
     });
@@ -110,20 +121,16 @@ export function useFileViewerRawObjectUrl({
       controller.abort();
       release?.();
     };
-  }, [
-    fileData,
-    filePath,
-    sameOriginUrls,
-    setError,
-    source,
-    streamable,
-    transport,
-  ]);
+  }, [load, setError, transport]);
 
+  const current = media?.load === load ? media : null;
   const fallbackToBlob = useCallback(() => setBlobOnly(fileData), [fileData]);
+  usePageRestored(() => {
+    if (current?.streamed) setRestores((count) => count + 1);
+  });
   return {
-    url: media?.url ?? null,
-    downloadProgress,
-    fallbackToBlob: media?.streamed ? fallbackToBlob : undefined,
+    url: current?.url ?? null,
+    downloadProgress: transfer?.load === load ? transfer.progress : null,
+    fallbackToBlob: current?.streamed ? fallbackToBlob : undefined,
   };
 }

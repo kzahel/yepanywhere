@@ -25,6 +25,8 @@ export interface StreamedMediaActivity {
 }
 
 interface StreamedMediaOptions {
+  /** Gives up on a registration the worker has not confirmed yet. */
+  signal?: AbortSignal;
   contentType?: string;
   onActivity?: (event: StreamedMediaActivity) => void;
   maxChunkBytes?: number;
@@ -101,7 +103,8 @@ export async function registerStreamedMedia(
   }
   const serviceWorker = navigator.serviceWorker;
   const worker = serviceWorker.controller;
-  if (!worker) return null;
+  const signal = options?.signal;
+  if (!worker || signal?.aborted) return null;
 
   const id = generateUUID();
   const { port1: port, port2: workerPort } = new MessageChannel();
@@ -118,8 +121,8 @@ export async function registerStreamedMedia(
       if (released) return;
       released = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", release);
       window.removeEventListener("pagehide", release);
-      window.removeEventListener("beforeunload", release);
       serviceWorker.removeEventListener("controllerchange", release);
       for (const cancel of activeRequests) cancel();
       try {
@@ -152,6 +155,7 @@ export async function registerStreamedMedia(
         registered = true;
         clearTimeout(timer);
         timer = setTimeout(keepalive, KEEPALIVE_INTERVAL_MS);
+        signal?.removeEventListener("abort", release);
         resolve({ url, release });
       } else if (message.type === "request" && event.ports[0]) {
         serveMediaRequest(
@@ -168,8 +172,10 @@ export async function registerStreamedMedia(
     };
     port.onmessageerror = release;
     port.addEventListener("close", release);
+    signal?.addEventListener("abort", release, { once: true });
+    // Not beforeunload: a download link or a cancelled navigation fires that
+    // too, and leaves the viewer open on a URL that no longer answers.
     window.addEventListener("pagehide", release);
-    window.addEventListener("beforeunload", release);
     serviceWorker.addEventListener("controllerchange", release);
     timer = setTimeout(release, REGISTRATION_TIMEOUT_MS);
 
@@ -301,9 +307,18 @@ function serveMediaRequest(
       range,
       signal: abort.signal,
     });
-    if (finished || method === "HEAD") {
+    // A server that ignores the range sends the whole file for every one of
+    // them. Failing here lets the player's owner load that file only once.
+    const ignoredRange =
+      method === "GET" &&
+      range !== null &&
+      response.ok &&
+      response.status !== 206;
+    if (finished || ignoredRange || method === "HEAD") {
       void response.body?.cancel().catch(() => undefined);
       if (finished) return;
+      if (ignoredRange)
+        throw new Error("Media server ignored the requested range");
     } else {
       reader = response.body?.getReader();
     }

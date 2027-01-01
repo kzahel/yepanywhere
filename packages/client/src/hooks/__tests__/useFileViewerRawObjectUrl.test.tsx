@@ -50,11 +50,12 @@ function open(path: string, mimeType: string) {
   let report: MediaProgressListener | undefined;
   let signal: AbortSignal | undefined;
   const rawUrl = `/api/projects/p/files/raw?path=${path}`;
+  const loadFile = vi.fn<FileViewerSource["loadFile"]>(async () => ({
+    metadata: { path, size: 2048, mimeType, isText: false },
+    rawUrl,
+  }));
   const source: FileViewerSource = {
-    loadFile: async () => ({
-      metadata: { path, size: 2048, mimeType, isText: false },
-      rawUrl,
-    }),
+    loadFile,
     fetchRawFileBlob: vi.fn((_file, _path, _download, options) => {
       report = options?.onProgress;
       signal = options?.signal;
@@ -72,16 +73,19 @@ function open(path: string, mimeType: string) {
     summary: {} as YaSourceRuntime["summary"],
     sessionDetails: {} as YaSourceRuntime["sessionDetails"],
   };
-  const view = render(
+  const viewer = (filePath: string) => (
     <I18nProvider>
       <SourceRuntimeProvider runtime={runtime}>
-        <LinkedFileViewer projectId="p" filePath={path} source={source} />
+        <LinkedFileViewer projectId="p" filePath={filePath} source={source} />
       </SourceRuntimeProvider>
-    </I18nProvider>,
+    </I18nProvider>
   );
+  const view = render(viewer(path));
   return {
     ...view,
     finish: (blob: Blob) => act(async () => finish(blob)),
+    loadFile,
+    navigate: (filePath: string) => view.rerender(viewer(filePath)),
     rawUrl,
     report: (loaded: number) => act(() => report?.({ loaded, total: 4 * MIB })),
     signal: () => signal,
@@ -98,7 +102,7 @@ it("streams a relayed video and falls back to the whole file with progress", asy
     viewer.rawUrl,
     "demo.mp4",
     viewer.transport,
-    { contentType: "video/mp4" },
+    { contentType: "video/mp4", signal: expect.any(AbortSignal) },
   );
   expect(viewer.source.fetchRawFileBlob).not.toHaveBeenCalled();
 
@@ -126,4 +130,54 @@ it("reports an image's bytes without streaming it, and stops on close", async ()
   expect(registerStreamedMedia).not.toHaveBeenCalled();
   viewer.unmount();
   expect(viewer.signal()?.aborted).toBe(true);
+});
+
+it("does not fetch, or report, the previous file under the next one's name", async () => {
+  const viewer = open("a.png", "image/png");
+  const fetchBlob = vi.mocked(viewer.source.fetchRawFileBlob!);
+  await waitFor(() => expect(fetchBlob).toHaveBeenCalledTimes(1));
+  viewer.report(2 * MIB);
+  const first = viewer.signal();
+
+  const next = {
+    metadata: { path: "b.png", size: 9, mimeType: "image/png", isText: false },
+    rawUrl: "/api/projects/p/files/raw?path=b.png",
+  };
+  let load!: (file: typeof next) => void;
+  viewer.loadFile.mockReturnValue(
+    new Promise((resolve) => {
+      load = resolve;
+    }),
+  );
+  viewer.navigate("b.png");
+  expect(first?.aborted).toBe(true);
+  expect(screen.queryByText("2.0 / 4.0 MB (50%)")).toBeNull();
+  expect(fetchBlob).toHaveBeenCalledTimes(1);
+
+  await act(async () => load(next));
+  await waitFor(() => expect(fetchBlob).toHaveBeenCalledTimes(2));
+  expect(fetchBlob.mock.calls[1]?.slice(0, 2)).toEqual([next, "b.png"]);
+  expect(screen.queryByText("2.0 / 4.0 MB (50%)")).toBeNull();
+});
+
+it("streams again when the page returns from the back/forward cache", async () => {
+  open("demo.mp4", "video/mp4");
+  await screen.findByLabelText("demo.mp4");
+  vi.mocked(registerStreamedMedia).mockResolvedValue({
+    url: "https://app.test/__ya-media/2/demo",
+    release,
+  });
+  const pageshow = (persisted: boolean) =>
+    act(async () => {
+      fireEvent(window, Object.assign(new Event("pageshow"), { persisted }));
+    });
+  await pageshow(false);
+  expect(registerStreamedMedia).toHaveBeenCalledTimes(1);
+  await pageshow(true);
+  await waitFor(() =>
+    expect(screen.getByLabelText("demo.mp4").getAttribute("src")).toContain(
+      "/__ya-media/2/",
+    ),
+  );
+  expect(registerStreamedMedia).toHaveBeenCalledTimes(2);
 });

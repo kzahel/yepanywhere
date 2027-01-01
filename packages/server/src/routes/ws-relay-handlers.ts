@@ -681,7 +681,7 @@ export async function handleRequest(
         request.id,
         response,
         streamedBody,
-        relayedResponseHeaders(response),
+        relayedResponseHeaders(response, request.method),
         send,
         send.sendResponseChunk,
         connState,
@@ -698,6 +698,7 @@ export async function handleRequest(
         ? "legacy-session"
         : "public-resource";
     const body = await readRelayResponseBody(
+      request.method,
       response,
       encoding,
       audience,
