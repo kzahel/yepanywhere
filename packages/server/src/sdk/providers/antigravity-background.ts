@@ -50,6 +50,7 @@ export class AntigravityBackground {
       daemon: boolean;
       /** Set for a non-daemon command, whose output is worth watching. */
       watched?: RunningCommand;
+      commandAwaitingApproval?: string;
       subagentId?: string;
       seenInSummaries?: boolean;
       trackedAtMs?: number;
@@ -133,8 +134,28 @@ export class AntigravityBackground {
       this.publish();
       return;
     }
+    const work = this.active.get(id);
+    if (work) {
+      // `agy` can announce in_progress, then pending for approval, and
+      // announce in_progress again when execution actually begins.
+      if (update.status === "pending" && work.watched) {
+        work.commandAwaitingApproval = work.watched.commandLine;
+        work.watched = undefined;
+        this.syncSweep();
+      } else if (
+        update.status === "in_progress" &&
+        work.commandAwaitingApproval !== undefined
+      ) {
+        work.watched = {
+          commandLine: work.commandAwaitingApproval,
+          startedAtMs: Date.now(),
+        };
+        work.commandAwaitingApproval = undefined;
+        this.syncSweep();
+      }
+      return;
+    }
     if (
-      this.active.has(id) ||
       update.status !== "in_progress" ||
       this.active.size >= PROVIDER_WORK_ITEM_LIMIT
     )
@@ -432,8 +453,8 @@ export class AntigravityBackground {
     if (this.commandOutput !== source) return;
     let changed = false;
     for (const { id, entry, command } of sampled) {
-      // The command may have ended, and its id come back, during the read.
-      if (this.active.get(id) !== entry) continue;
+      // The command may have ended or crossed an approval during the read.
+      if (this.active.get(id) !== entry || entry.watched !== command) continue;
       const { lastProgressAt: published, ...item } = entry.item;
       const latest = outputs.get(command)?.toISOString();
       if (latest === published) continue;

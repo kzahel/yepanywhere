@@ -20,6 +20,19 @@ import { AntigravityRuntime } from "../../../src/sdk/providers/antigravity-runti
 const SESSION = "11111111-1111-4111-8111-111111111111";
 const MINUTE = 60_000;
 
+// utimes sets the output time, but cannot set the file's creation time.
+const logBirthTimes = vi.hoisted(
+  () => new Map<string, { birthtimeMs: number; ctimeMs: number }>(),
+);
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...fs,
+    stat: async (...args: Parameters<typeof fs.stat>) =>
+      Object.assign(await fs.stat(...args), logBirthTimes.get(String(args[0]))),
+  };
+});
+
 let dir: string;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "agy-stuck-"));
@@ -100,15 +113,24 @@ describe("Antigravity command output", () => {
   const log = (step: number) => join(generated(), "tasks", `task-${step}.log`);
 
   /** What `agy` leaves on disk when it sends a command to the background. */
-  async function backgrounded(step: number, command: string, at: Date) {
+  async function backgrounded(
+    step: number,
+    command: string,
+    at: Date,
+    allocatedAt = at,
+  ) {
     await writeFile(log(step), "");
     await utimes(log(step), at, at);
+    logBirthTimes.set(log(step), {
+      birthtimeMs: at.getTime(),
+      ctimeMs: at.getTime(),
+    });
     await appendFile(
       join(generated(), "logs", "transcript_full.jsonl"),
       `${JSON.stringify({
         step_index: step,
         status: "RUNNING",
-        created_at: at.toISOString(),
+        created_at: allocatedAt.toISOString(),
         content: `Tool is running as a background task with task id: ${SESSION}/task-${step}\nTask Description: ${command}\nTask logs are available at: file://${log(step)}\nDO NOTHING ELSE.`,
       })}\n`,
     );
@@ -139,6 +161,8 @@ describe("Antigravity command output", () => {
   async function printed(step: number, text: string, at: Date) {
     await writeFile(log(step), text);
     await utimes(log(step), at, at);
+    const timestamps = logBirthTimes.get(log(step));
+    if (timestamps) timestamps.ctimeMs = at.getTime();
   }
 
   function start(
@@ -168,12 +192,18 @@ describe("Antigravity command output", () => {
     await mkdir(join(generated(), "tasks"), { recursive: true });
     await mkdir(join(generated(), "logs"), { recursive: true });
     now = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"], now });
     changed = vi.fn<() => void>();
     background = new AntigravityBackground(changed);
     output = new AntigravityCommandOutput(join(dir, "conversations"), SESSION);
     background.watchCommandOutput(output);
   });
-  afterEach(() => background.clear());
+  afterEach(() => {
+    background.clear();
+    logBirthTimes.clear();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
 
   const waits = () => background.snapshot().foregroundWaits ?? [];
   /** Run the sweep as of `at` and wait for what it reads. */
@@ -226,14 +256,9 @@ describe("Antigravity command output", () => {
   });
 
   it("never swaps the logs of identical commands that run together", async () => {
-    vi.useFakeTimers({ toFake: ["Date"], now });
-    try {
-      start(background, "earlier", { CommandLine: "make" });
-      vi.setSystemTime(now + 1_000);
-      start(background, "later", { CommandLine: "make" });
-    } finally {
-      vi.useRealTimers();
-    }
+    start(background, "earlier", { CommandLine: "make" });
+    vi.setSystemTime(now + 1_000);
+    start(background, "later", { CommandLine: "make" });
     await backgrounded(2, "make", new Date(now));
     // At this sweep only the earlier command is old enough to look up.
     await sweep(now + 30_500);
@@ -258,6 +283,7 @@ describe("Antigravity command output", () => {
     start(background, "first", { CommandLine: "make" });
     await backgrounded(2, "make", new Date(now));
     finish("first");
+    vi.setSystemTime(now + 500);
     start(background, "second", { CommandLine: "make" });
     const secondAt = new Date(now + 1_000);
     await backgrounded(7, "make", secondAt);
@@ -271,13 +297,8 @@ describe("Antigravity command output", () => {
   });
 
   it("never re-claims a retired log or claims a much later run's log", async () => {
-    vi.useFakeTimers({ toFake: ["Date"], now });
-    try {
-      start(background, "first", { CommandLine: "make" });
-    } finally {
-      vi.useRealTimers();
-    }
-    const firstAt = new Date(now);
+    start(background, "first", { CommandLine: "make" });
+    const firstAt = new Date(now + 1_500);
     await backgrounded(2, "make", firstAt);
     await sweep(now + MINUTE);
     expect(waits().map((item) => item.lastProgressAt)).toEqual([
@@ -287,20 +308,68 @@ describe("Antigravity command output", () => {
     // First run finishes without an end record in the transcript yet; rerun
     // starts within the slack window before its own log exists.
     finish("first");
-    vi.useFakeTimers({ toFake: ["Date"], now: now + 1_000 });
-    try {
-      start(background, "second", { CommandLine: "make" });
-    } finally {
-      vi.useRealTimers();
-    }
+    vi.setSystemTime(now + 1_000);
+    start(background, "second", { CommandLine: "make" });
     await sweep(now + 2 * MINUTE);
     expect(waits().map((item) => item.lastProgressAt)).toEqual([undefined]);
 
     // A much later log (e.g. from a newer run) must not attach to an older
     // command outside the backgrounding window.
-    await backgrounded(9, "make", new Date(now + 90_000));
+    await backgrounded(9, "make", new Date(now + 90_000), new Date(now));
     await sweep(now + 3 * MINUTE);
     expect(waits().map((item) => item.lastProgressAt)).toEqual([undefined]);
+  });
+
+  it.each([4_000, 33_000])(
+    "matches a task allocated %i ms before its ACP start",
+    async (allocationLead) => {
+      start(background, "make", { CommandLine: "make" });
+      const logCreated = new Date(now + 500);
+      await backgrounded(2, "make", logCreated, new Date(now - allocationLead));
+      await sweep(now + MINUTE);
+      expect(waits()[0]?.lastProgressAt).toBe(logCreated.toISOString());
+    },
+  );
+
+  it.each([true, false])(
+    "does not match an earlier log that printed recently (birthtime available: %s)",
+    async (hasBirthTime) => {
+      await backgrounded(2, "make", new Date(now - 1_000));
+      await printed(2, "old output\n", new Date(now + 500));
+      if (!hasBirthTime) logBirthTimes.get(log(2))!.birthtimeMs = 0;
+      start(background, "make", { CommandLine: "make" });
+      await sweep(now + MINUTE);
+      expect(waits()[0]).not.toHaveProperty("lastProgressAt");
+    },
+  );
+
+  it("matches using the execution start after a long permission wait", async () => {
+    start(background, "make", { CommandLine: "make" });
+    background.observe(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "make",
+        status: "pending",
+      },
+      true,
+    );
+    for (let minute = 1; minute <= 3; minute++)
+      await sweep(now + minute * MINUTE);
+
+    const executionStart = now + 4 * MINUTE;
+    vi.setSystemTime(executionStart);
+    background.observe(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "make",
+        status: "in_progress",
+      },
+      true,
+    );
+    const logCreated = new Date(executionStart + 500);
+    await backgrounded(2, "make", logCreated, new Date(now));
+    await sweep(executionStart + MINUTE);
+    expect(waits()[0]?.lastProgressAt).toBe(logCreated.toISOString());
   });
 
   it("matches a command that contains the record's closing words", async () => {

@@ -157,11 +157,14 @@ came from, plus `command`, `startedAt`, `until`, `schedule`, `recurring`,
   (`antigravity-command-output.ts`). Its transcript names that log beside the
   exact command line. Daemons get neither field.
 - `agy` gives no id shared by an ACP command and its log, so they are matched by
-  command line and start time, among tasks the transcript does not say have
-  ended. Two running commands, or two candidate logs, with the same command line
-  cannot be told apart, and neither is matched. A command without a certain log,
-  or whose log has gone, has no `lastProgressAt`: its output is unknown, and
-  nothing may call it silent.
+  command line and log creation time, among tasks the transcript does not say
+  have ended. The transcript's `created_at` is the step allocation time and
+  can precede execution by many seconds. If ACP marks a command pending for
+  approval, YA waits for the next `in_progress` before looking for its log.
+  Two running commands, or two candidate logs, with the same command line
+  cannot be told apart, and neither is matched. Without reliable log creation
+  evidence, or if the log has gone, the command has no `lastProgressAt`. Its
+  output is unknown, and nothing may call it silent.
 - Those logs are checked from the process-wide sweep (`lib/processIdleSweep.ts`),
   joined only while such a command runs and left at once when the session stops.
   Each publication makes clients refetch Inbox, so newer output is published

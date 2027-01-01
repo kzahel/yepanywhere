@@ -1,3 +1,4 @@
+import type { Stats } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
@@ -10,8 +11,8 @@ const TRANSCRIPT_TAIL_BYTES = 1024 * 1024;
 /** A record missing this often will not appear; stop reading for it. */
 const LOCATE_ATTEMPTS = 3;
 
-/** `agy` logs whole seconds; allow brief clock/rounding slack before ACP start. */
-const START_SLACK_MS = 2_000;
+/** Nearby whole-second step times can still make a rerun ambiguous. */
+const ALLOCATION_SLACK_MS = 2_000;
 
 /** `WaitMsBeforeAsync` is at most 10 s; a background record lands soon after. */
 const BACKGROUND_WINDOW_MS = 20_000;
@@ -36,6 +37,29 @@ interface TaskLog {
   path: string;
   size?: number;
   atMs?: number;
+}
+
+function logBornInWindow(
+  info: Stats,
+  allocatedAtMs: number,
+  startMs: number,
+  deadlineMs: number,
+): boolean {
+  const { birthtimeMs, ctimeMs, mtimeMs, size } = info;
+  // Node can substitute ctime on Unix filesystems without a birth time.
+  // An empty, untouched task log also has equal timestamps.
+  const hasBirthTime =
+    birthtimeMs > 0 &&
+    (process.platform === "win32" ||
+      birthtimeMs < ctimeMs ||
+      (size === 0 && birthtimeMs === mtimeMs));
+  // Without birth time, allocation and last write must bracket creation
+  // inside the window. A recent write alone cannot identify a new log.
+  return hasBirthTime
+    ? birthtimeMs >= startMs && birthtimeMs <= deadlineMs
+    : allocatedAtMs >= startMs &&
+        mtimeMs >= allocatedAtMs &&
+        mtimeMs <= deadlineMs;
 }
 
 /**
@@ -130,16 +154,26 @@ export class AntigravityCommandOutput {
     );
     for (const command of due) {
       this.attempts.set(command, (this.attempts.get(command) ?? 0) + 1);
+      const { startedAtMs } = command;
       const claimants = unlocated.filter(
         ({ commandLine }) => commandLine === command.commandLine,
       );
-      const [task, ...others] = tasks.filter(
-        ({ commandLine, createdAtMs }) =>
-          commandLine === command.commandLine &&
-          createdAtMs >= command.startedAtMs - START_SLACK_MS &&
-          createdAtMs <= command.startedAtMs + BACKGROUND_WINDOW_MS,
-      );
-      if (task && !others.length && claimants.length === 1)
+      if (claimants.length !== 1) continue;
+      const deadlineMs = startedAtMs + BACKGROUND_WINDOW_MS;
+      const candidates: { path: string; inWindow: boolean }[] = [];
+      for (const { path, commandLine, createdAtMs } of tasks) {
+        if (commandLine !== command.commandLine || createdAtMs > deadlineMs)
+          continue;
+        // `agy` timestamps the step when it is allocated, potentially well
+        // before execution. It creates the file when the command backgrounds.
+        const info = await stat(path).catch(() => undefined);
+        const inWindow =
+          !!info && logBornInWindow(info, createdAtMs, startedAtMs, deadlineMs);
+        if (inWindow || createdAtMs >= startedAtMs - ALLOCATION_SLACK_MS)
+          candidates.push({ path, inWindow });
+      }
+      const [task, ...others] = candidates;
+      if (task?.inWindow && !others.length)
         this.logs.set(command, { path: task.path });
     }
   }
