@@ -80,7 +80,7 @@ patch floor for the
 
 The 2026-12-03 CI audit repair resolves `ws` to 8.23.1 in the workspace
 and in the sharing worker's Miniflare. Remove Miniflare's scoped `ws`
-override when its exact pin reaches 8.23.0 or newer. The push broker's
+override when its exact pin reaches 8.23.4 or newer. The push broker's
 `faye-websocket -> websocket-driver` and Storage's `fast-xml-parser` edges
 resolve to 0.8.3 and 5.12.1 within their parents' ranges.
 
@@ -325,6 +325,16 @@ packages and `minimatch`'s updated dependencies (`brace-expansion` 5.1.6 and
 `@isaacs/nonrecursive-glob-match` 1.1.14). No new workspace override, audit
 exclusion, or install-script permission is added.
 
+The 2027-01-01 CI audit repair moves `ws` to 8.23.4, the first release that
+fixes all four of its new denial-of-service advisories:
+[retained buffers](https://github.com/advisories/GHSA-rx28-c24h-x234),
+[a `TypeError` while parsing frames](https://github.com/advisories/GHSA-w7p6-25gg-jppr),
+[decompression past the payload limit](https://github.com/advisories/GHSA-8862-65x6-997w)
+and [event-loop blocking](https://github.com/advisories/GHSA-25qv-j4h4-x525).
+The relay and server floors, the `jsdom>ws` override and the sharing worker's
+Miniflare override all name it. The two `glob` advisories published the same
+day join the glob rows below.
+
 ### Install-script allowlist
 
 The 2026-10-31 fleet implementation adds exact `jose` 6.2.14 and
@@ -372,7 +382,8 @@ row means removing the ignore. Re-check when the listed trigger fires.
 | Advisory | Why unreachable | Revisit when |
 |---|---|---|
 | `glob` traversal continuing after cancellation ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)) | The push broker reaches `firebase-admin -> firestore -> google-gax -> rimraf@5 -> glob@10`. GAX's published build imports neither rimraf nor glob, and the push broker never invokes their CLIs. Patched glob 14 is outside rimraf 5's declared range | GAX or YA starts using glob traversal at runtime, or the dependency chain accepts the patched major |
-| `glob` absolute `ignore` bypass with braces in `root`/`cwd` ([GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)) | Same `google-gax@5 -> rimraf@5 -> glob@10` chain, which nothing executes: neither GAX's build nor Firestore's imports rimraf or glob. Only glob 14.0.6+ is patched, outside rimraf 5's range. `firebase-admin` 14.4+ (inside the push broker's `^14.2.0`) moves to Firestore 9 and GAX 6, which drop rimraf. That upgrade also moves `google-auth-library` 10 to 11 on the FCM send path, so it needs push delivery qualification beyond an audit repair | Same as the row above; on the `firebase-admin` 14.4+ upgrade, remove both glob ignores and the `glob@10>minimatch` override |
+| `glob` absolute `ignore` bypass with braces in `root`/`cwd` ([GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)) | Same `google-gax@5 -> rimraf@5 -> glob@10` chain, which nothing executes: neither GAX's build nor Firestore's imports rimraf or glob. Only glob 14.0.6+ is patched, outside rimraf 5's range. `firebase-admin` 14.4+ (inside the push broker's `^14.2.0`) moves to Firestore 9 and GAX 6, which drop rimraf. That upgrade also moves `google-auth-library` 10 to 11 on the FCM send path, so it needs push delivery qualification beyond an audit repair | Same as the row above; on the `firebase-admin` 14.4+ upgrade, remove all four glob ignores and the `glob@10>minimatch` override |
+| `glob` `ignore` patterns built from unescaped directory names ([GHSA-ph72-6qx5-m2gq](https://github.com/advisories/GHSA-ph72-6qx5-m2gq)) and `childrenIgnored()` bypass for literal path prefixes ([GHSA-w4g8-mp59-hhc3](https://github.com/advisories/GHSA-w4g8-mp59-hhc3)) | Same unexecuted `rimraf@5 -> glob@10` chain. `gaxios@7.1.3` also declares rimraf; on 2027-01-01 no installed JavaScript in GAX, gaxios, gcp-metadata, google-auth-library, Firestore or `firebase-admin` imported rimraf or glob. Patched only in glob 15.0.5 and 15.0.14, outside rimraf 5's range | Same as the row above |
 | `uuid` buffer bounds (GHSA-w5hq-g745-h8pq) | Only path is `firebase-admin -> @google-cloud/storage -> gaxios@6`, which calls `uuid.v4()` with no arguments; the defect needs v3/v5/v6 with a caller-supplied `buf`. Patched only in `>=11.1.1`, outside gaxios 6's `^9` range | `firebase-admin`/`gaxios` declare uuid `>=11`, or a 9.x patch release appears |
 | `picomatch` denial of service ([GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)) | Workspace Vite tooling and website Astro/Vite tooling use repository-controlled patterns. The production workspace graph contains no `picomatch`, and deployed clients and Pages serve static assets. The website audit uses `scripts/audit-site-dependencies.mjs` to allow this advisory and its npm parent findings. | Update both lockfiles and remove both exceptions when a compatible patched release ships. Reassess if request-controlled patterns reach the tooling or the deployment uses a Node site runtime. |
 | `css-what` selector delimiter injection and deeply nested selector stack overflow ([GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4), [GHSA-2xp8-p559-r942](https://github.com/advisories/GHSA-2xp8-p559-r942), [GHSA-9j36-46c5-8qff](https://github.com/advisories/GHSA-9j36-46c5-8qff)) | Website build-only chain `astro -> svgo@4.1.0 -> css-select@6.0.0 -> css-what@7.0.0`. Only repository-controlled SVG/CSS assets are built into static GitHub Pages files; no untrusted selectors reach `svgo` or `css-what`, and the workspace graph does not include `css-what`. Patched `css-what >=8.1.0` is outside `svgo@4.1.0` and `css-select@6.0.0`'s `^7.0.0` range. Allowed in `scripts/audit-site-dependencies.mjs` alongside its npm parent findings. | Update `site/package-lock.json` and remove the three `css-what` exceptions once `astro`/`svgo` accepts `css-what >=8.1.0`, or reassess if untrusted inputs reach the website build. |

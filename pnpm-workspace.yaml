@@ -22,7 +22,7 @@ overrides:
   "cross-spawn@7": "7.1.2"
   "fast-uri": "3.1.9"
   "postcss": "^8.5.23"
-  "jsdom>ws": "^8.23.0"
+  "jsdom>ws": "^8.23.4"
   "jsdom>parse5": "^8.1.1"
   "mermaid>katex": "^0.18.6"
   "@google-cloud/storage>fast-xml-parser": "^5.12.1"
@@ -47,6 +47,8 @@ auditConfig:
     - GHSA-w5hq-g745-h8pq
     - GHSA-3g3m-2fjr-6pw4
     - GHSA-c6wh-w8c3-cv3g
+    - GHSA-ph72-6qx5-m2gq
+    - GHSA-w4g8-mp59-hhc3
     - GHSA-fc5q-39xc-vjpf
 
 patchedDependencies:
