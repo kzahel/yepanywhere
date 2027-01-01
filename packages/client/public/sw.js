@@ -18,7 +18,7 @@
 // Version constant for controlled updates
 // Increment this when making intentional SW changes
 // Browsers reinstall SW only when file content changes
-const SW_VERSION = "1.0.12";
+const SW_VERSION = "1.0.13";
 void SW_VERSION;
 const FRONTEND_RELOAD_QUERY_PARAM = "__ya_reload";
 const NAV_SHELL_CACHE_PREFIX = "ya-nav-shell-";
@@ -419,6 +419,192 @@ function serveStreamedDownload(id) {
   return new Response(body, { headers });
 }
 
+const STREAMED_MEDIA_PATH = "__ya-media";
+const STREAMED_MEDIA_IDLE_MS = 90_000;
+const STREAMED_MEDIA_RESPONSE_HEADERS = [
+  "content-type",
+  "content-length",
+  "content-range",
+  "accept-ranges",
+  "etag",
+];
+// Each registration expires unless its owning page renews it.
+const streamedMedia = new Map();
+
+function renewStreamedMedia(media) {
+  clearTimeout(media.timer);
+  media.expiresAt = Date.now() + STREAMED_MEDIA_IDLE_MS;
+  media.timer = setTimeout(media.release, STREAMED_MEDIA_IDLE_MS);
+}
+
+function registerStreamedMedia(id, port, clientId) {
+  if (!port || typeof id !== "string" || streamedMedia.has(id)) return;
+  const media = {
+    clientId,
+    port,
+    requests: new Set(),
+    nextRequestId: 0,
+    expiresAt: 0,
+    timer: undefined,
+    release() {
+      if (streamedMedia.get(id) !== media) return;
+      streamedMedia.delete(id);
+      clearTimeout(media.timer);
+      for (const abort of media.requests) abort();
+      port.postMessage({ type: "expired" });
+      port.close();
+    },
+  };
+  streamedMedia.set(id, media);
+  port.addEventListener("close", media.release);
+  port.onmessageerror = media.release;
+  port.start();
+  renewStreamedMedia(media);
+  port.postMessage({ type: "registered" });
+}
+
+function getStreamedMedia(id) {
+  const media = streamedMedia.get(id);
+  if (media && Date.now() >= media.expiresAt) {
+    media.release();
+    return undefined;
+  }
+  return media;
+}
+
+function streamedMediaHeaders(source) {
+  const headers = new Headers({
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    // A direct navigation to a viewer URL must keep project content inert.
+    "Content-Security-Policy": "sandbox; default-src 'none'",
+  });
+  for (const name of STREAMED_MEDIA_RESPONSE_HEADERS) {
+    const value = source?.get(name);
+    if (value !== null && value !== undefined) headers.set(name, value);
+  }
+  return headers;
+}
+
+function serveStreamedMedia(id, request) {
+  const media = getStreamedMedia(id);
+  if (!media)
+    return new Response(null, { status: 404, headers: streamedMediaHeaders() });
+  const { method, signal } = request;
+  if (signal?.aborted) return Promise.reject(signal.reason);
+
+  const { port1: port, port2: pagePort } = new MessageChannel();
+  return new Promise((resolve, reject) => {
+    let finished = false;
+    let responded = false;
+    let controller;
+    let resolvePull;
+
+    function finish(error, cancel = false) {
+      if (finished) return;
+      finished = true;
+      media.requests.delete(abort);
+      signal?.removeEventListener("abort", abort);
+      if (cancel) port.postMessage({ type: "cancel" });
+      port.close();
+      if (error) {
+        if (controller) controller.error(error);
+        else reject(error);
+      }
+      resolvePull?.();
+      resolvePull = undefined;
+    }
+
+    function abort() {
+      finish(
+        signal?.reason ??
+          new DOMException("Media request cancelled", "AbortError"),
+        true,
+      );
+    }
+
+    function respond(message) {
+      const { status, headers, hasBody } = message;
+      const responseHeaders = streamedMediaHeaders(new Headers(headers));
+      const body =
+        hasBody && method === "GET" && ![204, 205, 304].includes(status)
+          ? new ReadableStream(
+              {
+                start(streamController) {
+                  controller = streamController;
+                },
+                pull() {
+                  return new Promise((pulled) => {
+                    resolvePull = pulled;
+                    port.postMessage({ type: "pull" });
+                  });
+                },
+                cancel() {
+                  finish(undefined, true);
+                },
+              },
+              { highWaterMark: 0 },
+            )
+          : null;
+      const response = new Response(body, { status, headers: responseHeaders });
+      responded = true;
+      resolve(response);
+      if (!body) finish(undefined, hasBody);
+    }
+
+    function fail(message) {
+      if (finished) return;
+      if (!responded) {
+        resolve(
+          new Response(null, { status: 502, headers: streamedMediaHeaders() }),
+        );
+        finish(undefined, true);
+      } else {
+        finish(new Error(message || "Media transfer failed"), true);
+      }
+    }
+
+    port.onmessage = ({ data }) => {
+      if (finished) return;
+      try {
+        if (data?.type === "response" && !responded) void respond(data);
+        else if (data?.type === "chunk" && resolvePull) {
+          controller.enqueue(data.bytes);
+          resolvePull();
+          resolvePull = undefined;
+        } else if (data?.type === "done" && controller) {
+          controller.close();
+          finish();
+        } else {
+          fail(data?.message);
+        }
+      } catch {
+        fail();
+      }
+    };
+    port.addEventListener("close", () => {
+      if (!finished) fail();
+    });
+    port.onmessageerror = () => fail();
+    media.requests.add(abort);
+    signal?.addEventListener("abort", abort, { once: true });
+    try {
+      media.port.postMessage(
+        {
+          type: "request",
+          requestId: ++media.nextRequestId,
+          range: request.headers.get("range"),
+          method,
+        },
+        [pagePort],
+      );
+    } catch {
+      pagePort.close();
+      fail();
+    }
+  });
+}
+
 function relativeScopePath(url, scopeUrl) {
   if (url.origin !== scopeUrl.origin) return null;
   const scopePrefix = scopeUrl.pathname.replace(/\/$/, "");
@@ -440,7 +626,7 @@ function relativeScopePath(url, scopeUrl) {
  *
  * Explicitly excludes extensionless non-app pages (/design, /play), login
  * routes (case-insensitive), public share routes (/share/*, /remote/share/*),
- * API paths, assets, streamed downloads, and unknown paths so non-app HTML can
+ * API paths, assets, streamed media and downloads, and unknown paths so non-app HTML can
  * never enter or be served from the shared SPA shell cache.
  */
 function isAppShellRoute(url, scopeUrl) {
@@ -494,7 +680,9 @@ function isNonAppDocumentPath(relPath) {
     lower === "/assets" ||
     lower.startsWith("/assets/") ||
     lower === `/${STREAMED_DOWNLOAD_PATH}` ||
-    lower.startsWith(`/${STREAMED_DOWNLOAD_PATH}/`)
+    lower.startsWith(`/${STREAMED_DOWNLOAD_PATH}/`) ||
+    lower === `/${STREAMED_MEDIA_PATH}` ||
+    lower.startsWith(`/${STREAMED_MEDIA_PATH}/`)
   );
 }
 
@@ -1100,6 +1288,17 @@ self.addEventListener("fetch", (event) => {
   }
 
   const method = event.request.method || "GET";
+  const streamedMediaPrefix = `${scopePath}/${STREAMED_MEDIA_PATH}/`;
+  if (
+    (method === "GET" || method === "HEAD") &&
+    url.origin === scopeUrl.origin &&
+    url.pathname.startsWith(streamedMediaPrefix)
+  ) {
+    const id = url.pathname.slice(streamedMediaPrefix.length).split("/", 1)[0];
+    event.respondWith(serveStreamedMedia(id, event.request));
+    return;
+  }
+
   if (
     event.request.mode === "navigate" &&
     method === "GET" &&
@@ -1167,6 +1366,23 @@ self.addEventListener("message", async (event) => {
   }
   // "streamed-download-keepalive" needs no handling: receiving a message is
   // what keeps the worker alive while a download is still being written.
+
+  const type = event.data?.type;
+  if (type === "streamed-media-register") {
+    registerStreamedMedia(event.data.id, event.ports[0], event.source?.id);
+    return;
+  }
+  if (
+    type === "streamed-media-keepalive" ||
+    type === "streamed-media-unregister"
+  ) {
+    const media = getStreamedMedia(event.data.id);
+    if (media && media.clientId === event.source?.id) {
+      if (type === "streamed-media-keepalive") renewStreamedMedia(media);
+      else media.release();
+    }
+    return;
+  }
 
   if (event.data?.type === "setting-update") {
     const { key, value } = event.data;
