@@ -1,7 +1,6 @@
 import { spawnSync } from "node:child_process";
 
 const documentedExceptions = new Map([
-  ["https://github.com/advisories/GHSA-fc5q-39xc-vjpf", "picomatch"],
   ["https://github.com/advisories/GHSA-4x64-245j-54h4", "css-what"],
   ["https://github.com/advisories/GHSA-2xp8-p559-r942", "css-what"],
   ["https://github.com/advisories/GHSA-9j36-46c5-8qff", "css-what"],

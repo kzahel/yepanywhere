@@ -374,20 +374,55 @@ the CLI wrapper or attempts a separate platform-package install.
 
 ### Known-unreachable advisories
 
-Advisories triaged as unreachable are suppressed via
-`auditConfig.ignoreGhsas` in `pnpm-workspace.yaml`; that list and this
-table must stay in sync. Every ignored GHSA needs a row here, and removing a
-row means removing the ignore. Re-check when the listed trigger fires.
+Advisories triaged as unreachable are suppressed for the workspace by
+`auditConfig.ignoreGhsas` in `pnpm-workspace.yaml`, and for the website by
+`scripts/audit-site-dependencies.mjs`. Every suppressed GHSA needs a row
+here, and removing a row means removing the suppression; `pnpm lint` fails
+when they differ (`scripts/check-audit-exceptions.mjs`).
 
-| Advisory | Why unreachable | Revisit when |
-|---|---|---|
-| `glob` traversal continuing after cancellation ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)) | The push broker reaches `firebase-admin -> firestore -> google-gax -> rimraf@5 -> glob@10`. GAX's published build imports neither rimraf nor glob, and the push broker never invokes their CLIs. Patched glob 14 is outside rimraf 5's declared range | GAX or YA starts using glob traversal at runtime, or the dependency chain accepts the patched major |
-| `glob` absolute `ignore` bypass with braces in `root`/`cwd` ([GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)) | Same `google-gax@5 -> rimraf@5 -> glob@10` chain, which nothing executes: neither GAX's build nor Firestore's imports rimraf or glob. Only glob 14.0.6+ is patched, outside rimraf 5's range. `firebase-admin` 14.4+ (inside the push broker's `^14.2.0`) moves to Firestore 9 and GAX 6, which drop rimraf. That upgrade also moves `google-auth-library` 10 to 11 on the FCM send path, so it needs push delivery qualification beyond an audit repair | Same as the row above; on the `firebase-admin` 14.4+ upgrade, remove all four glob ignores and the `glob@10>minimatch` override |
-| `glob` `ignore` patterns built from unescaped directory names ([GHSA-ph72-6qx5-m2gq](https://github.com/advisories/GHSA-ph72-6qx5-m2gq)) and `childrenIgnored()` bypass for literal path prefixes ([GHSA-w4g8-mp59-hhc3](https://github.com/advisories/GHSA-w4g8-mp59-hhc3)) | Same unexecuted `rimraf@5 -> glob@10` chain. `gaxios@7.1.3` also declares rimraf; on 2027-01-01 no installed JavaScript in GAX, gaxios, gcp-metadata, google-auth-library, Firestore or `firebase-admin` imported rimraf or glob. Patched only in glob 15.0.5 and 15.0.14, outside rimraf 5's range | Same as the row above |
-| `uuid` buffer bounds (GHSA-w5hq-g745-h8pq) | Only path is `firebase-admin -> @google-cloud/storage -> gaxios@6`, which calls `uuid.v4()` with no arguments; the defect needs v3/v5/v6 with a caller-supplied `buf`. Patched only in `>=11.1.1`, outside gaxios 6's `^9` range | `firebase-admin`/`gaxios` declare uuid `>=11`, or a 9.x patch release appears |
-| `picomatch` denial of service ([GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)) | Workspace Vite tooling and website Astro/Vite tooling use repository-controlled patterns. The production workspace graph contains no `picomatch`, and deployed clients and Pages serve static assets. The website audit uses `scripts/audit-site-dependencies.mjs` to allow this advisory and its npm parent findings. | Update both lockfiles and remove both exceptions when a compatible patched release ships. Reassess if request-controlled patterns reach the tooling or the deployment uses a Node site runtime. |
-| `css-what` selector delimiter injection and deeply nested selector stack overflow ([GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4), [GHSA-2xp8-p559-r942](https://github.com/advisories/GHSA-2xp8-p559-r942), [GHSA-9j36-46c5-8qff](https://github.com/advisories/GHSA-9j36-46c5-8qff)) | Website build-only chain `astro -> svgo@4.1.0 -> css-select@6.0.0 -> css-what@7.0.0`. Only repository-controlled SVG/CSS assets are built into static GitHub Pages files; no untrusted selectors reach `svgo` or `css-what`, and the workspace graph does not include `css-what`. Patched `css-what >=8.1.0` is outside `svgo@4.1.0` and `css-select@6.0.0`'s `^7.0.0` range. Allowed in `scripts/audit-site-dependencies.mjs` alongside its npm parent findings. | Update `site/package-lock.json` and remove the three `css-what` exceptions once `astro`/`svgo` accepts `css-what >=8.1.0`, or reassess if untrusted inputs reach the website build. |
-| `domutils` CPU, stack and feed-size exhaustion on deeply nested or crafted documents ([GHSA-42h4-gpjh-8xhf](https://github.com/advisories/GHSA-42h4-gpjh-8xhf), [GHSA-qx47-vpjg-465w](https://github.com/advisories/GHSA-qx47-vpjg-465w), [GHSA-f3vc-4w2g-4762](https://github.com/advisories/GHSA-f3vc-4w2g-4762), [GHSA-5pwf-qwq7-cwxj](https://github.com/advisories/GHSA-5pwf-qwq7-cwxj), [GHSA-pvqx-4ghw-x6gp](https://github.com/advisories/GHSA-pvqx-4ghw-x6gp), [GHSA-67qx-9g9r-35qr](https://github.com/advisories/GHSA-67qx-9g9r-35qr)) | Website build-only chain `astro -> svgo@4.1.0 -> css-select@6.0.0 -> domutils@3.2.2`, the same one as the `css-what` row: only repository-controlled SVG assets are parsed, and the output is static. Patched `domutils >=4.1.0` is outside `css-select@6.0.0`'s `^3.2.2` range, and no 3.x fix exists. The workspace graph resolves the patched 4.1.2, so these are allowed only in `scripts/audit-site-dependencies.mjs`. | Same as the `css-what` row: remove both groups once `astro`/`svgo` accepts `css-select` 7, or reassess if untrusted inputs reach the website build. |
+An ignore is an observation about the installed versions, and it covers the
+advisory wherever it appears, including a path added later. So each row says
+how to check it again:
+
+- **Why unreachable** names the whole dependency path and what would have to
+  run for the defect to matter.
+- **Recheck** gives a command, what it showed, and the date. Write it so that
+  an agent with no other context can repeat it and see whether the answer
+  changed. A reason that no command can show names the file to read instead,
+  beside the command that finds the path. Write commands without `|`: a table
+  has to escape it, and a copied `\|` can match nothing and look like a pass.
+- **Revisit when** names the event that ends the exception.
+
+#### Re-auditing the exceptions
+
+Do this when a new advisory names a package in the table, when a dependency on
+one of its paths changes, during a security review, and otherwise when the
+oldest Recheck date is over three months old.
+
+1. Run `node scripts/check-audit-exceptions.mjs --live`. It audits as if
+   nothing were ignored, lists where each exception applies, and fails for one
+   that matches nothing, because the advisory was withdrawn or narrowed or the
+   package moved. Remove those.
+2. Compare every path with the row, using its `pnpm why -r` or `npm ls`; the
+   audit names only one path per advisory. A path the row does not name is
+   untriaged, whatever the reason says about the others.
+3. Repeat each row's Recheck against the installed packages rather than
+   trusting the recorded result, then update its result and date. If it no
+   longer holds, fix the dependency or remove the exception.
+4. See whether the Revisit event has happened, such as a parent that now
+   accepts the patched version.
+
+The first such pass (2027-01-01) removed two of six workspace ignores:
+GitHub withdrew the `picomatch` advisory GHSA-fc5q-39xc-vjpf on 2026-11-18,
+and GHSA-c6wh-w8c3-cv3g now covers only glob 14.0.0 to 14.0.5. It also found
+a second `uuid` caller that the row had not named.
+
+| Advisory | Why unreachable | Recheck | Revisit when |
+|---|---|---|---|
+| `glob` traversal continuing after cancellation ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)), `ignore` patterns built from unescaped directory names ([GHSA-ph72-6qx5-m2gq](https://github.com/advisories/GHSA-ph72-6qx5-m2gq)) and `childrenIgnored()` bypass for literal path prefixes ([GHSA-w4g8-mp59-hhc3](https://github.com/advisories/GHSA-w4g8-mp59-hhc3)) | The push broker reaches `firebase-admin -> firestore -> google-gax -> rimraf@5 -> glob@10`, and `gaxios@7` declares rimraf too. None of them imports rimraf or glob in its published build, and YA never runs their CLIs. The patched majors are outside rimraf 5's range | `pnpm why -r glob` shows only `rimraf@5` above it. `grep -rl -e "['\"]rimraf['\"]" -e "['\"]glob['\"]" --include=*.js --include=*.cjs --include=*.mjs node_modules/.pnpm/{google-gax,gaxios,gcp-metadata,google-auth-library,@google-cloud+firestore,firebase-admin}@*/node_modules` prints nothing (2027-01-01) | One of them or YA starts using glob at runtime, or the chain accepts a patched major. `firebase-admin` 14.4+ (inside the push broker's `^14.2.0`) moves to Firestore 9 and GAX 6, which drop rimraf; it also moves `google-auth-library` 10 to 11 on the FCM send path, so it needs push delivery qualification beyond an audit repair. On that upgrade, remove the three glob ignores and the `glob@10>minimatch` override |
+| `uuid` buffer bounds ([GHSA-w5hq-g745-h8pq](https://github.com/advisories/GHSA-w5hq-g745-h8pq)) | Only the push broker's `firebase-admin -> @google-cloud/storage` reaches uuid 9, through `gaxios@6` and `teeny-request@9`. Both call `uuid.v4()` with no arguments; the defect needs v3/v5/v6 with a caller-supplied `buf`. Patched only in `>=11.1.1`, outside both parents' ranges | `pnpm why -r uuid` shows only those two parents above uuid 9. `grep -rn uuid node_modules/.pnpm/{gaxios@6,teeny-request@}*/node_modules/{gaxios,teeny-request}/build/src --include=*.js` shows one `require` and one `v4()` call in each (2027-01-01) | Both parents declare uuid `>=11`, or a 9.x patch release appears |
+| `css-what` selector delimiter injection and deeply nested selector stack overflow ([GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4), [GHSA-2xp8-p559-r942](https://github.com/advisories/GHSA-2xp8-p559-r942), [GHSA-9j36-46c5-8qff](https://github.com/advisories/GHSA-9j36-46c5-8qff)) | Website build only: `astro -> svgo@4.1.0 -> css-select@6.0.0 -> css-what@7.0.0`. Only repository-controlled SVG/CSS assets are built into static GitHub Pages files, so no untrusted selector reaches it. Patched `css-what >=8.1.0` is outside both parents' `^7.0.0` range | `cd site && npm ls css-what --package-lock-only` shows only the svgo path, and `pnpm why -r css-what` shows none in the workspace. `site/astro.config.mjs` sets no server `output` or adapter (2027-01-01) | `npm view svgo dependencies.css-select` allows 7, or untrusted input reaches the website build. Then update `site/package-lock.json` and remove these |
+| `domutils` CPU, stack and feed-size exhaustion on deeply nested or crafted documents ([GHSA-42h4-gpjh-8xhf](https://github.com/advisories/GHSA-42h4-gpjh-8xhf), [GHSA-qx47-vpjg-465w](https://github.com/advisories/GHSA-qx47-vpjg-465w), [GHSA-f3vc-4w2g-4762](https://github.com/advisories/GHSA-f3vc-4w2g-4762), [GHSA-5pwf-qwq7-cwxj](https://github.com/advisories/GHSA-5pwf-qwq7-cwxj), [GHSA-pvqx-4ghw-x6gp](https://github.com/advisories/GHSA-pvqx-4ghw-x6gp), [GHSA-67qx-9g9r-35qr](https://github.com/advisories/GHSA-67qx-9g9r-35qr)) | Website build only: `astro -> svgo@4.1.0 -> css-select@6.0.0 -> domutils@3.2.2`, parsing the same repository-controlled assets. Patched `domutils >=4.1.0` is outside `css-select@6.0.0`'s `^3.2.2` range, and no 3.x fix exists. The workspace has the patched 4.1.2, so these are allowed for the website only | `cd site && npm ls domutils --package-lock-only` shows only the svgo path; the static-site check is the one in the `css-what` row (2027-01-01) | Same as the `css-what` row |
 
 Anything not on this list is untriaged — treat a new advisory as actionable.
 

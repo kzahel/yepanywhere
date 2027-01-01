@@ -710,6 +710,12 @@ beyond its stated exclusions is a finding. So is any change that widens an
 exclusion or adds a new restricted principal without first updating this
 contract.
 
+Ignored dependency advisories are part of that review. Each one rests on a
+claim about the installed packages that upgrades and edits to the advisory can
+make false without any failing check, so a review repeats the recorded rechecks
+instead of accepting the reasons
+([how](../docs/development/dependencies.md#re-auditing-the-exceptions)).
+
 ## Related Notes
 
 - [`active-content-security.md`](active-content-security.md) records the
