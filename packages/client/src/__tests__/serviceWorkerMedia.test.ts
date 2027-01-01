@@ -47,7 +47,7 @@ function scriptedPage(id: string, ...replies: unknown[]): WorkerPage {
 function installWorker({
   current = true,
   otherPages = [] as WorkerPage[],
-  onGreeting = () => undefined as void,
+  onGreeting = (): void => undefined,
 } = {}) {
   const workerListeners = new Map<string, Listener>();
   const pageListeners = new Set<Listener>();
