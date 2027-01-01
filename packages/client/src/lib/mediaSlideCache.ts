@@ -1,6 +1,7 @@
 import type { LocalResourceMediaType } from "@yep-anywhere/shared";
-import type { MediaProgressListener } from "./localMediaSource";
+import type { MediaPlayerUrl, MediaProgressListener } from "./localMediaSource";
 import type { MediaDownloadProgress } from "./mediaDownloadProgress";
+import type { ResourceDownload } from "./resourceDownload";
 import { registerStreamedMedia } from "./streamedMedia";
 import { getPathBasename } from "./text";
 import type { SourceTransport } from "./transport";
@@ -28,12 +29,16 @@ export interface MediaSlideRequest {
   path: string;
   mediaType: LocalResourceMediaType;
   directUrl: string | null;
+  /** A source's own way to open a player's URL, used before `streamApiPath`. */
+  openPlayer?: (signal: AbortSignal) => Promise<MediaPlayerUrl>;
   /** API path the service worker can stream; the `Blob` is its fallback. */
   streamApiPath?: string | null;
   fetchBlob: (
     signal: AbortSignal,
     onProgress?: MediaProgressListener,
   ) => Promise<Blob>;
+  /** Saves the source again in full, for a slide that holds no `Blob`. */
+  download: ResourceDownload;
 }
 
 export interface MediaSlide {
@@ -190,16 +195,20 @@ export class MediaSlideCache {
   }
 
   private async stream(
-    { key, path, streamApiPath }: MediaSlideRequest,
+    { key, openPlayer, path, streamApiPath }: MediaSlideRequest,
     signal: AbortSignal,
   ): Promise<MediaSlide | undefined> {
-    if (!streamApiPath || this.blobOnly.has(key)) return undefined;
-    const handle = await registerStreamedMedia(
-      streamApiPath,
-      getPathBasename(path),
-      this.transport,
-      { signal },
-    );
+    if (this.blobOnly.has(key)) return undefined;
+    let handle: MediaPlayerUrl | null;
+    if (openPlayer) handle = await openPlayer(signal);
+    else if (streamApiPath)
+      handle = await registerStreamedMedia(
+        streamApiPath,
+        getPathBasename(path),
+        this.transport,
+        { signal },
+      );
+    else return undefined;
     if (signal.aborted) {
       handle?.release();
       signal.throwIfAborted();

@@ -281,11 +281,16 @@ export function sendRelayResponse(
     return;
   }
 
+  // A share viewer reads a file in ranges and can check each one's length.
+  const contentLength =
+    audience === "public-resource" && response.headers.get("Content-Length");
   const message = {
     type: "response" as const,
     id: request.id,
     status: response.status,
-    headers,
+    headers: contentLength
+      ? { ...headers, "content-length": contentLength }
+      : headers,
   };
   const stats = relayResponseSerializationStats;
   const { body, jsonText } = decodeRelayBody(bytes, encoding);

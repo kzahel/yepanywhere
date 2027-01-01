@@ -90,6 +90,10 @@ From a session's **Share** action you can create a read-only link:
   project, so later edits can be exposed; owner and viewer then see a warning
   saying so.
 
+A live link can also open images, video and audio stored outside the project,
+if the conversation shows them and they are in a folder allowed under the
+server's file access setting. Frozen links can't open files outside the project.
+
 A session can have several links; each is revoked independently. Source
 Control is never exposed through a share.
 

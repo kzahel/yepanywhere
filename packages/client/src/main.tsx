@@ -31,6 +31,7 @@ import { I18nProvider, useI18n } from "./i18n";
 import { installFontDiagnostics } from "./lib/diagnostics/fontDiagnostics";
 import { installModifierChordTracking } from "./lib/modifierChords";
 import { preloadableComponent } from "./lib/preloadableComponent";
+import { isPublicSharePath, PublicShareRoutes } from "./PublicShareRoutes";
 import "./styles/purposeGlobals";
 
 const App = preloadableComponent(async () => ({
@@ -268,10 +269,22 @@ if (import.meta.env.DEV && window.location.port === String(__VITE_DEV_PORT__)) {
   initializeTooltipAppearance();
   initializeUnicodeProseMath();
 
-  // Register SW at startup so PWA install is available without visiting settings
-  void import("./lib/registerServiceWorker").then(
-    ({ registerServiceWorkerAtStartup }) => registerServiceWorkerAtStartup(),
-  );
+  // Get base URL for router (Vite sets this based on --base flag)
+  // Remove trailing slash for BrowserRouter basename
+  const basename = import.meta.env.BASE_URL.replace(/\/$/, "") || undefined;
+
+  const initialPath = basename
+    ? window.location.pathname.slice(basename.length)
+    : window.location.pathname;
+  const opensPublicShare = isPublicSharePath(initialPath);
+
+  // Register SW at startup so PWA install is available without visiting
+  // settings. It asks the owner's settings first, which a share's reader may
+  // not see, and a share read from its own server needs no worker.
+  if (!opensPublicShare)
+    void import("./lib/registerServiceWorker").then(
+      ({ registerServiceWorkerAtStartup }) => registerServiceWorkerAtStartup(),
+    );
 
   if (import.meta.env.VITE_E2E_SOURCE_TRANSPORT_SMOKE === "true") {
     void import("./lib/e2e/sourceTransportCoexistenceSmoke").then(
@@ -284,13 +297,6 @@ if (import.meta.env.DEV && window.location.port === String(__VITE_DEV_PORT__)) {
   // SSE activity stream connection is managed by useActivityBusConnection hook
   // in App.tsx, which connects only when authenticated (or auth is disabled)
 
-  // Get base URL for router (Vite sets this based on --base flag)
-  // Remove trailing slash for BrowserRouter basename
-  const basename = import.meta.env.BASE_URL.replace(/\/$/, "") || undefined;
-
-  const initialPath = basename
-    ? window.location.pathname.slice(basename.length)
-    : window.location.pathname;
   let initialModules: Promise<unknown> | undefined;
   // Start independent downloads before lazy ancestors can serialize them.
   // Route error boundaries retain ownership of any import failure's UI.
@@ -317,143 +323,150 @@ if (import.meta.env.DEV && window.location.port === String(__VITE_DEV_PORT__)) {
           <PrebootComposerRetirement />
           <I18nProvider>
             <ConfirmDialogHost />
-            <RouteModule>
-              <App>
-                <Routes>
-                  <Route
-                    path="/"
-                    element={<Navigate to="/projects" replace />}
-                  />
-                  {/* Login page (no layout wrapper) */}
-                  <Route path="/login" element={routeModule(<LoginPage />)} />
-                  {/* IMPORTANT: Keep routes in sync with remote-main.tsx — adding a route here? Add it there too! */}
-                  <Route
-                    element={
-                      <RouteModule>
-                        <NavigationLayout
-                          sessionElement={(
-                            route,
-                            { parked, progressiveRenderPauseSignal },
-                          ) => (
-                            <RouteModule key={route.key}>
-                              <SessionPage
-                                projectId={route.projectId}
-                                sessionId={route.sessionId}
-                                routeLocation={route.location}
-                                isDomLingerParked={parked}
-                                progressiveRenderPauseSignal={
-                                  progressiveRenderPauseSignal
-                                }
-                              />
-                            </RouteModule>
-                          )}
-                        />
-                      </RouteModule>
-                    }
-                  >
+            {opensPublicShare ? (
+              <PublicShareRoutes />
+            ) : (
+              <RouteModule>
+                <App>
+                  <Routes>
                     <Route
-                      path="/projects"
-                      element={routeModule(<ProjectsPage />)}
+                      path="/"
+                      element={<Navigate to="/projects" replace />}
                     />
+                    {/* Login page (no layout wrapper) */}
+                    <Route path="/login" element={routeModule(<LoginPage />)} />
+                    {/* IMPORTANT: Keep routes in sync with remote-main.tsx — adding a route here? Add it there too! */}
                     <Route
-                      path="/sessions"
-                      element={routeModule(<GlobalSessionsPage />)}
-                    />
+                      element={
+                        <RouteModule>
+                          <NavigationLayout
+                            sessionElement={(
+                              route,
+                              { parked, progressiveRenderPauseSignal },
+                            ) => (
+                              <RouteModule key={route.key}>
+                                <SessionPage
+                                  projectId={route.projectId}
+                                  sessionId={route.sessionId}
+                                  routeLocation={route.location}
+                                  isDomLingerParked={parked}
+                                  progressiveRenderPauseSignal={
+                                    progressiveRenderPauseSignal
+                                  }
+                                />
+                              </RouteModule>
+                            )}
+                          />
+                        </RouteModule>
+                      }
+                    >
+                      <Route
+                        path="/projects"
+                        element={routeModule(<ProjectsPage />)}
+                      />
+                      <Route
+                        path="/sessions"
+                        element={routeModule(<GlobalSessionsPage />)}
+                      />
+                      <Route
+                        path="/agents"
+                        element={routeModule(<AgentsPage />)}
+                      />
+                      <Route
+                        path="/routers"
+                        element={routeModule(<RouterDashboardPage />)}
+                      />
+                      <Route
+                        path="/issues"
+                        element={routeModule(<IssuesPage />)}
+                      />
+                      <Route
+                        path="/media"
+                        element={routeModule(<MediaGalleryPage />)}
+                      />
+                      <Route
+                        path="/projects/:projectId/media"
+                        element={routeModule(<MediaGalleryPage />)}
+                      />
+                      <Route
+                        path="/inbox"
+                        element={routeModule(<InboxPage />)}
+                      />
+                      <Route
+                        path="/settings"
+                        element={routeModule(<SettingsLayout />)}
+                      />
+                      <Route
+                        path="/settings/:category"
+                        element={routeModule(<SettingsLayout />)}
+                      />
+                      {/* Project-scoped pages */}
+                      <Route
+                        path="/projects/:projectId/app"
+                        element={routeModule(<ProjectAppPage />)}
+                      />
+                      <Route
+                        path="/projects/:projectId"
+                        element={<Navigate to="/sessions" replace />}
+                      />
+                      <Route
+                        path="/git-status"
+                        element={routeModule(<GitStatusPage />)}
+                      />
+                      <Route
+                        path="/provider-sign-in/:provider"
+                        element={routeModule(<ProviderSignInPage />)}
+                      />
+                      <Route
+                        path="/bang-commands"
+                        element={routeModule(<BangCommandsPage />)}
+                      />
+                      <Route
+                        path="/devices"
+                        element={routeModule(<EmulatorPage />)}
+                      />
+                      <Route
+                        path="/devices/:deviceId"
+                        element={routeModule(<EmulatorPage />)}
+                      />
+                      <Route
+                        path="/new-session"
+                        element={routeModule(<NewSessionPage />)}
+                      />
+                      <Route
+                        path="/projects/:projectId/file"
+                        element={routeModule(<FilePage />)}
+                      />
+                      <Route
+                        path="/projects/:projectId/browse"
+                        element={routeModule(<LocalSourcePage />)}
+                      />
+                      <Route
+                        path="/file-view"
+                        element={routeModule(<ViewerModePage />)}
+                      />
+                      <Route
+                        path="/projects/:projectId/sessions/:sessionId"
+                        element={routeModule(<SessionDomLingerRouteMarker />)}
+                      />
+                      <Route
+                        path="/projects/:projectId/sessions/:nativeFamily/:nativeId"
+                        element={routeModule(<NativeSessionPathRoute />)}
+                      />
+                      <Route
+                        path="/projects/:projectId/sessions/:sessionId/agents/:agentId"
+                        element={routeModule(<ProviderChildSessionPage />)}
+                      />
+                    </Route>
+                    {/* Activity page has its own layout */}
                     <Route
-                      path="/agents"
-                      element={routeModule(<AgentsPage />)}
+                      path="/activity"
+                      element={routeModule(<ActivityPage />)}
                     />
-                    <Route
-                      path="/routers"
-                      element={routeModule(<RouterDashboardPage />)}
-                    />
-                    <Route
-                      path="/issues"
-                      element={routeModule(<IssuesPage />)}
-                    />
-                    <Route
-                      path="/media"
-                      element={routeModule(<MediaGalleryPage />)}
-                    />
-                    <Route
-                      path="/projects/:projectId/media"
-                      element={routeModule(<MediaGalleryPage />)}
-                    />
-                    <Route path="/inbox" element={routeModule(<InboxPage />)} />
-                    <Route
-                      path="/settings"
-                      element={routeModule(<SettingsLayout />)}
-                    />
-                    <Route
-                      path="/settings/:category"
-                      element={routeModule(<SettingsLayout />)}
-                    />
-                    {/* Project-scoped pages */}
-                    <Route
-                      path="/projects/:projectId/app"
-                      element={routeModule(<ProjectAppPage />)}
-                    />
-                    <Route
-                      path="/projects/:projectId"
-                      element={<Navigate to="/sessions" replace />}
-                    />
-                    <Route
-                      path="/git-status"
-                      element={routeModule(<GitStatusPage />)}
-                    />
-                    <Route
-                      path="/provider-sign-in/:provider"
-                      element={routeModule(<ProviderSignInPage />)}
-                    />
-                    <Route
-                      path="/bang-commands"
-                      element={routeModule(<BangCommandsPage />)}
-                    />
-                    <Route
-                      path="/devices"
-                      element={routeModule(<EmulatorPage />)}
-                    />
-                    <Route
-                      path="/devices/:deviceId"
-                      element={routeModule(<EmulatorPage />)}
-                    />
-                    <Route
-                      path="/new-session"
-                      element={routeModule(<NewSessionPage />)}
-                    />
-                    <Route
-                      path="/projects/:projectId/file"
-                      element={routeModule(<FilePage />)}
-                    />
-                    <Route
-                      path="/projects/:projectId/browse"
-                      element={routeModule(<LocalSourcePage />)}
-                    />
-                    <Route
-                      path="/file-view"
-                      element={routeModule(<ViewerModePage />)}
-                    />
-                    <Route
-                      path="/projects/:projectId/sessions/:sessionId"
-                      element={routeModule(<SessionDomLingerRouteMarker />)}
-                    />
-                    <Route
-                      path="/projects/:projectId/sessions/:nativeFamily/:nativeId"
-                      element={routeModule(<NativeSessionPathRoute />)}
-                    />
-                    <Route
-                      path="/projects/:projectId/sessions/:sessionId/agents/:agentId"
-                      element={routeModule(<ProviderChildSessionPage />)}
-                    />
-                  </Route>
-                  {/* Activity page has its own layout */}
-                  <Route
-                    path="/activity"
-                    element={routeModule(<ActivityPage />)}
-                  />
-                </Routes>
-              </App>
-            </RouteModule>
+                  </Routes>
+                </App>
+              </RouteModule>
+            )}
           </I18nProvider>
         </BrowserRouter>
       </ErrorBoundary>

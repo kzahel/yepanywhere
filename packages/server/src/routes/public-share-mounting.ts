@@ -315,6 +315,7 @@ export function mountPublicShareRoutes(
         projectRoot?: string;
         admittedFile?: AdmittedFileIdentity;
         viewMode?: "full" | "range";
+        rangeHeaders?: Record<string, string>;
       },
     ): Promise<Response> => {
       const searchParams = new URLSearchParams({ path: filePath });
@@ -358,7 +359,10 @@ export function mountPublicShareRoutes(
               admittedFile: fileOptions.admittedFile,
             }),
       });
-      return await shareFiles.request(`/${projectId}/${route}?${searchParams}`);
+      return await shareFiles.request(
+        `/${projectId}/${route}?${searchParams}`,
+        { headers: fileOptions.rangeHeaders },
+      );
     };
 
     const publicShareDeps = {

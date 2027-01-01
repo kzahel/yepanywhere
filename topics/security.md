@@ -626,6 +626,14 @@ visible from the transcript, the route may also serve bounded local media assets
 referenced by that document so public preview images do not fall through to
 login-gated local routes.
 
+A live session share also serves image, video and audio files outside its
+project when its transcript shows them and the owner's local file policy admits
+them, checked on every read. It refuses every other outside file, and a frozen
+session share refuses them all. See [media outside the
+project](relay-origin-and-share-gating.md#media-outside-the-project). A live
+file share follows its root's links instead, and serves a linked outside file
+under the same policy.
+
 Public authorization follows captured share-visible links; it is not a general
 filesystem discovery facility:
 
@@ -662,10 +670,10 @@ unauthenticated public share recipient.
 
 Until a captured allowed-path set exists, public-share viewers must not follow
 local/authenticated file links into the normal app. A share-scoped relay request
-is acceptable for transcript-visible project files; otherwise blocking the click
-with an explicit notice is preferable to falling through to Remote Access login,
-which incorrectly suggests the public viewer should authenticate to read a
-secret-link snapshot.
+is acceptable for transcript-visible project files and the outside media above;
+otherwise blocking the click with an explicit notice is preferable to falling
+through to Remote Access login, which incorrectly suggests the public viewer
+should authenticate to read a secret-link snapshot.
 
 ## Public Share Transcript Secrets
 

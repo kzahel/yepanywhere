@@ -20,6 +20,7 @@ import type {
   ProjectBossSettings,
 } from "@yep-anywhere/shared";
 import type { MediaGallerySettings } from "@yep-anywhere/shared/media-gallery";
+import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useOptionalRemoteConnection } from "../contexts/RemoteConnectionContext";
 import {
   ensureClientQuery,
@@ -156,11 +157,14 @@ export function useServerSettings(): UseServerSettingsResult {
   const hasResolvedRemoteSource =
     sourceKey !== LOCAL_CLIENT_SUMMARY_SOURCE_KEY &&
     sourceKey !== REMOTE_NONE_CLIENT_SUMMARY_SOURCE_KEY;
+  // A share's reader may not see its server's settings, signed in or not.
+  const inPublicShare = usePublicShareContext() !== null;
   const ready =
-    !isRemoteClient() ||
-    (remoteConnection !== null &&
-      remoteConnection.connection !== null &&
-      hasResolvedRemoteSource);
+    !inPublicShare &&
+    (!isRemoteClient() ||
+      (remoteConnection !== null &&
+        remoteConnection.connection !== null &&
+        hasResolvedRemoteSource));
   const snapshot = useServerSettingsSnapshot(sourceKey);
   const [mutationError, setMutationError] = useState<string | null>(null);
 

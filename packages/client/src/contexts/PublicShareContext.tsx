@@ -1,13 +1,17 @@
 import { createContext, type ReactNode, useContext } from "react";
 import { setShareMemberParam } from "../lib/publicShareDelegation";
-import { normalizePublicShareFilePath } from "../lib/publicShareFiles";
+import { isDirectPublicShare } from "../lib/publicShareDirectConnection";
+import { publicShareFilePath } from "../lib/publicShareFiles";
 
 export interface PublicShareContextValue {
   projectId: string | null;
   relayUrl: string;
+  /** The host behind the relay; empty when this page's own server serves it. */
   relayUsername: string;
   secret: string;
   standaloneFile?: boolean;
+  /** A live session's share, which also reaches media outside its project. */
+  outsideMedia?: boolean;
   viewerId?: string;
   /** The included session this content came from; absent for the root. */
   memberKey?: string;
@@ -43,16 +47,6 @@ function decodeURIComponentSafe(value: string): string | null {
   }
 }
 
-/**
- * The share path a written path names for this viewer's grant: a live file
- * share also reaches linked files outside its project, by absolute path.
- */
-function shareFilePath(filePath: string, context: PublicShareContextValue) {
-  return normalizePublicShareFilePath(filePath, context.projectId, {
-    outsideProject: context.standaloneFile === true,
-  });
-}
-
 export function buildPublicShareFileHref(
   context: PublicShareContextValue,
   options: {
@@ -64,7 +58,7 @@ export function buildPublicShareFileHref(
     viewMode?: PublicShareFileViewMode;
   },
 ): string | null {
-  const normalized = shareFilePath(options.filePath, context);
+  const normalized = publicShareFilePath(context, options.filePath);
   if (!normalized) {
     return null;
   }
@@ -74,8 +68,10 @@ export function buildPublicShareFileHref(
     options.currentHref ?? window.location.href,
   );
   url.searchParams.set("path", normalized.path);
-  url.searchParams.set("h", context.relayUsername);
-  url.searchParams.set("r", context.relayUrl);
+  if (!isDirectPublicShare(context)) {
+    url.searchParams.set("h", context.relayUsername);
+    url.searchParams.set("r", context.relayUrl);
+  }
   if (context.projectId) {
     url.searchParams.set("projectId", context.projectId);
   }
@@ -146,7 +142,7 @@ function getPublicShareFileReferenceFromLocalAppHref(
     if (!filePath) {
       return null;
     }
-    const normalized = shareFilePath(filePath, context);
+    const normalized = publicShareFilePath(context, filePath);
     return normalized
       ? {
           path: normalized.path,
@@ -175,7 +171,7 @@ function getPublicShareFileReferenceFromLocalAppHref(
     if (!filePath) {
       return null;
     }
-    const normalized = shareFilePath(filePath, context);
+    const normalized = publicShareFilePath(context, filePath);
     return normalized ? { path: normalized.path } : null;
   }
 
@@ -187,7 +183,7 @@ function getPublicShareFileReferenceFromLocalAppHref(
     if (!filePath) {
       return null;
     }
-    const normalized = shareFilePath(filePath, context);
+    const normalized = publicShareFilePath(context, filePath);
     return normalized
       ? {
           path: normalized.path,
@@ -305,7 +301,7 @@ export function rewritePublicShareLocalAppLinks(
     if (!filePath) {
       continue;
     }
-    const normalized = shareFilePath(filePath, context);
+    const normalized = publicShareFilePath(context, filePath);
     if (normalized) {
       preview.setAttribute("data-public-share-src-path", normalized.path);
     }

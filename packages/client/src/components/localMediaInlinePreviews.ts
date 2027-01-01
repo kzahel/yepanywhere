@@ -1,9 +1,12 @@
 import type { LocalResourceMediaType } from "@yep-anywhere/shared";
 import { type RefObject, useEffect } from "react";
+import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useInlineMedia } from "../hooks/useInlineMedia";
 import { useLocalFileScope } from "../hooks/useLocalFileScope";
+import { usePublicShareMediaSource } from "../hooks/usePublicShareMediaSource";
 import {
+  enqueueThumbnail,
   loadInlineThumbnail,
   THUMB_WIDTH,
   whenNearViewport,
@@ -38,7 +41,8 @@ const inlinePreviewClass = {
 
 interface MediaLoad {
   media?: { url: string; sizing: ImageSizing };
-  objectUrl?: string;
+  /** Ends the URL in `media`, where something holds it open. */
+  releaseUrl?: () => void;
   /** Settles once `media` is set. Absent for media that needs no fetch. */
   promise?: Promise<void>;
   /** A later preview of the same media tries again. */
@@ -105,12 +109,15 @@ function renderInlinePreview(
 export function useLocalMediaInlinePreviews(
   rootRef: RefObject<HTMLElement | null>,
   refreshKey?: unknown,
-  mediaSource?: LocalMediaSource,
+  ownMediaSource?: LocalMediaSource,
   options: { suppressAutomaticImages?: boolean } = {},
 ) {
-  const { inlineMediaExpandedByDefault } = useInlineMedia();
+  const { inlineMediaExpandedByDefault, inlinePlayersExpandedByDefault } =
+    useInlineMedia();
   const { sourceKey, transport } = useCurrentSourceRuntime();
   const fileScope = useLocalFileScope();
+  const mediaSource = usePublicShareMediaSource(ownMediaSource);
+  const inShare = usePublicShareContext() !== null;
 
   useEffect(() => {
     void refreshKey;
@@ -168,10 +175,12 @@ export function useLocalMediaInlinePreviews(
       for (const toggle of toggles) {
         if (toggle.dataset.userToggled === "true") continue;
         const mediaType = getInlineMediaType(toggle);
+        const imageExpanded =
+          inlineMediaExpandedByDefault && !options.suppressAutomaticImages;
         const defaultExpanded =
-          options.suppressAutomaticImages && mediaType === "image"
-            ? false
-            : inlineMediaExpandedByDefault;
+          mediaType === "image"
+            ? imageExpanded
+            : inlinePlayersExpandedByDefault;
         if (toggle.dataset.defaultExpanded === String(defaultExpanded)) {
           continue;
         }
@@ -197,7 +206,7 @@ export function useLocalMediaInlinePreviews(
         release: () => {
           controller.abort();
           loads.delete(cacheKey);
-          if (load.objectUrl) URL.revokeObjectURL(load.objectUrl);
+          load.releaseUrl?.();
         },
       };
       loads.set(cacheKey, load);
@@ -214,6 +223,31 @@ export function useLocalMediaInlinePreviews(
         return load;
       }
 
+      const openPlayer = mediaSource?.openPlayer;
+      if (mediaType !== "image" && openPlayer) {
+        load.promise = openPlayer(path, controller.signal)
+          .then(({ url, release }) => {
+            if (controller.signal.aborted) release();
+            controller.signal.throwIfAborted();
+            load.releaseUrl = release;
+            load.media = { url, sizing: "raster" };
+          })
+          .catch((error) => {
+            load.failed = true;
+            throw error;
+          });
+        return load;
+      }
+
+      const readBytes = () =>
+        fetchLocalMediaBlob(
+          path,
+          mediaSource,
+          "inline",
+          transport,
+          fileScope,
+          inShare ? controller.signal : undefined,
+        );
       const thumbnailPath = relayedThumbnailPath(path, mediaType);
       load.promise = (
         thumbnailPath
@@ -224,19 +258,17 @@ export function useLocalMediaInlinePreviews(
               transport,
               signal: controller.signal,
             })
-          : fetchLocalMediaBlob(
-              path,
-              mediaSource,
-              "inline",
-              transport,
-              fileScope,
-            )
+          : inShare
+            ? enqueueThumbnail(sourceKey, controller.signal, readBytes)
+            : readBytes()
       )
         .then(async (blob) => {
           controller.signal.throwIfAborted();
-          load.objectUrl = URL.createObjectURL(blob);
+          if (!blob) return;
+          const url = URL.createObjectURL(blob);
+          load.releaseUrl = () => URL.revokeObjectURL(url);
           const sizing = await describeImageSizing(blob, path);
-          load.media = { url: load.objectUrl, sizing };
+          load.media = { url, sizing };
         })
         .catch((error) => {
           load.failed = true;
@@ -323,7 +355,8 @@ export function useLocalMediaInlinePreviews(
         const preview: MountedPreview = { cacheKey };
         mounted.set(element, preview);
         const mount = () => mountPreview(element, cacheKey, path, mediaType);
-        if (relayedThumbnailPath(path, mediaType) && !loads.has(cacheKey))
+        const waits = inShare || relayedThumbnailPath(path, mediaType);
+        if (waits && !loads.has(cacheKey))
           preview.stopWaiting = whenNearViewport(element, mount);
         else mount();
       }
@@ -352,6 +385,8 @@ export function useLocalMediaInlinePreviews(
     };
   }, [
     inlineMediaExpandedByDefault,
+    inlinePlayersExpandedByDefault,
+    inShare,
     rootRef,
     refreshKey,
     mediaSource,

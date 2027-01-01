@@ -18,22 +18,27 @@ export class PublicShareRelayError extends Error {
   }
 }
 
+/** What the server said went wrong, for a response with an error status. */
+export function publicShareResponseError(
+  response: Pick<RelayResponse, "status" | "body">,
+): PublicShareRelayError {
+  const body = response.body as
+    | { error?: unknown; retryable?: unknown }
+    | string
+    | null;
+  const said = body && typeof body === "object" ? body : null;
+  let message = `Share request failed (HTTP ${response.status})`;
+  if (response.status === 404) message = "Share not found";
+  if (typeof said?.error === "string") message = said.error;
+  return new PublicShareRelayError(
+    message,
+    response.status,
+    said?.retryable === true,
+  );
+}
+
 export function parsePublicShareJsonResponse(response: RelayResponse): unknown {
-  if (response.status >= 400) {
-    const body = response.body as
-      | { error?: unknown; retryable?: unknown }
-      | string
-      | null;
-    const message =
-      body && typeof body === "object" && typeof body.error === "string"
-        ? body.error
-        : "Share not found";
-    throw new PublicShareRelayError(
-      message,
-      response.status,
-      Boolean(body && typeof body === "object" && body.retryable === true),
-    );
-  }
+  if (response.status >= 400) throw publicShareResponseError(response);
   if (response.status !== 200) {
     throw new PublicShareRelayError(
       "Share returned an unexpected response",

@@ -19,7 +19,9 @@ import type {
   PublicShareService,
 } from "../services/PublicShareService.js";
 import type { Message } from "../supervisor/types.js";
+import { LOCAL_MEDIA_EXTENSIONS } from "./local-resource-policy.js";
 import type { AdmittedFileIdentity } from "./mutable-file-cache.js";
+import { createShownFileMemory } from "./public-share-shown-files.js";
 import { canonicalizeManagedAttachmentPath } from "../uploads/attachmentAccess.js";
 import {
   cachedLinkedSite,
@@ -223,6 +225,21 @@ function collectPublicShareVisibleProjectFiles(
   return files;
 }
 
+/** Absolute paths of the media outside the project this session shows. */
+function collectOutsideVisibleMedia(
+  session: AppSession,
+  projectRoot: string,
+  projectId: UrlProjectId,
+): Set<string> {
+  const files = new Set<string>();
+  for (const path of visibleTranscriptFilePaths(session, projectId)) {
+    const outside = outsideProjectSharePath(path, projectRoot);
+    if (outside && hasPublicShareExtension(outside, LOCAL_MEDIA_EXTENSIONS))
+      files.add(outside);
+  }
+  return files;
+}
+
 function extractLocalRenderReferences(content: string): string[] {
   const references = new Set<string>();
   const markdownLinkPattern =
@@ -412,6 +429,25 @@ async function liveTranscriptShowsFile(
   return false;
 }
 
+/**
+ * Whether a live share's current transcript itself shows this media file from
+ * outside the project. What an in-project document embeds does not count.
+ */
+async function liveTranscriptShowsOutsideMedia(
+  session: AppSession,
+  outsidePath: string,
+  projectRoot: string,
+  projectId: UrlProjectId,
+): Promise<boolean> {
+  const messages = rowsThatCouldLink(session, [posix.basename(outsidePath)]);
+  await augmentPublicShareMessages(messages as Message[], projectId);
+  return collectOutsideVisibleMedia(
+    { ...session, messages },
+    projectRoot,
+    projectId,
+  ).has(outsidePath);
+}
+
 type PublicFileShareRecord = NonNullable<
   ReturnType<PublicShareService["getFileRecordBySecret"]>
 >;
@@ -462,8 +498,9 @@ async function linkedFileShareSite(
 }
 
 /**
- * The absolute path a file share request names outside the share's project,
- * normalized as its walk names paths; null when it is not absolute.
+ * The absolute path a share request or transcript names outside the share's
+ * project, normalized as a file share's walk names paths; null when it is not
+ * absolute or is inside the project.
  */
 function outsideProjectSharePath(
   rawPath: string,
@@ -471,9 +508,21 @@ function outsideProjectSharePath(
 ): string | null {
   const { path: parsedPath } = parseLineColumn(rawPath);
   const flavor = getSharePathFlavor(projectRoot);
-  return isAbsoluteSharePath(parsedPath, flavor)
-    ? resolveSharePath(parsedPath, "", flavor).replaceAll("\\", "/")
-    : null;
+  if (!isAbsoluteSharePath(parsedPath, flavor)) return null;
+  const absolutePath = resolveSharePath(parsedPath, "", flavor);
+  return isPathInsideDirectory(absolutePath, projectRoot)
+    ? null
+    : absolutePath.replaceAll("\\", "/");
+}
+
+/** The file the local file policy admits now, for a read outside the project. */
+async function admitOutsideFile(
+  deps: PublicSharePublicRoutesDeps,
+  outsidePath: string,
+): Promise<{ admittedFile: AdmittedFileIdentity } | null> {
+  const allowed =
+    await deps.localFilePolicy?.resolveAllowedFilePath(outsidePath);
+  return allowed?.ok ? { admittedFile: allowed.file.stats } : null;
 }
 
 export function buildDirectPublicSharePresentation(
@@ -569,9 +618,54 @@ async function authorizeLinkedShareFile(
   if (!site.files.some((file) => file.path === target)) return null;
   if (!outsidePath) return {};
   // A reused walk predates any policy change; the read must not.
-  const allowed =
-    await deps.localFilePolicy?.resolveAllowedFilePath(outsidePath);
-  return allowed?.ok ? { admittedFile: allowed.file.stats } : null;
+  return await admitOutsideFile(deps, outsidePath);
+}
+
+/** Whether this viewer reads a stored snapshot rather than the live session. */
+function readsSnapshot(
+  deps: PublicSharePublicRoutesDeps,
+  record: PublicShareRecord,
+  viewerId: string | undefined,
+): boolean {
+  return (
+    record.mode === "frozen" ||
+    Boolean(
+      viewerId && deps.publicShareService.hasViewerSnapshot(record, viewerId),
+    )
+  );
+}
+
+const shownFiles = createShownFileMemory();
+
+/** Whether a live session's pages, newest first, show what `shows` looks for. */
+async function liveSessionShows(
+  deps: PublicSharePublicRoutesDeps,
+  record: PublicShareRecord,
+  path: string,
+  shows: (session: AppSession) => Promise<boolean>,
+): Promise<boolean> {
+  // A player reads one file in many ranges; the same transcript need not be
+  // rendered again for each.
+  const memoryKey = [record.secretHash, record.member?.key ?? "", path];
+  if (shownFiles.has(deps.publicShareService, memoryKey)) return true;
+  // A link can move out of the initial window while its reader is still
+  // looking at it. Follow only this member's server-issued page boundaries.
+  // Bound the work even for a requested path that never appeared.
+  const seen = new Set<string>();
+  let page = await loadLivePublicShareResponse(deps, record);
+  while (page) {
+    if (await shows(page.session)) {
+      shownFiles.add(deps.publicShareService, memoryKey);
+      return true;
+    }
+    const cursor = page.share.history?.olderCursor;
+    if (!cursor || seen.has(cursor) || seen.size >= 16) return false;
+    seen.add(cursor);
+    page = await loadLivePublicShareResponse(deps, record, {
+      beforeMessageId: cursor,
+    });
+  }
+  return false;
 }
 
 /** Whether the session presentation this viewer sees refers to the file. */
@@ -582,40 +676,76 @@ async function sessionShareAuthorizes(
   relativePath: string,
   viewerId: string | undefined,
 ): Promise<boolean> {
-  const viewerHasSnapshot = Boolean(
-    viewerId && deps.publicShareService.hasViewerSnapshot(record, viewerId),
-  );
-  if (record.mode === "frozen" || viewerHasSnapshot) {
+  if (readsSnapshot(deps, record, viewerId)) {
     const presentation = await deps.publicShareService.getFrozenPresentation(
       record,
       viewerId,
     );
     return presentation?.authorizedPaths.includes(relativePath) ?? false;
   }
-  // A link can move out of the initial window while its reader is still
-  // looking at it. Follow only this member's server-issued page boundaries.
-  // Bound the work even for a requested path that never appeared.
-  const seen = new Set<string>();
-  let page = await loadLivePublicShareResponse(deps, record);
-  while (page) {
-    if (
-      await liveTranscriptShowsFile(
-        page.session,
-        relativePath,
-        projectRoot,
-        record.source.projectId,
-        deps.dataDir,
-      )
-    )
-      return true;
-    const cursor = page.share.history?.olderCursor;
-    if (!cursor || seen.has(cursor) || seen.size >= 16) return false;
-    seen.add(cursor);
-    page = await loadLivePublicShareResponse(deps, record, {
-      beforeMessageId: cursor,
-    });
+  return await liveSessionShows(deps, record, relativePath, (session) =>
+    liveTranscriptShowsFile(
+      session,
+      relativePath,
+      projectRoot,
+      record.source.projectId,
+      deps.dataDir,
+    ),
+  );
+}
+
+/**
+ * The media file outside the project a live session share's request names, or
+ * null for one it never serves: a snapshot's, or a file that is not media.
+ */
+function outsideSessionMediaPath(
+  deps: PublicSharePublicRoutesDeps,
+  record: PublicShareRecord,
+  rawPath: string,
+  projectRoot: string,
+  viewerId: string | undefined,
+): string | null {
+  if (readsSnapshot(deps, record, viewerId)) return null;
+  const outsidePath = outsideProjectSharePath(rawPath, projectRoot);
+  return outsidePath &&
+    hasPublicShareExtension(outsidePath, LOCAL_MEDIA_EXTENSIONS)
+    ? outsidePath
+    : null;
+}
+
+/**
+ * What a session share serves for the requested file. Media outside the
+ * project needs both the transcript that shows it and the owner's file policy,
+ * which is asked again on every read.
+ */
+async function authorizeSessionShareFile(
+  deps: PublicSharePublicRoutesDeps,
+  record: PublicShareRecord,
+  projectRoot: string,
+  sharePath: string,
+  outsidePath: string | null,
+  viewerId: string | undefined,
+): Promise<{ admittedFile?: AdmittedFileIdentity } | null> {
+  if (!outsidePath) {
+    return (await sessionShareAuthorizes(
+      deps,
+      record,
+      projectRoot,
+      sharePath,
+      viewerId,
+    ))
+      ? {}
+      : null;
   }
-  return false;
+  const shown = await liveSessionShows(deps, record, outsidePath, (session) =>
+    liveTranscriptShowsOutsideMedia(
+      session,
+      outsidePath,
+      projectRoot,
+      record.source.projectId,
+    ),
+  );
+  return shown ? await admitOutsideFile(deps, outsidePath) : null;
 }
 
 /** The read a viewer's query asks for, before any root is chosen. */
@@ -640,6 +770,14 @@ function projectFileReadOptions(
   }
   if (c.req.query("view") === "range") {
     fileOptions.viewMode = "range";
+  }
+  if (raw) {
+    const rangeHeaders: Record<string, string> = {};
+    for (const name of ["Range", "If-Range"]) {
+      const value = c.req.header(name);
+      if (value !== undefined) rangeHeaders[name] = value;
+    }
+    if (rangeHeaders.Range) fileOptions.rangeHeaders = rangeHeaders;
   }
   return fileOptions;
 }
@@ -713,12 +851,14 @@ export async function servePublicShareProjectFile(
     projectRoot,
     record ? deps.dataDir : undefined,
   );
-  // A live file share also serves what its root links to outside its
-  // project, named by absolute path.
-  const outsidePath =
-    !relativePath && fileShare
-      ? outsideProjectSharePath(rawPath, projectRoot)
-      : null;
+  // Outside its project, named by absolute path, a live file share also serves
+  // what its root links to, and a live session share the media it shows.
+  let outsidePath: string | null = null;
+  if (!relativePath) {
+    outsidePath = record
+      ? outsideSessionMediaPath(deps, record, rawPath, projectRoot, viewerId)
+      : outsideProjectSharePath(rawPath, projectRoot);
+  }
   const sharePath = relativePath ?? outsidePath;
   if (!sharePath) {
     return c.json({ error: "Invalid file path" }, 400);
@@ -733,15 +873,15 @@ export async function servePublicShareProjectFile(
       sharePath,
       outsidePath,
     );
-  } else if (record && relativePath) {
-    const shown = await sessionShareAuthorizes(
+  } else if (record) {
+    authorized = await authorizeSessionShareFile(
       deps,
       record,
       projectRoot,
-      relativePath,
+      sharePath,
+      outsidePath,
       viewerId,
     );
-    authorized = shown ? {} : null;
   }
   if (!authorized) {
     return notFound(c);

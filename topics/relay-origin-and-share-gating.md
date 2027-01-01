@@ -249,6 +249,30 @@ Direct HTTP streams, authenticated relay traffic, and unrelated relay routes do
 not inherit that cap, and `public-share-session-chunks-v1` remains a session
 transport rather than a file-transfer capability.
 
+A larger file crosses in parts. `/files/raw` honors `Range` and `If-Range`
+over the relay as it does over HTTP, and its `206` carries `content-range`,
+`accept-ranges` and `content-length`. The viewer reads 720 KiB ranges one at a
+time over one connection, each with its own 120-second deadline, reopening a
+connection the server closed as idle (`lib/publicShareRawFile.ts`). It asks
+with `download=true`, which relays the original bytes of every type, and
+refuses to join ranges whose `ETag` or total size differ. A lost connection is
+tried again; a range that ran out its time is not. This adds no message
+type and needs no capability: an older server ignores the range and answers
+with the whole file, or with its own 413, whose message the viewer shows.
+
+### Shares Without A Relay
+
+A share link without `h=` is read from the server that served the page, over
+the same `/public-api/shares/...` routes, so `https://<host>/share/<secret>`
+opens a share on any address that reaches the server. The locally served app
+answers `/share/*` and `/remote/share/*` before it mounts anything that needs a
+login, and those pages make no `/api` request. Media and downloads use the
+share's own URLs, which the browser streams and seeks itself; the 8 MiB cap and
+the ranges above do not apply. On a static viewer site such a link says its
+relay information is missing; a proxy's 5xx page instead counts as a server
+briefly away, and a transcript keeps trying. Links YA mints still carry `h=`, and Play stays
+relay-only.
+
 ## Relay Operator Visibility
 
 Normal authenticated Remote Access uses SRP plus NaCl end-to-end encryption.
@@ -302,8 +326,8 @@ Rendered Markdown links and images that climb out of the document's folder with
 A live file share's viewer, marked by `standalone=1` on the links the server
 mints, names a linked file outside the project by its absolute path: its file
 page, raw and media reads, link rewriting and play all accept one. A session
-share's viewer keeps project-relative paths only, so a transcript never links
-a file its share would refuse. An outside document is read with its own folder
+share's viewer names only [outside media](#media-outside-the-project) that
+way, so a transcript never links a file its share would refuse by kind. An outside document is read with its own folder
 standing in as the project, so before answering, the server restates that
 document's project-file links as absolute local-file links; the viewer then
 resolves them against the share, never against the share's project. Play
@@ -463,6 +487,29 @@ like a filename with an extension. Private anchors, hidden metadata,
 client rewrites and the mere existence of a path grant nothing. A live
 file share starts at the file the owner chose and serves what it links to
 (above).
+
+### Media Outside The Project
+
+A **live** session share also serves image, video and audio files outside its
+project, by absolute path. All of these must hold:
+
+- The name has an extension YA treats as media (`LOCAL_MEDIA_EXTENSIONS`).
+  Every other outside file is refused with `400 Invalid file path`, shown or
+  not.
+- The requested member's public transcript shows the path itself: a link,
+  media, or a file named by a supported tool row, as above. Media reached only
+  through a document the transcript shows does not count.
+- The local file policy admits it. This is checked on every read, including
+  every range, and the file opened must be the file that was admitted.
+
+A refusal of the last two is the same 404 as a missing file. The transcript
+check may be reused for 30 seconds, so the ranges of one playback do not render
+the transcript again; the policy check never is, and revoking the share ends
+access at once. Frozen shares and viewer snapshots keep to their project, whose
+files they captured.
+
+The policy is what the owner's own sessions may open, so the sharer's exposure
+is what the transcript already displays, in the formats a viewer plays.
 
 Shares never list folders. The authenticated viewer's clickable path segments
 ([media routing](media-rendering-and-routing.md#resource-actions-and-file-presentation-choice))

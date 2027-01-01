@@ -16,7 +16,7 @@ import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useInlineMedia } from "../hooks/useInlineMedia";
 import { useI18n } from "../i18n";
-import { publicTranscriptMediaSource } from "../lib/transcriptMediaSources";
+import { publicShareMediaSource } from "../lib/publicShareMedia";
 import { useSessionMediaGallery } from "../contexts/sessionMediaGallery";
 import {
   collectTurnInlineImages,
@@ -77,7 +77,7 @@ interface GalleryThumbnailProps {
 function useGalleryMediaSource(): LocalMediaSource | undefined {
   const publicShare = usePublicShareContext();
   return useMemo(() => {
-    return publicShare ? publicTranscriptMediaSource(publicShare) : undefined;
+    return publicShare ? publicShareMediaSource(publicShare) : undefined;
   }, [publicShare]);
 }
 

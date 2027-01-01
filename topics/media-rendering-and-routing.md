@@ -219,6 +219,8 @@ Consumers:
   audio previews still wait for the whole file with a plain loading label.
   Streaming PDFs, inline previews and native apps is a sketch:
   [relay streamed viewer media](../gaps/sketches/relay-streamed-viewer-media.md).
+  A public share has [its own range reads](#media-in-public-shares), because
+  its viewer has no authenticated stream.
 
 Single-message responses keep their limits. A server that predates streaming
 ignores `stream: true` and answers with one `response`, which the client
@@ -238,6 +240,42 @@ request deadline (`API_REQUEST_DEADLINE_MS`):
 - Either refusal fails only its own request. The relay connection, its other
   requests, and its live subscriptions continue; the error message tells the
   reader to open YA directly, and a download reports it in its error toast.
+
+### Media In Public Shares
+
+A share's media never uses `/api`. Every surface in a share reads through
+`publicShareMediaSource` (`lib/publicShareMedia.ts`), which
+`usePublicShareMediaSource` supplies to the media modal, inline previews and
+link menus that have no source of their own. Which files a share serves, and
+how a file crosses the relay in ranges, is in
+[relay origin and share gating](relay-origin-and-share-gating.md#public-file-views).
+
+- **Without a relay** the player and the download use the share's own URL.
+- **Over a relay**, video and audio play through the service worker. The page
+  reads the first range, which also surfaces a refusal, then gives the player a
+  `__ya-page-media/<id>/<name>` URL (`lib/serviceWorkerMedia.ts`,
+  `public/sw.js`). That path is separate from `__ya-media`, whose
+  registrations need the authenticated transport.
+  The worker turns each request into reads it asks the page for: one piece for
+  an open-ended range, exactly the named bytes for a closed one, which Safari
+  requires. It keeps no state, so a worker the browser stopped still answers
+  the next seek, and the URL ends when the viewer closes or the page does. A
+  page claims a read before it starts one; media that no open page claims
+  within a second is a 404. The worker serves only `audio/*` and `video/*`,
+  never a `+xml` or other suffixed type, which a browser could run as a page of
+  the viewer's origin. Every answer carries `nosniff` and a sandboxing
+  `Content-Security-Policy`, and a `Blob` of any other type is an
+  `application/octet-stream`.
+- **A download over a relay** streams the same ranges to disk as
+  `__ya-download` does.
+- **Without a controlling worker**, or with one too old to answer the page's
+  greeting within 2 seconds, both collect the ranges into a `Blob` first. A
+  player that fails on a worker URL is given such a `Blob` too, and only an
+  error on that one is reported.
+
+In a share, images start expanded and load near the viewport, a few at a time.
+Video and audio start collapsed, because a transcript may link dozens of
+recordings on someone's own machine: opening it reads none of them.
 
 Interactive HTML artifacts have an explicit separate-origin delivery contract:
 grant creation/revocation uses the active authenticated transport, while the
@@ -367,9 +405,11 @@ and the route it pulls from.
   alongside image and video: the link is labelled `(audio)`, its `+` expands
   an inline `<audio>` player, and the modal plays it. Like video, a direct
   transport hands the player the range-seekable server URL rather than a
-  `Blob`, and a relay streams it where it can. Images and videos in a session
+  `Blob`, and a relay streams it where it can. The viewer's Download button
+  saves the video or audio it plays. Images and videos in a session
   transcript open the [session slideshow](#session-slideshow-loading-and-caching);
-  audio is never part of a slideshow.
+  audio is never part of a slideshow. A share's modal follows
+  [its own routes](#media-in-public-shares).
 - **Image Read results and image attachments** — the filename in a grouped
   or standalone image `Read` result opens the same image viewer as an expanded
   preview. Grouped reads use the stored session media handle when present.

@@ -373,7 +373,8 @@ describe("ToolResultMediaRows", () => {
     await screen.findByRole("img", { name: "first.png" });
     expect(fetchSharedBlob.mock.calls).toEqual([
       [shareRequest],
-      [shareRequest],
+      // The viewer can give up on a read it no longer shows.
+      [{ ...shareRequest, signal: expect.any(AbortSignal) }],
     ]);
     expect(fetchBlob).not.toHaveBeenCalled();
   });

@@ -14,9 +14,14 @@ import {
 import {
   fetchPublicShareV2ViaRelay,
   fetchPublicShareViaRelay,
-  PublicShareRelayConnection,
+  openPublicShareConnection,
+  type PublicShareConnection,
   PublicShareRelayError,
 } from "../lib/publicShareRelay";
+import {
+  isDirectPublicShare,
+  PublicShareNotServedHereError,
+} from "../lib/publicShareDirectConnection";
 import {
   applyShareResponse,
   newestShareMessageId,
@@ -150,7 +155,7 @@ export function usePublicShareTranscripts(
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
-    let connection: PublicShareRelayConnection | null = null;
+    let connection: PublicShareConnection | null = null;
     // A connection carries one request at a time; older pages and search
     // take their turn with the poll.
     let lane: Promise<unknown> = Promise.resolve();
@@ -162,16 +167,16 @@ export function usePublicShareTranscripts(
       connection = null;
     };
     const inTurn = <T>(
-      read: (shared: PublicShareRelayConnection) => Promise<T>,
+      read: (shared: PublicShareConnection) => Promise<T>,
     ): Promise<T> => {
       const turn = lane.then(() => {
         if (signal.aborted) throw new Error("Share request cancelled");
-        if (!secret || !relayUsername)
-          throw new Error(t("publicShareMissingRelay"));
-        if (relayError) throw new Error(relayError);
+        if (!secret) throw new Error(t("publicShareMissingRelay"));
+        if (relayError && !isDirectPublicShare({ relayUsername }))
+          throw new Error(relayError);
         if (!connection || connection.isTerminal()) {
           connection?.close();
-          connection = new PublicShareRelayConnection(
+          connection = openPublicShareConnection(
             relayUrl,
             relayUsername,
             signal,
@@ -249,13 +254,12 @@ export function usePublicShareTranscripts(
           return;
         }
         closeConnection();
-        update(memberKey, {
-          retrying: false,
-          error:
-            error instanceof Error
-              ? error.message
-              : t("publicShareUnavailable"),
-        });
+        let message = t("publicShareUnavailable");
+        // A viewer site with no share behind it: the link lost its `h=`.
+        if (error instanceof PublicShareNotServedHereError)
+          message = t("publicShareMissingRelay");
+        else if (error instanceof Error) message = error.message;
+        update(memberKey, { retrying: false, error: message });
       }
     };
 

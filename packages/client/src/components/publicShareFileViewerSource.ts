@@ -5,9 +5,9 @@ import {
 } from "../contexts/PublicShareContext";
 import {
   buildPublicShareFileRoutePath,
-  buildPublicShareRawFileApiPath,
   fetchPublicShareRawFileBlob,
 } from "../lib/publicShareFiles";
+import { publicShareMediaSource } from "../lib/publicShareMedia";
 import { fetchPublicShareJsonViaRelay } from "../lib/publicShareRelay";
 import type { FileViewerSource } from "../lib/fileViewerTypes";
 
@@ -24,6 +24,7 @@ function rewriteRenderedMarkdownHtml(
 export function createPublicShareFileViewerSource(
   context: PublicShareContextValue,
 ): FileViewerSource {
+  const directUrl = publicShareMediaSource(context).directUrl;
   return {
     loadFile: async (
       _projectId,
@@ -52,15 +53,12 @@ export function createPublicShareFileViewerSource(
         path: buildPublicShareFileRoutePath(context, "content", rawPath, query),
       });
     },
-    getRawFileUrl: () => null,
+    getRawFileUrl: (_projectId, rawPath, download) =>
+      directUrl?.(rawPath, download) ?? null,
     fetchRawFileBlob: (fileData, rawPath) =>
       fetchPublicShareRawFileBlob(context, fileData, rawPath),
-    createMediaSource: (fileData) => ({
-      buildApiPath: (rawPath) =>
-        buildPublicShareRawFileApiPath(context, rawPath),
-      fetchBlob: (rawPath) =>
-        fetchPublicShareRawFileBlob(context, fileData ?? null, rawPath),
-    }),
+    createMediaSource: (fileData) =>
+      publicShareMediaSource(context, { fileData }),
     transformRenderedMarkdownHtml: (html) =>
       rewriteRenderedMarkdownHtml(html, context),
   };

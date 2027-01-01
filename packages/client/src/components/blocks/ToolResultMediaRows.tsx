@@ -38,7 +38,7 @@ import {
 } from "../InlineMediaRef";
 import { useSessionMediaGallery } from "../../contexts/sessionMediaGallery";
 import { transcriptStoredMediaId } from "../../lib/sessionTranscriptMedia";
-import { publicTranscriptMediaSource } from "../../lib/transcriptMediaSources";
+import { publicShareMediaSource } from "../../lib/publicShareMedia";
 import { getProjectRelativePath } from "../../lib/text";
 import { Banner } from "../ui/Banner";
 import { ButtonBase } from "../ui/Button";
@@ -91,7 +91,8 @@ function ToolResultMediaRow({
   sourcePath?: string;
   status: ToolCallItem["status"];
 }) {
-  const { inlineMediaExpandedByDefault } = useInlineMedia();
+  const { inlineMediaExpandedByDefault, inlinePlayersExpandedByDefault } =
+    useInlineMedia();
   const projectPath = useOptionalSessionMetadata()?.files.projectPath;
   const copyPath = sourcePath
     ? (getProjectRelativePath(sourcePath, projectPath) ?? sourcePath)
@@ -132,7 +133,11 @@ function ToolResultMediaRow({
       displayName={displayName}
       filename={filename}
       copyPath={copyPath}
-      initialExpanded={inlineMediaExpandedByDefault}
+      initialExpanded={
+        media.mimeType.startsWith("video/")
+          ? inlinePlayersExpandedByDefault
+          : inlineMediaExpandedByDefault
+      }
       media={media}
       sourcePath={sourcePath}
       status={status}
@@ -171,7 +176,7 @@ function StoredToolResultMediaRow({
   const mediaSource = useMemo<LocalMediaSource>(
     () =>
       publicShare && sourcePath
-        ? publicTranscriptMediaSource(publicShare, sourcePath)
+        ? publicShareMediaSource(publicShare, { filePath: sourcePath })
         : { buildApiPath: () => apiPath },
     [apiPath, publicShare, sourcePath],
   );

@@ -42,7 +42,7 @@ describe("normalizePublicShareFilePath", () => {
   });
 
   it("keeps an outside absolute path only for a live file share", () => {
-    const outside = { outsideProject: true };
+    const outside = { outsideProject: "any" } as const;
     expect(
       normalizePublicShareFilePath(
         "/notes/../docs/./x.md:4",

@@ -8,6 +8,12 @@ import type { SourceTransport } from "./transport";
 
 export type MediaProgressListener = (progress: MediaDownloadProgress) => void;
 
+/** A video or audio element's `src`, good until released. */
+export interface MediaPlayerUrl {
+  url: string;
+  release: () => void;
+}
+
 export interface LocalMediaSource {
   buildApiPath?: (path: string) => string | null;
   fetchBlob?: (
@@ -17,6 +23,12 @@ export interface LocalMediaSource {
     signal?: AbortSignal,
     onProgress?: MediaProgressListener,
   ) => Promise<Blob>;
+  /** A URL the browser can read the file from itself, where there is one. */
+  directUrl?: (path: string, download: boolean) => string | null;
+  /** Opens a player's URL without waiting for the whole file, if it can. */
+  openPlayer?: (path: string, signal: AbortSignal) => Promise<MediaPlayerUrl>;
+  /** The file as a response to save while it arrives. */
+  openDownload?: (path: string) => Promise<Response>;
   /** `mediaThumbCache` id, for a source whose thumbnails have their own route. */
   thumbnailId?: string;
 }
@@ -30,10 +42,7 @@ export function localFileDoor(
     : `/api/${kind}`;
 }
 
-export function localMediaApiPath(
-  path: string,
-  scope?: LocalFileScope,
-): string {
+function localMediaApiPath(path: string, scope?: LocalFileScope): string {
   return `${localFileDoor("local-image", scope)}?path=${encodeURIComponent(path)}`;
 }
 
@@ -79,10 +88,11 @@ export function cachedThumbnailId(
 }
 
 /**
- * The server URL a direct transport can hand a video or audio element, which
- * streams and range-seeks it instead of holding the whole file in a Blob. Null
- * over relay, for images (SVG sizing and image actions read their bytes), and
- * when a media source supplies the bytes itself.
+ * The server URL a direct transport, or a media source with its own, can hand
+ * a video or audio element, which streams and range-seeks it instead of
+ * holding the whole file in a Blob. Null over relay, for images (SVG sizing
+ * and image actions read their bytes), and when a media source can only supply
+ * the bytes itself.
  */
 export function directLocalPlayerUrl(
   path: string,
@@ -91,11 +101,10 @@ export function directLocalPlayerUrl(
   transport: SourceTransport,
   scope?: LocalFileScope,
 ): string | null {
-  if (
-    mediaType === "image" ||
-    !transport.capabilities.sameOriginUrls ||
-    mediaSource?.fetchBlob
-  ) {
+  if (mediaType === "image") return null;
+  const sourceUrl = mediaSource?.directUrl?.(path, false);
+  if (sourceUrl) return sourceUrl;
+  if (!transport.capabilities.sameOriginUrls || mediaSource?.fetchBlob) {
     return null;
   }
   return buildMediaApiPath(path, mediaSource, scope);

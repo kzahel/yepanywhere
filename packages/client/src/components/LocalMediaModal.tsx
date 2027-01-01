@@ -29,6 +29,7 @@ import {
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { usePublicFileSharesCreatable } from "../hooks/usePublicFileSharesCreatable";
 import { useCachedThumbnail } from "../hooks/useCachedThumbnail";
+import { usePublicShareMediaSource } from "../hooks/usePublicShareMediaSource";
 import { useMediaSlideLoader } from "../hooks/useMediaSlideLoader";
 import { useSlideArrowKeys } from "../hooks/useSlideArrowKeys";
 import { mediaSlideKey, type MediaSlideRequest } from "../lib/mediaSlideCache";
@@ -60,11 +61,12 @@ import {
   fetchLocalMediaBlob,
   isLocalMediaType,
   localFileDoor,
-  localMediaApiPath,
   type LocalMediaSource,
   streamedLocalPlayerApiPath,
 } from "../lib/localMediaSource";
+import { mediaDownload } from "../lib/mediaDownload";
 import { toProjectRelativeViewerPath } from "../lib/projectViewerFilePath";
+import type { ResourceDownload } from "../lib/resourceDownload";
 import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
 import {
   clearSessionViewer,
@@ -108,6 +110,7 @@ import {
   useSessionViewerSessionId,
 } from "../contexts/SessionViewerContext";
 import { MediaDownloadProgress } from "./MediaDownloadProgress";
+import { MediaDownloadButton } from "./MediaDownloadButton";
 import { MediaModalNavigation } from "./MediaModalNavigation";
 import { Banner } from "./ui/Banner";
 import { Modal } from "./ui/Modal";
@@ -294,6 +297,8 @@ function mediaSlideRequest(
   transport: SourceTransport,
   scope?: LocalFileScope,
 ): MediaSlideRequest {
+  const openPlayer =
+    mediaType === "image" ? undefined : mediaSource?.openPlayer;
   return {
     key: mediaSlideKey(
       mediaType,
@@ -310,6 +315,7 @@ function mediaSlideRequest(
       transport,
       scope,
     ),
+    openPlayer: openPlayer && ((signal) => openPlayer(path, signal)),
     streamApiPath: streamedLocalPlayerApiPath(
       path,
       mediaType,
@@ -327,6 +333,7 @@ function mediaSlideRequest(
         signal,
         { onProgress },
       ),
+    download: mediaDownload(path, mediaSource, transport, scope),
   };
 }
 
@@ -342,7 +349,6 @@ export function LocalMediaModal(props: LocalMediaModalProps) {
     dismissOnBack,
     filePath,
     imageNavigation,
-    mediaSource,
     mediaType,
     onClose,
     parentViewerId,
@@ -350,6 +356,7 @@ export function LocalMediaModal(props: LocalMediaModalProps) {
     prefetchTargets,
     transcriptGallery,
   } = props;
+  const mediaSource = usePublicShareMediaSource(props.mediaSource);
   const sessionId = useSessionViewerSessionId();
   const managedViewerId = useId();
   const mountedRef = useRef(true);
@@ -451,6 +458,7 @@ export function LocalMediaModal(props: LocalMediaModalProps) {
   return managed ? null : (
     <LocalMediaModalView
       {...props}
+      mediaSource={mediaSource}
       managedViewerId={parentViewerId ?? undefined}
     />
   );
@@ -571,11 +579,7 @@ function LocalMediaModalView({
       return;
     }
     // A player's own URL serves ranges, so read the source again in full.
-    saveDownload({
-      fileName: displayedFileName,
-      directUrl: request.directUrl ?? request.streamApiPath ?? undefined,
-      loadBlob: () => request.fetchBlob(new AbortController().signal),
-    });
+    saveDownload(request.download);
   };
   const handlePlaybackError = () => {
     if (displayedMedia?.streamed) fallbackToBlob();
@@ -602,10 +606,16 @@ function LocalMediaModalView({
           )
         }
         actions={
-          <MediaModalNavigation
-            imageToolbar={visualModalActive ? setImageToolbarHost : undefined}
-            navigation={imageNavigation}
-          />
+          <>
+            {/* The video viewer has its own Download control. */}
+            {!visualModalActive && (
+              <MediaDownloadButton path={path} mediaSource={mediaSource} />
+            )}
+            <MediaModalNavigation
+              imageToolbar={visualModalActive ? setImageToolbarHost : undefined}
+              navigation={imageNavigation}
+            />
+          </>
         }
         headerClassName={visualModalActive ? styles.imageHeader : undefined}
         headerActionsClassName={
@@ -941,6 +951,32 @@ function getLocalMediaType(
   return "image";
 }
 
+/** Saves the file a link names, as a direct transport's own download or bytes. */
+function localFileDownload(
+  {
+    projectFileTarget,
+    resource,
+  }: {
+    projectFileTarget: ProjectFileModalTarget | null;
+    resource: LocalResourceRef;
+  },
+  transport: SourceTransport,
+  fileScope: LocalFileScope | undefined,
+): ResourceDownload {
+  const directUrl = projectFileTarget
+    ? projectRawFileApiPath(
+        projectFileTarget.projectId,
+        projectFileTarget.filePath,
+        true,
+      )
+    : localResourceApiPath(resource, false, true, fileScope);
+  return {
+    fileName: getFileName(resource.path),
+    directUrl,
+    loadBlob: () => fetchLocalResourceBlob(directUrl, transport),
+  };
+}
+
 function LocalResourceContextMenu({
   contextMenu,
   projectContext,
@@ -966,6 +1002,7 @@ function LocalResourceContextMenu({
 }) {
   const fileScope = useLocalFileScope();
   const publicShare = usePublicShareContext();
+  const shareMediaSource = usePublicShareMediaSource();
   const basePath = useRemoteBasePath();
   const startNewSessionFromFile = useStartNewSessionFromFileAction();
   const canCreateFileShare = usePublicFileSharesCreatable();
@@ -1035,55 +1072,25 @@ function LocalResourceContextMenu({
             }
           : undefined
       }
-      download={{
-        fileName: getFileName(contextMenu.resource.path),
-        // The URL `loadBlob` fetches, for a direct transport's own download.
-        directUrl:
-          publicShare !== null
-            ? undefined
-            : isMedia
-              ? localMediaApiPath(contextMenu.resource.path, fileScope)
-              : contextMenu.projectFileTarget
-                ? projectRawFileApiPath(
-                    contextMenu.projectFileTarget.projectId,
-                    contextMenu.projectFileTarget.filePath,
-                    true,
-                  )
-                : localResourceApiPath(
-                    contextMenu.resource,
-                    false,
-                    true,
-                    fileScope,
-                  ),
-        loadBlob: () => {
-          const { projectFileTarget, resource } = contextMenu;
-          return isMedia
-            ? fetchLocalMediaBlob(
-                resource.path,
-                undefined,
-                "modal",
-                transport,
-                fileScope,
-              )
-            : fetchLocalResourceBlob(
-                projectFileTarget
-                  ? projectRawFileApiPath(
-                      projectFileTarget.projectId,
-                      projectFileTarget.filePath,
-                      true,
-                    )
-                  : localResourceApiPath(resource, false, true, fileScope),
-                transport,
-              );
-        },
-      }}
+      download={
+        // A share serves every file it shows by the same route.
+        isMedia || shareMediaSource
+          ? mediaDownload(
+              contextMenu.projectFileTarget?.filePath ??
+                contextMenu.resource.path,
+              shareMediaSource,
+              transport,
+              fileScope,
+            )
+          : localFileDownload(contextMenu, transport, fileScope)
+      }
       onCopyImage={
         isMedia
           ? () => {
               void writeClipboardImageLater(
                 fetchLocalMediaBlob(
                   contextMenu.resource.path,
-                  undefined,
+                  shareMediaSource,
                   "modal",
                   transport,
                   fileScope,

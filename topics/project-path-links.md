@@ -485,7 +485,11 @@ What a share does *not* get is any path oracle beyond its own transcript:
   share rendering, so only paths inside the share's project root — resolved
   through the project path index or a `statSync` backstop — can become links.
   A `/etc/...` or `~/...` mention stays plain text, as does a project-relative
-  path that resolves outside the root.
+  path that resolves outside the root. Media the transcript already links or
+  shows by absolute path is separate: a live session share can serve it under
+  [media outside the
+  project](relay-origin-and-share-gating.md#media-outside-the-project). Prose
+  mentions still gain no link.
 - The share client refuses to mint a link it cannot serve. When
   `buildPublicShareFileHref()` returns null for a target, the text stays plain
   rather than falling back to the authenticated `/projects/:id/file` route.

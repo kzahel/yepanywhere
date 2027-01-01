@@ -25,6 +25,7 @@ it("evicts by recency and byte cost while retaining the image on screen", async 
         mediaType: "image",
         directUrl: null,
         fetchBlob: async () => new Blob([new Uint8Array(bytes)]),
+        download: { url: key },
       },
       foreground,
     );

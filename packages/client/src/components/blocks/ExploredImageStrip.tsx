@@ -26,10 +26,8 @@ import {
   transcriptStoredMediaId,
   transcriptToolImageId,
 } from "../../lib/sessionTranscriptMedia";
-import {
-  publicTranscriptMediaSource,
-  readImageMediaSource,
-} from "../../lib/transcriptMediaSources";
+import { publicShareMediaSource } from "../../lib/publicShareMedia";
+import { readImageMediaSource } from "../../lib/transcriptMediaSources";
 import { usePublicShareContext } from "../../contexts/PublicShareContext";
 import styles from "./ExploredImageStrip.module.css";
 
@@ -104,7 +102,7 @@ function imageSource(
     (image.base64
       ? readImageMediaSource(image.base64, image.mimeType ?? "")
       : share
-        ? publicTranscriptMediaSource(share)
+        ? publicShareMediaSource(share)
         : undefined)
   );
 }

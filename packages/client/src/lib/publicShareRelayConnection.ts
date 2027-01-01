@@ -2,6 +2,10 @@ import {
   PUBLIC_SHARE_LEGACY_RELAY_FRAME_MAX_BYTES,
   type RelayResponse,
 } from "@yep-anywhere/shared";
+import {
+  isDirectPublicShare,
+  PublicShareDirectConnection,
+} from "./publicShareDirectConnection";
 
 export interface PublicShareRelayRequestOptions {
   path: string;
@@ -9,6 +13,23 @@ export interface PublicShareRelayRequestOptions {
   relayUsername: string;
   signal?: AbortSignal;
   maxResponseBytes?: number;
+}
+
+export interface PublicShareReadOptions {
+  headers?: Record<string, string>;
+  /** How long the whole response may take. */
+  timeoutMs?: number;
+}
+
+/** One reader's requests to a share's server, one at a time. */
+export interface PublicShareConnection {
+  request(
+    path: string,
+    maxResponseBytes?: number,
+    options?: PublicShareReadOptions,
+  ): Promise<RelayResponse>;
+  isTerminal(): boolean;
+  close(error?: Error): void;
 }
 
 export const PUBLIC_SHARE_RELAY_METADATA_FRAME_MAX_BYTES = 128 * 1024;
@@ -26,7 +47,7 @@ function generateRequestId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function publicShareAbortError(): Error {
+export function publicShareAbortError(): Error {
   const error = new Error("Share request cancelled");
   error.name = "AbortError";
   return error;
@@ -83,7 +104,15 @@ function hasBoundedRelayResponseHeaders(value: unknown): boolean {
   );
 }
 
-export class PublicShareRelayConnection {
+/** The server had its time and did not answer, unlike a connection lost. */
+export class PublicShareTimeoutError extends Error {
+  constructor() {
+    super("Share request timed out");
+    this.name = "PublicShareTimeoutError";
+  }
+}
+
+export class PublicShareRelayConnection implements PublicShareConnection {
   private readonly relayUrl: string;
   private readonly relayUsername: string;
   private ws: WebSocket | null = null;
@@ -137,7 +166,7 @@ export class PublicShareRelayConnection {
     this.ws = ws;
     this.ready = ready;
     this.connectTimeout = setTimeout(() => {
-      this.fail(new Error("Share request timed out"));
+      this.fail(new PublicShareTimeoutError());
       this.close();
     }, PUBLIC_SHARE_RELAY_TIMEOUT_MS);
 
@@ -167,6 +196,10 @@ export class PublicShareRelayConnection {
   async request(
     path: string,
     maxResponseBytes = PUBLIC_SHARE_LEGACY_RELAY_FRAME_MAX_BYTES,
+    {
+      headers = {},
+      timeoutMs = PUBLIC_SHARE_RELAY_TIMEOUT_MS,
+    }: PublicShareReadOptions = {},
   ): Promise<RelayResponse> {
     const { ws, ready } = this.ensureSocket();
     await ready;
@@ -183,10 +216,10 @@ export class PublicShareRelayConnection {
     return await new Promise<RelayResponse>((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.pending = undefined;
-        const error = new Error("Share request timed out");
+        const error = new PublicShareTimeoutError();
         reject(error);
         this.close(error);
-      }, PUBLIC_SHARE_RELAY_TIMEOUT_MS);
+      }, timeoutMs);
       this.pending = { id, resolve, reject, timeout, maxResponseBytes };
       try {
         ws.send(
@@ -195,7 +228,7 @@ export class PublicShareRelayConnection {
             id,
             method: "GET",
             path,
-            headers: {},
+            headers,
           }),
         );
       } catch {
@@ -323,6 +356,20 @@ export class PublicShareRelayConnection {
   }
 }
 
+/**
+ * A connection to the server a share link names: through the relay to its
+ * `h=` host, or without one, to the server this page came from.
+ */
+export function openPublicShareConnection(
+  relayUrl: string,
+  relayUsername: string,
+  signal?: AbortSignal,
+): PublicShareConnection {
+  return isDirectPublicShare({ relayUsername })
+    ? new PublicShareDirectConnection(signal)
+    : new PublicShareRelayConnection(relayUrl, relayUsername, signal);
+}
+
 export async function fetchPublicShareRelayResponse({
   path,
   relayUrl,
@@ -330,11 +377,7 @@ export async function fetchPublicShareRelayResponse({
   signal,
   maxResponseBytes,
 }: PublicShareRelayRequestOptions): Promise<RelayResponse> {
-  const connection = new PublicShareRelayConnection(
-    relayUrl,
-    relayUsername,
-    signal,
-  );
+  const connection = openPublicShareConnection(relayUrl, relayUsername, signal);
   try {
     return await connection.request(path, maxResponseBytes);
   } finally {

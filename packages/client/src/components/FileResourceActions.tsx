@@ -29,6 +29,7 @@ import {
   canStreamDownloadToDisk,
   saveStreamedDownload,
 } from "../lib/streamedDownload";
+import type { ResourceDownload } from "../lib/resourceDownload";
 import { writeClipboardText } from "../lib/clipboard";
 import { isMarkdownLikeFile } from "../lib/markdownFiles";
 import {
@@ -50,23 +51,6 @@ export function supportsSourceAndPreview(
     /\.(?:html?|xhtml)$/i.test(filePath)
   );
 }
-
-/**
- * What the resource menu's Download row saves: bytes the client fetches, or
- * a URL the browser downloads itself.
- */
-export type ResourceDownload =
-  | {
-      fileName: string;
-      loadBlob: () => Promise<Blob>;
-      /**
-       * The same bytes as a same-origin `/api` attachment URL. A transport
-       * whose `/api` URLs the browser can address saves through it, so the
-       * file streams to disk instead of being buffered whole in the page.
-       */
-      directUrl?: string;
-    }
-  | { url: string };
 
 export interface ResourceContextMenuProps {
   x: number;
@@ -286,7 +270,8 @@ function OpenLocalSourceMenuItem({
  * fetch is reported in an error toast: the menu has closed by the time the
  * fetch settles, and a viewer's download failure must not replace the file it
  * is showing. A URL is handed to the browser, whose own download UI reports
- * its failures.
+ * its failures. A source that can stream goes to disk as it arrives wherever
+ * a service worker controls the page.
  */
 export function useSaveResourceDownload() {
   const { t } = useI18n();
@@ -296,23 +281,31 @@ export function useSaveResourceDownload() {
   return useCallback(
     (download: ResourceDownload) => {
       if ("url" in download) {
+        if (download.fileName) {
+          downloadUrl(download.url, download.fileName);
+          return;
+        }
         const anchor = document.createElement("a");
         anchor.href = download.url;
         anchor.click();
         return;
       }
       const { directUrl, fileName, loadBlob } = download;
+      let { openStream } = download;
       if (directUrl && sameOriginUrls) {
         downloadUrl(directUrl, fileName);
         return;
       }
       // A transport that streams bodies hands this one to the service worker,
       // which writes it to disk as it arrives; otherwise it is collected.
+      const fetchStream = transport.fetchStream?.bind(transport);
+      if (directUrl && fetchStream)
+        openStream ??= () => fetchStream(toSourceTransportApiPath(directUrl));
       const save =
-        directUrl && transport.fetchStream && canStreamDownloadToDisk()
-          ? transport
-              .fetchStream(toSourceTransportApiPath(directUrl))
-              .then((response) => saveStreamedDownload(response, fileName))
+        openStream && canStreamDownloadToDisk()
+          ? openStream().then((response) =>
+              saveStreamedDownload(response, fileName),
+            )
           : loadBlob().then((blob) => downloadBlob(blob, fileName));
       void save.catch((error: unknown) => {
         showToast?.(

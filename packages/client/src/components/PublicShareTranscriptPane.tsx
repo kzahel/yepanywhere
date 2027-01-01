@@ -181,8 +181,14 @@ export const PublicShareTranscriptPane = memo(
       () => scrollSnapshots.get(memberKey) ?? null,
     );
     const grant = useMemo<PublicShareContextValue | null>(
-      () => shareGrant && { ...shareGrant, projectId, memberKey },
-      [memberKey, projectId, shareGrant],
+      () =>
+        shareGrant && {
+          ...shareGrant,
+          projectId,
+          memberKey,
+          outsideMedia: mode === "live",
+        },
+      [memberKey, mode, projectId, shareGrant],
     );
     const paneRef = useShareFileLinks({
       active,

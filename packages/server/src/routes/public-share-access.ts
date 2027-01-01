@@ -87,13 +87,16 @@ export interface PublicSharePublicRoutesDeps {
       /** The file the local file policy admitted; any other is not served. */
       admittedFile?: AdmittedFileIdentity;
       viewMode?: "full" | "range";
+      /** The viewer's `Range` and `If-Range`, for a raw read. */
+      rangeHeaders?: Record<string, string>;
     },
   ) => Promise<Response>;
   /** YA data directory; used to authorize app-data attachment paths. */
   dataDir?: string;
   /**
-   * The local file policy, for what a live file share's links reach outside
-   * its project. Without it, a file share serves only in-project targets.
+   * The local file policy, for what a live share reaches outside its project:
+   * a file share's links, and the media a session's transcript shows. Without
+   * it, a share serves only in-project targets.
    * Settled: a share's reader waits rather than be served from a project only
    * a saved list still names.
    */

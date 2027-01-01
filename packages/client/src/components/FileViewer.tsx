@@ -66,6 +66,7 @@ import { getRenderedFileClipboardPayload } from "../lib/renderedFileClipboard";
 import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
 import type { ViewerFindSource } from "../lib/viewerFind";
 import { FileViewerHeaderActions } from "./FileViewerHeaderActions";
+import { isDirectPublicShare } from "../lib/publicShareDirectConnection";
 import { buildPublicSharePlayUrl } from "../lib/publicSharePlay";
 import { ViewerWindowActions } from "./ViewerWindowActions";
 import {
@@ -154,7 +155,9 @@ function filePlayHref(
   basePath: string,
   filePath: string,
 ): string | null {
-  if (!share || share.projectId === null) return null;
+  // The play page reads its share over a relay.
+  if (!share || share.projectId === null || isDirectPublicShare(share))
+    return null;
   return buildPublicSharePlayUrl(basePath, {
     relayUsername: share.relayUsername,
     relayUrl: share.relayUrl,
@@ -163,6 +166,14 @@ function filePlayHref(
     path: filePath,
     memberKey: share.memberKey,
   });
+}
+
+/** Whether this page's origin serves the viewed file; a relayed share's does not. */
+function servesFilesHere(
+  share: PublicShareContextValue | null,
+  sameOriginUrls: boolean,
+): boolean {
+  return share ? isDirectPublicShare(share) : sameOriginUrls;
 }
 
 /**
@@ -223,7 +234,10 @@ export const FileViewer = memo(function FileViewer({
     viewMode,
     publicShare: publicShareContext !== null,
   });
-  const sameOriginUrls = transport.capabilities.sameOriginUrls;
+  const sameOriginUrls = servesFilesHere(
+    publicShareContext,
+    transport.capabilities.sameOriginUrls,
+  );
   const basePath = useRemoteBasePath();
   const publicSharePlayHref = filePlayHref(
     publicShareContext,
@@ -542,6 +556,8 @@ export const FileViewer = memo(function FileViewer({
     fileData: requestedFileData,
     filePath,
     transport,
+    mediaSource,
+    sameOriginUrls,
     setError,
   });
 
@@ -665,9 +681,11 @@ export const FileViewer = memo(function FileViewer({
   const handleDownload = useCallback(() => {
     if (!fileData) return;
     const fetchRawFileBlob = source.fetchRawFileBlob;
+    const openDownload = mediaSource?.openDownload;
     saveDownload({
       fileName,
       directUrl: source.getRawFileUrl?.(projectId, filePath, true) ?? undefined,
+      openStream: openDownload && (() => openDownload(filePath)),
       loadBlob: fetchRawFileBlob
         ? () => fetchRawFileBlob(fileData, filePath, true)
         : () =>
@@ -681,6 +699,7 @@ export const FileViewer = memo(function FileViewer({
     fileData,
     fileName,
     filePath,
+    mediaSource,
     projectId,
     saveDownload,
     source,

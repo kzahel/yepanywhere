@@ -8,7 +8,7 @@ import { useI18n } from "../i18n";
 import { THUMB_WIDTH } from "../lib/inlineThumbLoader";
 import { thumbnailApiPath } from "../lib/localMediaSource";
 import { getPathBasename, getProjectRelativePath } from "../lib/text";
-import { publicTranscriptMediaSource } from "../lib/transcriptMediaSources";
+import { publicShareMediaSource } from "../lib/publicShareMedia";
 import { InlineMediaRef } from "./InlineMediaRef";
 import { useImageResourceActions } from "./ImageResourceActions";
 import {
@@ -33,14 +33,19 @@ export function TranscriptPathMediaRef({
   projectPath?: string | null;
 }) {
   const { t } = useI18n();
-  const { inlineMediaExpandedByDefault } = useInlineMedia();
+  const { inlineMediaExpandedByDefault, inlinePlayersExpandedByDefault } =
+    useInlineMedia();
   const [override, setOverride] = useState<boolean | null>(null);
-  const expanded = override ?? inlineMediaExpandedByDefault;
+  const expanded =
+    override ??
+    (mediaType === "video"
+      ? inlinePlayersExpandedByDefault
+      : inlineMediaExpandedByDefault);
   const [showModal, setShowModal] = useState(false);
   const openSessionMedia = useSessionMediaGallery();
   const publicShare = usePublicShareContext();
   const mediaSource = useMemo(
-    () => (publicShare ? publicTranscriptMediaSource(publicShare) : undefined),
+    () => (publicShare ? publicShareMediaSource(publicShare) : undefined),
     [publicShare],
   );
   const transport = useCurrentSourceRuntime().transport;

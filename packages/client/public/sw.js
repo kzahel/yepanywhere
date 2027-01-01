@@ -18,7 +18,7 @@
 // Version constant for controlled updates
 // Increment this when making intentional SW changes
 // Browsers reinstall SW only when file content changes
-const SW_VERSION = "1.0.13";
+const SW_VERSION = "1.0.14";
 void SW_VERSION;
 const FRONTEND_RELOAD_QUERY_PARAM = "__ya_reload";
 const NAV_SHELL_CACHE_PREFIX = "ya-nav-shell-";
@@ -605,6 +605,216 @@ function serveStreamedMedia(id, request) {
   });
 }
 
+/**
+ * Media a page reads piece by piece (`src/lib/serviceWorkerMedia.ts`), played
+ * from a URL here. This worker keeps nothing about it: a browser stops an idle
+ * worker at will, so every request asks the page again, and the URL ends with
+ * the page that made it.
+ */
+const PAGE_MEDIA_PATH = "__ya-page-media";
+/** Longer than a page allows itself for one piece, so its reason arrives. */
+const PAGE_MEDIA_READ_TIMEOUT_MS = 130_000;
+/** How long any one of the open pages has to say the media is its own. */
+const PAGE_MEDIA_CLAIM_MS = 1_000;
+/** The same for the page known to be playing it, which may be busy. */
+const PAGE_MEDIA_OWNER_CLAIM_MS = 10_000;
+
+/** The one range a player asked for; null means the whole file. */
+function requestedMediaRange(header) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header?.trim() ?? "");
+  if (!match || (!match[1] && !match[2])) return null;
+  if (!match[1]) return { suffix: Number(match[2]) };
+  const start = Number(match[1]);
+  if (!match[2]) return { start };
+  const end = Number(match[2]);
+  return end < start ? null : { start, end };
+}
+
+/**
+ * The type to serve, without parameters, or null for anything but audio and
+ * video. A `+` suffix is refused because browsers run scripts in `+xml`.
+ */
+function pageMediaType(contentType) {
+  if (typeof contentType !== "string") return null;
+  const type = contentType.split(";", 1)[0].trim().toLowerCase();
+  return /^(?:audio|video)\/[a-z0-9][a-z0-9!#$&^_.-]*$/.test(type)
+    ? type
+    : null;
+}
+
+/** Whether a page's reply holds bytes of a file, from `start` if it is known. */
+function isPageMediaPiece(reply, start = reply.start) {
+  return (
+    reply.type === "piece" &&
+    ArrayBuffer.isView(reply.bytes) &&
+    reply.bytes.length > 0 &&
+    Number.isSafeInteger(reply.start) &&
+    Number.isSafeInteger(reply.total) &&
+    reply.start >= 0 &&
+    reply.start === start &&
+    reply.start + reply.bytes.length <= reply.total
+  );
+}
+
+/**
+ * The answer of the page that is playing this media, with that page. A page
+ * says at once that the media is its own, and only then reads it, so media no
+ * page claims within `claimMs` has closed.
+ */
+function readPageMedia(pages, request, claimMs) {
+  return new Promise((resolve) => {
+    const ports = [];
+    let waiting = pages.length;
+    let settled = false;
+    let timer;
+    const finish = (reply, page) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      for (const port of ports) port.close();
+      resolve({ ...reply, page });
+    };
+    timer = setTimeout(() => finish({ type: "gone" }), claimMs);
+    if (waiting === 0) finish({ type: "gone" });
+    for (const page of pages) {
+      const { port1, port2 } = new MessageChannel();
+      ports.push(port1);
+      port1.onmessage = ({ data }) => {
+        if (settled) return;
+        if (data?.type === "claimed") {
+          clearTimeout(timer);
+          timer = setTimeout(
+            () => finish({ type: "error", message: "The page did not answer" }),
+            PAGE_MEDIA_READ_TIMEOUT_MS,
+          );
+        } else if (data?.type !== "gone") {
+          finish(data, page);
+        } else {
+          waiting -= 1;
+          if (waiting === 0) finish(data);
+        }
+      };
+      page.postMessage({ type: "media-read", ...request }, [port2]);
+    }
+  });
+}
+
+/** Bytes `first.start` to `end`, asking for each piece as the last is taken. */
+function pageMediaBody(id, first, end, onFinish) {
+  let next = first.start;
+  let piece = first;
+  return new ReadableStream(
+    {
+      async pull(controller) {
+        try {
+          piece ??= await readPageMedia(
+            [first.page],
+            { id, start: next, end },
+            PAGE_MEDIA_OWNER_CLAIM_MS,
+          );
+          if (!isPageMediaPiece(piece, next)) {
+            throw new Error(piece.message || "Media is unavailable");
+          }
+          const bytes = piece.bytes.subarray(0, end - next + 1);
+          piece = null;
+          next += bytes.length;
+          controller.enqueue(bytes);
+          if (next > end) {
+            onFinish();
+            controller.close();
+          }
+        } catch (error) {
+          onFinish();
+          controller.error(error);
+        }
+      },
+      cancel: onFinish,
+    },
+    { highWaterMark: 0 },
+  );
+}
+
+/** Keeps a media URL opened as a page from being one of this origin's. */
+const PAGE_MEDIA_SECURITY_HEADERS = {
+  "Cache-Control": "no-store",
+  "Content-Security-Policy":
+    "sandbox; default-src 'none'; script-src 'none'; object-src 'none'",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+};
+
+function refusePageMedia(status, message, headers) {
+  return new Response(message, {
+    status,
+    headers: { ...PAGE_MEDIA_SECURITY_HEADERS, ...headers },
+  });
+}
+
+async function readFirstPageMedia(event, id, range) {
+  const owner = event.clientId
+    ? await self.clients.get(event.clientId)
+    : undefined;
+  const pages = owner
+    ? [owner]
+    : await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+  return readPageMedia(
+    pages,
+    { id, ...(range ?? { start: 0 }) },
+    owner ? PAGE_MEDIA_OWNER_CLAIM_MS : PAGE_MEDIA_CLAIM_MS,
+  );
+}
+
+async function answerPageMedia(event, id, onFinish) {
+  const range = requestedMediaRange(event.request.headers.get("range"));
+  const first = await readFirstPageMedia(event, id, range);
+  if (first.type === "gone")
+    return refusePageMedia(404, "This media has closed");
+  if (first.type === "unsatisfiable") {
+    return refusePageMedia(416, "Range not satisfiable", {
+      "Content-Range": `bytes */${first.total}`,
+    });
+  }
+  if (!isPageMediaPiece(first, range?.start)) {
+    return refusePageMedia(502, first.message || "Media is unavailable");
+  }
+  const type = pageMediaType(first.contentType);
+  if (!type) return refusePageMedia(415, "Not audio or video");
+
+  // An open-ended request gets one piece; the player asks for the next.
+  const openEnded = range && range.end === undefined && !range.suffix;
+  const end = openEnded
+    ? first.start + first.bytes.length - 1
+    : Math.min(range?.end ?? first.total - 1, first.total - 1);
+  const headers = new Headers({
+    ...PAGE_MEDIA_SECURITY_HEADERS,
+    "Accept-Ranges": "bytes",
+    "Content-Length": String(end - first.start + 1),
+    "Content-Type": type,
+  });
+  if (range) {
+    headers.set("Content-Range", `bytes ${first.start}-${end}/${first.total}`);
+  }
+  return new Response(pageMediaBody(id, first, end, onFinish), {
+    status: range ? 206 : 200,
+    headers,
+  });
+}
+
+/** Answers every request, calling `onFinish` once its body needs no more. */
+async function servePageMedia(event, id, onFinish) {
+  let response;
+  try {
+    response = await answerPageMedia(event, id, onFinish);
+  } catch {
+    response = refusePageMedia(502, "Media is unavailable");
+  }
+  if (response.status >= 400) onFinish();
+  return response;
+}
+
 function relativeScopePath(url, scopeUrl) {
   if (url.origin !== scopeUrl.origin) return null;
   const scopePrefix = scopeUrl.pathname.replace(/\/$/, "");
@@ -626,8 +836,9 @@ function relativeScopePath(url, scopeUrl) {
  *
  * Explicitly excludes extensionless non-app pages (/design, /play), login
  * routes (case-insensitive), public share routes (/share/*, /remote/share/*),
- * API paths, assets, streamed media and downloads, and unknown paths so non-app HTML can
- * never enter or be served from the shared SPA shell cache.
+ * API paths, assets, streamed media and downloads, page media, and unknown
+ * paths so non-app HTML can never enter or be served from the shared SPA shell
+ * cache.
  */
 function isAppShellRoute(url, scopeUrl) {
   const relPath = relativeScopePath(url, scopeUrl);
@@ -682,7 +893,9 @@ function isNonAppDocumentPath(relPath) {
     lower === `/${STREAMED_DOWNLOAD_PATH}` ||
     lower.startsWith(`/${STREAMED_DOWNLOAD_PATH}/`) ||
     lower === `/${STREAMED_MEDIA_PATH}` ||
-    lower.startsWith(`/${STREAMED_MEDIA_PATH}/`)
+    lower.startsWith(`/${STREAMED_MEDIA_PATH}/`) ||
+    lower === `/${PAGE_MEDIA_PATH}` ||
+    lower.startsWith(`/${PAGE_MEDIA_PATH}/`)
   );
 }
 
@@ -1287,6 +1500,21 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  const pageMediaPrefix = `${scopePath}/${PAGE_MEDIA_PATH}/`;
+  if (
+    event.request.method === "GET" &&
+    url.origin === scopeUrl.origin &&
+    url.pathname.startsWith(pageMediaPrefix)
+  ) {
+    const id = url.pathname.slice(pageMediaPrefix.length).split("/", 1)[0];
+    event.waitUntil(
+      new Promise((finish) => {
+        event.respondWith(servePageMedia(event, id, finish));
+      }),
+    );
+    return;
+  }
+
   const method = event.request.method || "GET";
   const streamedMediaPrefix = `${scopePath}/${STREAMED_MEDIA_PATH}/`;
   if (
@@ -1362,6 +1590,10 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("message", async (event) => {
   if (event.data?.type === "streamed-download") {
     registerStreamedDownload(event.data, event.ports[0]);
+    return;
+  }
+  if (event.data?.type === "media-hello") {
+    event.ports[0]?.postMessage({ type: "media-ready" });
     return;
   }
   // "streamed-download-keepalive" needs no handling: receiving a message is

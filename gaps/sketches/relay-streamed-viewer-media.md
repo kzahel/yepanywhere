@@ -12,6 +12,11 @@ Only Chromium has been run against this path. Before relying on it in Safari or
 an installed iOS PWA, play, seek and scrub a relayed video there: WebKit's range
 requests to a service-worker URL are unverified.
 
+Public shares have no authenticated stream, so their video and audio
+[play by range](../../topics/media-rendering-and-routing.md#media-in-public-shares)
+through a separate, stateless `__ya-page-media/<id>/<name>` URL, in inline
+previews too. What follows concerns the authenticated relay.
+
 These surfaces still collect the whole file into a `Blob` before showing it,
 and hold all of it while it is open:
 

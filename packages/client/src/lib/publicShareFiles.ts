@@ -8,6 +8,7 @@ import {
   fromUrlProjectId,
   isUrlProjectId,
   parseLineColumn,
+  parseLocalResourceLink,
 } from "@yep-anywhere/shared";
 import { getEmbeddedFileMediaBlob } from "./embeddedFileMedia";
 import { setShareMemberParam } from "./publicShareDelegation";
@@ -31,13 +32,17 @@ export interface PublicShareProjectFileGrant extends PublicShareFileGrant {
   projectId: string | null;
   /**
    * A live file share (its links carry `standalone=1`). Its grant also covers
-   * what the root links to outside the project, named by absolute path; a
-   * session share's never does.
+   * what the root links to outside the project, named by absolute path.
    */
   standaloneFile?: boolean;
+  /**
+   * A live session share, whose grant also covers media outside the project
+   * that its transcript shows. Other outside files stay refused.
+   */
+  outsideMedia?: boolean;
 }
 
-/** Everything needed to fetch a share file over the relay. */
+/** Everything needed to fetch a share file, over the relay or directly. */
 export interface PublicShareRelayFileGrant extends PublicShareProjectFileGrant {
   relayUrl: string;
   relayUsername: string;
@@ -81,6 +86,13 @@ function isLikelyManagedAttachmentPath(filePath: string): boolean {
   );
 }
 
+/** The kind of media a path names by its extension, as links to it do. */
+function pathMediaType(filePath: string) {
+  return parseLocalResourceLink({
+    href: `/api/local-image?path=${encodeURIComponent(filePath)}`,
+  })?.mediaType;
+}
+
 /** An absolute path with `.` and `..` resolved; null above the root. */
 function normalizeAbsolutePath(filePath: string): string | null {
   const prefix = /^(?:[a-zA-Z]:)?\//.exec(filePath)?.[0];
@@ -100,15 +112,15 @@ function normalizeAbsolutePath(filePath: string): string | null {
 
 /**
  * The share path a written file path names: project-relative inside the
- * shared project, else null. With `outsideProject` — a live file share's
- * grant — an absolute path outside the project is kept as that absolute path,
- * as the share's link walk names it. A `:line` suffix is split off into
+ * shared project, else null. With `outsideProject` — any file for a live file
+ * share's grant, media alone for a live session's — an absolute path outside
+ * the project is kept as that absolute path, as the server names it. A `:line` suffix is split off into
  * `lineNumber`.
  */
 export function normalizePublicShareFilePath(
   filePath: string,
   projectId: string | null,
-  options: { outsideProject?: boolean } = {},
+  options: { outsideProject?: "any" | "media" } = {},
 ): { lineNumber?: number; path: string } | null {
   const parsed = parseLineColumn(filePath);
   const parsedPath = normalizePathSeparators(parsed.path);
@@ -127,9 +139,11 @@ export function normalizePublicShareFilePath(
       : null;
   }
   if (parsedPath.startsWith("/") || /^[a-zA-Z]:\//.test(parsedPath)) {
-    const absolutePath = options.outsideProject
-      ? normalizeAbsolutePath(parsedPath)
-      : null;
+    const admitted =
+      options.outsideProject === "any" ||
+      (options.outsideProject === "media" &&
+        pathMediaType(parsedPath) !== undefined);
+    const absolutePath = admitted ? normalizeAbsolutePath(parsedPath) : null;
     return absolutePath
       ? { lineNumber: parsed.line, path: absolutePath }
       : null;
@@ -137,6 +151,22 @@ export function normalizePublicShareFilePath(
 
   const relativePath = normalizeRelativePath(parsedPath);
   return relativePath ? { lineNumber: parsed.line, path: relativePath } : null;
+}
+
+/** The share path a written path names for this grant; null outside it. */
+export function publicShareFilePath(
+  grant: Pick<
+    PublicShareProjectFileGrant,
+    "projectId" | "standaloneFile" | "outsideMedia"
+  >,
+  filePath: string,
+) {
+  let outsideProject: "any" | "media" | undefined;
+  if (grant.standaloneFile) outsideProject = "any";
+  else if (grant.outsideMedia) outsideProject = "media";
+  return normalizePublicShareFilePath(filePath, grant.projectId, {
+    outsideProject,
+  });
 }
 
 /**
@@ -163,9 +193,7 @@ export function buildPublicShareRawFileApiPath(
   grant: PublicShareProjectFileGrant,
   filePath: string,
 ): string | null {
-  const normalized = normalizePublicShareFilePath(filePath, grant.projectId, {
-    outsideProject: grant.standaloneFile === true,
-  });
+  const normalized = publicShareFilePath(grant, filePath);
   return normalized
     ? buildPublicShareFileRoutePath(grant, "raw", normalized.path)
     : null;
@@ -180,10 +208,9 @@ export async function fetchPublicShareRawFileBlob(
   grant: PublicShareRelayFileGrant,
   fileData: FileContentResponse | null,
   filePath: string,
+  signal?: AbortSignal,
 ): Promise<Blob> {
-  const normalized = normalizePublicShareFilePath(filePath, grant.projectId, {
-    outsideProject: grant.standaloneFile === true,
-  });
+  const normalized = publicShareFilePath(grant, filePath);
   const embedded = fileData
     ? ((normalized
         ? getEmbeddedFileMediaBlob(fileData, normalized.path)
@@ -199,5 +226,6 @@ export async function fetchPublicShareRawFileBlob(
     relayUrl: grant.relayUrl,
     relayUsername: grant.relayUsername,
     path: buildPublicShareFileRoutePath(grant, "raw", normalized.path),
+    ...(signal ? { signal } : {}),
   });
 }

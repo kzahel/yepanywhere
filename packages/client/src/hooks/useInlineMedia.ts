@@ -20,10 +20,12 @@ export function useInlineMedia() {
     store.read,
     store.read,
   );
-  // A public share is read for what the session showed, images included; its
-  // viewers have no settings page, so their media starts expanded.
-  const inlineMediaExpandedByDefault =
-    usePublicShareContext() !== null || storedExpandedByDefault;
+  // A public share is read for what the session showed, and its viewers have no
+  // settings page, so its images start expanded. Its video and audio come from
+  // someone's machine and may be dozens of recordings: each waits to be asked.
+  const inShare = usePublicShareContext() !== null;
+  const inlineMediaExpandedByDefault = inShare || storedExpandedByDefault;
+  const inlinePlayersExpandedByDefault = !inShare && storedExpandedByDefault;
   const compactMultiImageGalleries = useSyncExternalStore(
     galleryStore.subscribe,
     galleryStore.read,
@@ -32,6 +34,7 @@ export function useInlineMedia() {
   return {
     compactMultiImageGalleries,
     inlineMediaExpandedByDefault,
+    inlinePlayersExpandedByDefault,
     setCompactMultiImageGalleries: galleryStore.set,
     setInlineMediaExpandedByDefault: store.set,
   };

@@ -66,6 +66,10 @@ import type {
   FileViewerSource,
   FileViewPresentation,
 } from "../lib/fileViewerTypes";
+import { useLocalFileScope } from "../hooks/useLocalFileScope";
+import { usePublicShareMediaSource } from "../hooks/usePublicShareMediaSource";
+import { mediaDownload } from "../lib/mediaDownload";
+import type { ResourceDownload } from "../lib/resourceDownload";
 import { FileViewer } from "./FileViewer";
 import {
   buildProjectFileViewUrl,
@@ -73,7 +77,6 @@ import {
   FileDiffLinkCluster,
 } from "./FileDiffViewLinks";
 import {
-  type ResourceDownload,
   supportsSourceAndPreview,
   localSourceTarget,
   useStartNewSessionFromFile,
@@ -305,6 +308,7 @@ export const FilePathLink = memo(function FilePathLink({
   opensInNewTab = false,
 }: FilePathLinkProps) {
   const publicShareContext = usePublicShareContext();
+  const publicShareMediaSource = usePublicShareMediaSource();
   const sessionViewerSessionId = useSessionViewerSessionId();
   const quoteReply = useQuoteReply();
   const basePath = useRemoteBasePath();
@@ -459,27 +463,22 @@ export const FilePathLink = memo(function FilePathLink({
       ),
     );
   }, [projectId, publicShareFileViewerSource, viewerFilePath]);
+  const fileScope = useLocalFileScope();
   const menuDownload = useCallback((): ResourceDownload => {
-    const fetchShareBlob = publicShareFileViewerSource?.fetchRawFileBlob;
+    if (publicShareMediaSource)
+      return mediaDownload(
+        viewerFilePath,
+        publicShareMediaSource,
+        transport,
+        fileScope,
+      );
+    const directUrl = projectRawFileApiPath(projectId, viewerFilePath, true);
     return {
       fileName: getPathBasename(viewerFilePath),
-      directUrl: publicShareFileViewerSource
-        ? undefined
-        : projectRawFileApiPath(projectId, viewerFilePath, true),
-      loadBlob:
-        publicShareFileViewerSource && fetchShareBlob
-          ? () =>
-              publicShareFileViewerSource
-                .loadFile(projectId, viewerFilePath, false)
-                .then((file) => fetchShareBlob(file, viewerFilePath, true))
-          : () =>
-              transport.fetchBlob(
-                toSourceTransportApiPath(
-                  projectRawFileApiPath(projectId, viewerFilePath, true),
-                ),
-              ),
+      directUrl,
+      loadBlob: () => transport.fetchBlob(toSourceTransportApiPath(directUrl)),
     };
-  }, [projectId, publicShareFileViewerSource, transport, viewerFilePath]);
+  }, [fileScope, projectId, publicShareMediaSource, transport, viewerFilePath]);
 
   // Format the display text
   const fileName = showFullPath ? filePath : getPathBasename(filePath);

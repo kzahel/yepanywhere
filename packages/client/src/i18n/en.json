@@ -4386,7 +4386,7 @@
   "localAccessAllowedHostsPlaceholder": "mydomain.com, other.example.com",
   "localAccessAllowedHostsHint": "Built in: localhost, private-network IP addresses, and Tailscale MagicDNS names ending in .ts.net.",
   "fileAccessTitle": "File access",
-  "fileAccessDescription": "Folders that authenticated YA file viewers may read from this server. This does not restrict the agent or terminal. Public shares use a separate, narrower rule: they can open only project files linked from the shared transcript, plus bounded assets referenced by a linked Markdown or HTML file.",
+  "fileAccessDescription": "Folders that authenticated YA file viewers may read from this server. This does not restrict the agent or terminal. Public shares use a separate, narrower rule: a session share can open only project files linked from its transcript, plus bounded assets referenced by a linked Markdown or HTML file. From these folders, a live session share can also open images, video and audio its transcript shows, and a live file share can open files its shared file links to.",
   "fileAccessProjects": "Project folders",
   "fileAccessProjectsDescription": "All project roots discovered by this server.",
   "fileAccessUploads": "Uploads",

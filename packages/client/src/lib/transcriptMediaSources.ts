@@ -1,9 +1,10 @@
 import type { PublicShareContextValue } from "../contexts/PublicShareContext";
-import type { LocalMediaSource } from "../components/LocalMediaModal";
 import { loadCachedAttachmentPreview } from "./attachmentPreviewCache";
 import { getPersistedAttachmentUploadUrl } from "./attachmentUploadUrl";
 import { fetchMediaBlob } from "./fetchMediaBlob";
+import type { LocalMediaSource } from "./localMediaSource";
 import { buildPublicShareRawFileApiPath } from "./publicShareFiles";
+import { publicShareMediaSource } from "./publicShareMedia";
 import { fetchPublicShareBlobViaRelay } from "./publicShareRelay";
 import { sessionImageSource } from "./sessionImageSource";
 import type { SessionTranscriptMedia } from "./sessionTranscriptMedia";
@@ -26,22 +27,6 @@ export function readAttachmentMediaCache(
       () => null,
     );
     return lookup;
-  };
-}
-
-export function publicTranscriptMediaSource(
-  share: PublicShareContextValue,
-  filePath?: string,
-): LocalMediaSource {
-  return {
-    buildApiPath: (path) =>
-      buildPublicShareRawFileApiPath(share, filePath ?? path),
-    fetchBlob: (_path, apiPath) =>
-      fetchPublicShareBlobViaRelay({
-        path: apiPath,
-        relayUrl: share.relayUrl,
-        relayUsername: share.relayUsername,
-      }),
   };
 }
 
@@ -175,13 +160,13 @@ export function resolveTranscriptMediaSource(
     }
     case "stored":
       return share && entry.filePath
-        ? publicTranscriptMediaSource(share, entry.filePath)
+        ? publicShareMediaSource(share, { filePath: entry.filePath })
         : sessionImageSource(projectId, sessionId, entry.mediaId);
     case "read":
       if (entry.base64)
         return readImageMediaSource(entry.base64, entry.mimeType ?? "");
-      return share ? publicTranscriptMediaSource(share) : undefined;
+      return share ? publicShareMediaSource(share) : undefined;
     case "path":
-      return share ? publicTranscriptMediaSource(share) : undefined;
+      return share ? publicShareMediaSource(share) : undefined;
   }
 }

@@ -12,6 +12,7 @@ import {
   type PublicShareContextValue,
   PublicShareProvider,
 } from "../contexts/PublicShareContext";
+import { ToastProvider } from "../contexts/ToastContext";
 import { useI18n } from "../i18n";
 
 function parsePositiveInteger(value: string | null): number | undefined {
@@ -51,8 +52,11 @@ export function PublicShareFilePage() {
     }
   }, [searchParams]);
 
+  // A link without a relay host is read from the server that served the page.
+  const relayError = relayUsername ? relayConfig.error : null;
+
   const publicShareContext = useMemo<PublicShareContextValue | null>(() => {
-    if (!secret || !relayUsername) {
+    if (!secret) {
       return null;
     }
     return {
@@ -61,6 +65,8 @@ export function PublicShareFilePage() {
       relayUsername,
       secret,
       standaloneFile,
+      // The server decides which of these its transcript shows.
+      outsideMedia: !standaloneFile,
       viewerId,
       memberKey,
     };
@@ -79,8 +85,10 @@ export function PublicShareFilePage() {
       return "/share";
     }
     const params = new URLSearchParams();
-    if (relayUsername) params.set("h", relayUsername);
-    if (relayConfig.url) params.set("r", relayConfig.url);
+    if (relayUsername) {
+      params.set("h", relayUsername);
+      params.set("r", relayConfig.url);
+    }
     if (projectId) params.set("projectId", projectId);
     if (viewerId) params.set("viewerId", viewerId);
     setShareMemberParam(params, memberKey);
@@ -89,11 +97,11 @@ export function PublicShareFilePage() {
   }, [memberKey, projectId, relayConfig.url, relayUsername, secret, viewerId]);
 
   const source = useMemo<FileViewerSource | null>(() => {
-    if (!publicShareContext || !filePath || relayConfig.error) {
+    if (!publicShareContext || !filePath || relayError) {
       return null;
     }
     return createPublicShareFileViewerSource(publicShareContext);
-  }, [filePath, publicShareContext, relayConfig.error]);
+  }, [filePath, publicShareContext, relayError]);
 
   const content = (
     <div className={filePageStyles.root}>
@@ -118,7 +126,7 @@ export function PublicShareFilePage() {
         ) : (
           <div className={viewerStyles.fileViewer} data-file-viewer>
             <Banner tone="error">
-              {relayConfig.error || t("fileInvalidUrl" as never)}
+              {relayError || t("fileInvalidUrl" as never)}
             </Banner>
           </div>
         )}
@@ -128,7 +136,7 @@ export function PublicShareFilePage() {
 
   return publicShareContext ? (
     <PublicShareProvider value={publicShareContext}>
-      {content}
+      <ToastProvider>{content}</ToastProvider>
     </PublicShareProvider>
   ) : (
     content

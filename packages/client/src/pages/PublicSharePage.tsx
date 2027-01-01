@@ -190,7 +190,7 @@ function PublicSharePageGeneration({ locationHash }: { locationHash: string }) {
     );
   const shareGrant = useMemo<PublicShareContextValue | null>(
     () =>
-      secret && relayUsername
+      secret
         ? {
             projectId: null,
             relayUrl: relayConfig.url,

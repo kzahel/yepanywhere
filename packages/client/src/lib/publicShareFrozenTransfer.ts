@@ -17,7 +17,8 @@ import { setShareMemberParam } from "./publicShareDelegation";
 import {
   PUBLIC_SHARE_RELAY_CHUNK_FRAME_MAX_BYTES,
   PUBLIC_SHARE_RELAY_METADATA_FRAME_MAX_BYTES,
-  PublicShareRelayConnection,
+  openPublicShareConnection,
+  type PublicShareConnection,
   asPublicShareError,
 } from "./publicShareRelayConnection";
 import {
@@ -172,7 +173,7 @@ function isClosedRelayConnectionError(error: unknown): boolean {
 }
 
 async function fetchRawPublicShareWithConnectionFallback(
-  connection: PublicShareRelayConnection,
+  connection: PublicShareConnection,
   options: {
     memberKey?: string;
     relayUrl: string;
@@ -188,12 +189,12 @@ async function fetchRawPublicShareWithConnectionFallback(
     viewerId: options.viewerId,
     rawJson: true,
   });
-  const request = (target: PublicShareRelayConnection) =>
+  const request = (target: PublicShareConnection) =>
     target.request(path, PUBLIC_SHARE_LEGACY_RELAY_FRAME_MAX_BYTES);
-  let freshConnection: PublicShareRelayConnection | undefined;
+  let freshConnection: PublicShareConnection | undefined;
   try {
     if (connection.isTerminal()) {
-      freshConnection = new PublicShareRelayConnection(
+      freshConnection = openPublicShareConnection(
         options.relayUrl,
         options.relayUsername,
         options.signal,
@@ -210,7 +211,7 @@ async function fetchRawPublicShareWithConnectionFallback(
       ) {
         throw error;
       }
-      freshConnection = new PublicShareRelayConnection(
+      freshConnection = openPublicShareConnection(
         options.relayUrl,
         options.relayUsername,
         options.signal,
@@ -228,7 +229,7 @@ async function fetchRawPublicShareWithConnectionFallback(
  * session, after which the viewer polls incremental live updates as before.
  */
 async function fetchSessionChunks(
-  connection: PublicShareRelayConnection,
+  connection: PublicShareConnection,
   options: {
     memberKey?: string;
     secret: string;
@@ -441,7 +442,7 @@ async function fetchSessionChunks(
 }
 
 export async function fetchPublicShareV2ViaRelay(options: {
-  connection?: PublicShareRelayConnection;
+  connection?: PublicShareConnection;
   memberKey?: string;
   relayUrl: string;
   relayUsername: string;
@@ -456,7 +457,7 @@ export async function fetchPublicShareV2ViaRelay(options: {
   const ownsConnection = !options.connection;
   const connection =
     options.connection ??
-    new PublicShareRelayConnection(
+    openPublicShareConnection(
       options.relayUrl,
       options.relayUsername,
       options.signal,

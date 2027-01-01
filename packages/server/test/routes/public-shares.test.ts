@@ -1289,6 +1289,34 @@ describe("public share public routes", () => {
     );
   });
 
+  it("keeps a snapshot's media inside its project", async () => {
+    const outside = path.join(testDir, "captures", "clip.mp4");
+    const { secret } = await service.createShare({
+      mode: "frozen",
+      title: "Snapshot",
+      source: { projectId, sessionId: "session-1" },
+      capture: await captureSession(
+        service,
+        makeSession({
+          messages: [makeAssistantMessage(`[clip](${outside})`)],
+        }),
+      ),
+    });
+    const resolveAllowedFilePath = vi.fn();
+    const app = createPublicSharePublicRoutes({
+      publicShareService: service,
+      loadSession: vi.fn(async () => null),
+      getPublicSharesEnabled: () => true,
+      fetchProjectFile: async () => new Response("video"),
+      localFilePolicy: { discovery: "settled", resolveAllowedFilePath },
+    });
+    const response = await app.request(
+      `/${secret}/files/raw?path=${encodeURIComponent(outside)}`,
+    );
+    expect(response.status).toBe(400);
+    expect(resolveAllowedFilePath).not.toHaveBeenCalled();
+  });
+
   it("authorizes attached app-data files on live shares", async () => {
     const projectRoot = path.join(testDir, "project");
     const dataDir = path.join(testDir, "data");

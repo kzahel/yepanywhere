@@ -122,7 +122,7 @@ route failures after mount belong to the route error boundary.
 Dragging upward past the bottom of a page never triggers a Yep Anywhere
 reload or shows a reload prompt.
 
-`public/sw.js` (`SW_VERSION` `1.0.12`) bounds same-origin `GET` navigations
+`public/sw.js` (`SW_VERSION` `1.0.14`) bounds same-origin `GET` navigations
 under a single 3.5-second monotonic (`performance.now()`) network deadline
 covering both response headers and bounded initial HTML body reads on ordinary
 SPA navigations, login routes (`/login`, `/login/*`), and explicit forced

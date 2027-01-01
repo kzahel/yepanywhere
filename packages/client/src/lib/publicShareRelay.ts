@@ -4,10 +4,11 @@ import type {
 } from "@yep-anywhere/shared";
 import {
   PUBLIC_SHARE_RELAY_METADATA_FRAME_MAX_BYTES,
-  type PublicShareRelayConnection,
+  type PublicShareConnection,
   fetchPublicShareRelayResponse,
   type PublicShareRelayRequestOptions,
 } from "./publicShareRelayConnection";
+import { readPublicShareFileBlob } from "./publicShareRawFile";
 import {
   buildPublicShareSessionPath,
   parsePublicShareJsonResponse,
@@ -17,6 +18,8 @@ import {
 
 export { fetchPublicShareV2ViaRelay } from "./publicShareFrozenTransfer";
 export {
+  openPublicShareConnection,
+  type PublicShareConnection,
   PublicShareRelayConnection,
   type PublicShareRelayRequestOptions,
 } from "./publicShareRelayConnection";
@@ -30,47 +33,18 @@ export async function fetchPublicShareJsonViaRelay<T>(
   ) as T;
 }
 
+/** A share file's original bytes, whatever its size. */
 export async function fetchPublicShareBlobViaRelay(
   options: PublicShareRelayRequestOptions,
 ): Promise<Blob> {
-  const response = await fetchPublicShareRelayResponse(options);
-  if (response.status >= 400) {
-    throw new Error("Share not found");
-  }
-
-  const contentType =
-    response.headers?.["content-type"] ||
-    response.headers?.["Content-Type"] ||
-    "application/octet-stream";
-  const body = response.body as unknown;
-  if (
-    body &&
-    typeof body === "object" &&
-    (body as { _binary?: unknown })._binary === true &&
-    typeof (body as { data?: unknown }).data === "string"
-  ) {
-    const binary = atob((body as { data: string }).data);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return new Blob([bytes], { type: contentType });
-  }
-
-  if (typeof body === "string") {
-    return new Blob([body], { type: contentType });
-  }
-
-  return new Blob([JSON.stringify(body ?? null)], {
-    type: contentType || "application/json",
-  });
+  return await readPublicShareFileBlob(options, options.signal);
 }
 
 export async function fetchPublicShareViaRelay(options: {
   afterMessageId?: string;
   beforeMessageId?: string;
   memberKey?: string;
-  connection?: PublicShareRelayConnection;
+  connection?: PublicShareConnection;
   relayUrl: string;
   relayUsername: string;
   secret: string;
