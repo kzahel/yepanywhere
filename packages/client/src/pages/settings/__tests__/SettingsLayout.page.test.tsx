@@ -181,7 +181,13 @@ describe("SettingsLayout capability gating", () => {
       gatedCategories
         .map((category) => category.id)
         .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-    ).toEqual(["emulator", "issues", "machine-control", "server-connections"]);
+    ).toEqual([
+      "emulator",
+      "issues",
+      "machine-control",
+      "server-connections",
+      "timed-access",
+    ]);
   });
 
   it.each(gatedCategories.map((category) => [category.id, category] as const))(

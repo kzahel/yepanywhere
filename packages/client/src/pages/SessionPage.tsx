@@ -3,6 +3,8 @@ import chromeBtwAsidePaneStyles from "../components/BtwAsidePane.module.css";
 import { SessionPageInvalidRoute } from "./SessionLoadingProgress";
 import { isSessionNotFoundError, SessionNotFound } from "./SessionNotFound";
 import { SessionPageProviders } from "./SessionPageProviders";
+import { TimedAccessPanel } from "../components/TimedAccessPanel";
+import { useTimedAccess } from "../hooks/useTimedAccess";
 import { SessionPageRightPane } from "./SessionPageRightPane";
 import { SessionTranscriptPane } from "./SessionTranscriptPane";
 import { FileDropZone } from "../components/FileDropZone";
@@ -327,6 +329,11 @@ function SessionPageContent({
     setDeferredMessages,
     slashCommands,
   } = live;
+  const timedAccess = useTimedAccess(
+    actualSessionId,
+    sessionId,
+    !isDomLingerParked,
+  );
   const savedLaunchSettings = session?.effectiveLaunchSettings;
   const permissionMode =
     status.owner === "self"
@@ -1076,6 +1083,7 @@ function SessionPageContent({
             {...publicShare}
             {...titleEditing}
             actualSessionId={actualSessionId}
+            timedAccess={timedAccess}
             basePath={basePath}
             canStopOwnedProcess={deliveryState.canStopOwnedProcess}
             clearloopControls={clearloopControls}
@@ -1177,7 +1185,9 @@ function SessionPageContent({
               wantBtwSplitLayout,
               btwSidePaneCollapsed,
             )}
+            data-access-panel={timedAccess.panelOpen || undefined}
           >
+            <TimedAccessPanel access={timedAccess} />
             <SessionTranscriptPane
               projectId={projectId}
               sessionId={sessionId}

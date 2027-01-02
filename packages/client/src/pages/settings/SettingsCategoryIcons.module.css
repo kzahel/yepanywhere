@@ -192,6 +192,10 @@
   --settings-category-icon-accent: #0f766e;
 }
 
+.iconTimedAccess {
+  --settings-category-icon-accent: #b45309;
+}
+
 .iconEmulator {
   --settings-category-icon-accent: #ea580c;
 }

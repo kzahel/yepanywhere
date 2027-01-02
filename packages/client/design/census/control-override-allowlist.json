@@ -54,6 +54,10 @@
       "count": 1,
       "reason": "The target-file Field has panel padding around its chooser; retain the editor target-picker grouping."
     },
+    "components/TimedAccessPanel.tsx": {
+      "count": 1,
+      "reason": "The one-time code field spaces and centres its digits so six to eight characters can be checked against an authenticator at a glance."
+    },
     "pages/GlobalSessionsPage.tsx": {
       "count": 1,
       "reason": "Manager-scope checkbox needs vertical row padding in the global-search selection toolbar."

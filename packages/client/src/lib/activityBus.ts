@@ -6,6 +6,7 @@ import type {
   SessionClearloopBadge,
   SessionInboxVisibility,
   ProjectBossMembership,
+  TimedAccessSnapshot,
 } from "@yep-anywhere/shared";
 import type {
   AgentActivity,
@@ -232,6 +233,13 @@ interface NetworkBindingChangedEvent {
   timestamp: string;
 }
 
+/** A time-limited access opened, closed, failed, or is being waited for. */
+interface TimedAccessChangedEvent {
+  type: "timed-access-changed";
+  snapshot: TimedAccessSnapshot;
+  timestamp: string;
+}
+
 export function getInterruptibleSessionCount(
   activity: Pick<
     WorkerActivityEvent,
@@ -314,6 +322,7 @@ export interface ActivityEventMap {
   "dev-manual-restart-changed": DevManualRestartChangedEvent;
   "backend-reloaded": undefined;
   "network-binding-changed": NetworkBindingChangedEvent;
+  "timed-access-changed": TimedAccessChangedEvent;
   "worker-activity-changed": WorkerActivityEvent;
   "safe-restart-changed": SafeRestartChangedEvent;
   reconnect: undefined;
@@ -776,6 +785,7 @@ class ActivityBus {
       "dev-manual-restart-changed",
       "backend-reloaded",
       "network-binding-changed",
+      "timed-access-changed",
       "worker-activity-changed",
       "safe-restart-changed",
       "reconnect",

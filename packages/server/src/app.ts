@@ -46,6 +46,7 @@ import { createDraftRoutes } from "./routes/drafts.js";
 import { ConversationSubscriptions } from "./conversation/conversation-subscriptions.js";
 import { retireLegacyComputerControl } from "./machine-control/legacy-retirement.js";
 import { mountMachineControl } from "./routes/machine-control.js";
+import { mountTimedAccess } from "./routes/timed-access.js";
 import type { HttpBindings } from "@hono/node-server";
 import type { ArtifactServer } from "./artifacts/ArtifactServer.js";
 import {
@@ -405,6 +406,7 @@ export function createApp(options: AppOptions): AppResult {
   // Hono runs only the middleware registered before a route, so an earlier
   // mount answers without them (test/auth/api-auth-boundary.test.ts).
   const machineControlMounted = mountMachineControl(app, options);
+  const timedAccess = mountTimedAccess(app, options, effectiveDataDir);
   const templateCreations = mountProjectTemplateRoutes(app, options, {
     effectiveDataDir,
     getActiveLimitedGrants,
@@ -635,6 +637,7 @@ export function createApp(options: AppOptions): AppResult {
     await artifactServer.close();
     await projectFileCompletion.dispose();
     await bangCommandService?.dispose();
+    await timedAccess?.dispose();
     await scanner.dispose();
     await settleGitAuthorPaletteRefreshes();
   };

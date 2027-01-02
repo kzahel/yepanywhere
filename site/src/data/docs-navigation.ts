@@ -58,6 +58,12 @@ export const docsNavigation: DocsNavSection[] = [
           "Add an app icon with Safari and stay signed in, owner or limited user.",
       },
       {
+        path: "/docs/timed-access",
+        title: "Hosts that need a one-time code",
+        description:
+          "Enter codes for time-limited SSH hosts in the session page.",
+      },
+      {
         path: "/docs/local-access",
         title: "Local access and passwords",
         description:

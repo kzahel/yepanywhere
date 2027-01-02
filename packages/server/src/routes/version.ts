@@ -516,6 +516,7 @@ const BASE_CAPABILITIES: string[] = [
   SERVER_CAPABILITIES.projectQueueRouterSelection.name,
   SERVER_CAPABILITIES.connectionSafeSettings.name,
   SERVER_CAPABILITIES.providerSteeringModes.name,
+  SERVER_CAPABILITIES.timedAccess.name,
   SERVER_CAPABILITIES.providerSteerNowDefaults.name,
   SERVER_CAPABILITIES.queuedSessionCompaction.name,
   SERVER_CAPABILITIES.taskBoundary.name,

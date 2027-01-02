@@ -48,6 +48,12 @@ export const CAPABILITY_ID_ALLOCATIONS = {
     name: "remote-access-direct-only",
     introducedIn: "0.15.2",
   },
+  timedAccess: {
+    id: 188,
+    direction: "server",
+    name: "timed-access",
+    introducedIn: "0.16.1",
+  },
   agentApiCommandGuide: {
     id: 182,
     direction: "server",

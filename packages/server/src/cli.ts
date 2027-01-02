@@ -77,9 +77,11 @@ yepanywhere - A mobile-first supervisor for Claude Code agents
 USAGE:
   yepanywhere [OPTIONS]
   yepanywhere browser-debug <info|events|eval> ...
+  yepanywhere access wait <id> ...
 
 AGENT COMMANDS:
   browser-debug         Inspect one explicitly enabled tab from a YA-launched agent shell; run yepanywhere browser-debug --help
+  access                Wait until a time-limited access is open; run yepanywhere access --help
 
 OPTIONS:
   --help, -h            Show this help message
@@ -228,6 +230,12 @@ function showVersion(): void {
 // Parse command line arguments
 const args = process.argv.slice(2);
 const isBrowserDebugCommand = args[0] === "browser-debug";
+
+// Runs before every ssh that waits on an access, so it loads nothing else.
+if (args[0] === "access") {
+  const { runAccessCommand } = await import("./timed-access/cli.js");
+  process.exit(await runAccessCommand(args.slice(1)));
+}
 
 // Informational commands must work before application dependencies are loaded.
 // The browser-debug subcommand owns its own help and argument handling.

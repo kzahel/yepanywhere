@@ -55,6 +55,10 @@
     "count": 1,
     "reason": "Source file list row combines path, status and selection, retaining tree/list geometry."
   },
+  "components/TimedAccessChip.tsx": {
+    "count": 1,
+    "reason": "Header status pill combines lock state, access name and live remaining time, and its tone follows that state; it is not a labelled action."
+  },
   "components/UserTurnNavigator.tsx": {
     "count": 3,
     "reason": "Two timeline markers encode search/current/trim state; the rich transcript preview has measured expanded/search geometry. None is an ordinary text-link or action card."
