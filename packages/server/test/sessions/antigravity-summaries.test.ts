@@ -754,10 +754,16 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
       const before = await realStat(ctimeOnlyPath);
       const beforeShm = readerOnly ? await realStat(shmPath) : undefined;
       let changed = false;
+      const firstBatchSampled = Promise.withResolvers<void>();
+      let firstBatchStats = 0;
       const statSpy = vi
         .mocked(fsp.stat)
         .mockImplementation(async (...args) => {
           const found = await realStat(...args);
+          if (!changed && args[0] === ctimeOnlyPath) {
+            firstBatchStats += 1;
+            if (firstBatchStats === 8) firstBatchSampled.resolve();
+          }
           if (changed && args[0] === ctimeOnlyPath) {
             // Model Linux's fchown and a DB writer that restores mtime,
             // independent of the host's file timestamp resolution.
@@ -777,6 +783,10 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
           ...args
         ) {
           const result = await readAll.apply(this, args);
+          // Let every lookup in the first batch sample the pre-change version
+          // before mutating the store so a late stat cannot start batch 2's
+          // bulk read while batch 1 is still in flight.
+          await firstBatchSampled.promise;
           if (!readerOnly) {
             f.db.exec("UPDATE conversation_summaries SET title = 'After!'");
           }
@@ -812,6 +822,7 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
         expect(await read(ids.slice(16))).toEqual([title]);
         expect(bulk).toHaveBeenCalledTimes(readerOnly ? 1 : 2);
       } finally {
+        firstBatchSampled.resolve();
         bulk.mockRestore();
         statSpy.mockRestore();
       }
