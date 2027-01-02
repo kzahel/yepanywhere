@@ -7,6 +7,8 @@ import {
 import type { ClientSummarySourceKey } from "./clientSourceIdentity";
 
 const PROVIDER_CACHE_TTL_MS = 5 * 60_000;
+/** The server retries a failed model read once it is this old. */
+const FALLBACK_CACHE_TTL_MS = 60_000;
 /**
  * A snapshot is never a probe result: it renders the standing choice while the
  * real request runs, and every consumer still sees `loading` until that request
@@ -271,7 +273,7 @@ export async function acquireProviders(
     if (providerFetchPromises.get(sourceKey) === request) {
       const entry = {
         providers,
-        expiresAt: Date.now() + PROVIDER_CACHE_TTL_MS,
+        expiresAt: providerCacheExpiry(providers),
         requestSequence,
       };
       providerCaches.set(sourceKey, entry);
@@ -416,9 +418,19 @@ function providerRowKey(
  * standing in for a signed-in provider's own.
  */
 export function providerRowNeedsRecheck(row: ProviderInfo): boolean {
+  return !row.installed || showsFallbackModels(row);
+}
+
+function showsFallbackModels(row: ProviderInfo): boolean {
+  return row.authenticated && row.modelCatalog?.source === "fallback";
+}
+
+function providerCacheExpiry(rows: readonly ProviderInfo[]): number {
   return (
-    !row.installed ||
-    (row.authenticated && row.modelCatalog?.source === "fallback")
+    Date.now() +
+    (rows.some(showsFallbackModels)
+      ? FALLBACK_CACHE_TTL_MS
+      : PROVIDER_CACHE_TTL_MS)
   );
 }
 
@@ -499,7 +511,7 @@ export async function acquireProviderRow(
         if (request.supersededBy !== undefined) return request.supersededBy;
         const entry = {
           row,
-          expiresAt: Date.now() + PROVIDER_CACHE_TTL_MS,
+          expiresAt: providerCacheExpiry([row]),
           requestSequence,
         };
         const newerCached = readCachedProviderRowEntry(sourceKey, providerName);
@@ -507,7 +519,14 @@ export async function acquireProviderRow(
           newerCached &&
           newerCached.requestSequence > entry.requestSequence
         ) {
-          return newerCached;
+          // A later list may have answered with the row this read replaced.
+          if (
+            !showsFallbackModels(newerCached.row) ||
+            providerRowNeedsRecheck(row)
+          ) {
+            return newerCached;
+          }
+          entry.requestSequence = newerCached.requestSequence;
         }
         if (providerRowRequests.get(key) === request) {
           providerRowCaches.set(key, entry);

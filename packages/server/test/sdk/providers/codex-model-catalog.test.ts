@@ -265,7 +265,7 @@ describe("Codex model catalog", () => {
     });
   });
 
-  it("ranks the GPT-6 family together with the bundled 272K window", () => {
+  it("ranks the GPT-6 family together with its bundled context windows", () => {
     const models = normalizeCodexModelList([
       { id: "gpt-5.6-sol", model: "gpt-5.6-sol" },
       { id: "gpt-6-luna", model: "gpt-6-luna" },
@@ -284,7 +284,9 @@ describe("Codex model catalog", () => {
       "gpt-5.6-sol",
     ]);
     for (const model of models) {
-      expect(model.contextWindow).toBe(272_000);
+      expect(model.contextWindow).toBe(
+        model.id === "gpt-6.1-terra" ? 500_000 : 272_000,
+      );
     }
   });
 

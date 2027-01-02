@@ -42,6 +42,8 @@ interface ProviderRouteDeps {
 interface ProviderInfoCacheValue {
   catalogCacheKey?: string;
   info: ProviderInfo;
+  /** When the provider answered, on this process's clock. */
+  readAt: number;
 }
 
 interface ProviderInfoGeneration {
@@ -78,8 +80,8 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
     ProviderInfoGeneration
   >();
   const installRechecks = new Map<ProviderName, Promise<boolean>>();
-  /** Fallback rows the list still answers with while their retry runs. */
-  const catalogRetries = new Map<ProviderName, ProviderInfo>();
+  /** Rows with a failed model read, still answering while its retry runs. */
+  const catalogRetries = new Map<ProviderName, ProviderInfoCacheValue>();
   /**
    * A retained "not installed" row is never served unchecked: a CLI installed
    * or repaired outside YA changes no cache key. Providers answer a missing
@@ -124,6 +126,7 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
     ]);
     return {
       catalogCacheKey: provider.getModelCatalogCacheKey?.(),
+      readAt: Date.now(),
       info: {
         name: provider.name,
         displayName: provider.displayName,
@@ -188,10 +191,25 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
     return row?.catalogCacheKey === catalogCacheKey ? row : undefined;
   };
 
+  /** Discover again, leaving the row to answer reads that must not wait. */
+  const retryCatalog = (
+    provider: AgentProvider,
+    row: ProviderInfoCacheValue,
+  ): Promise<ProviderInfo> => {
+    const providerName = provider.name as ProviderName;
+    catalogRetries.set(providerName, row);
+    return getProviderInfo(provider, true).finally(() => {
+      if (catalogRetries.get(providerName) === row) {
+        catalogRetries.delete(providerName);
+      }
+    });
+  };
+
   /**
    * What a retained row still answers, or undefined when the provider must be
-   * discovered again: its missing CLI turns out to be installed, or its models
-   * are a stand-in for a live read that failed a while ago.
+   * discovered again because its missing CLI turns out to be installed. A model
+   * read that failed a while ago is retried; only a caller that can wait, and
+   * would otherwise get the built-in list, waits for it.
    */
   const retainedInfo = async (
     provider: AgentProvider,
@@ -199,13 +217,15 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
     installRecheck: "await" | "background",
   ): Promise<ProviderInfo | undefined> => {
     if (row.info.installed) {
-      if (!shouldRetryModelCatalog(row.info)) return row.info;
-      if (installRecheck === "await") return undefined;
-      const providerName = provider.name as ProviderName;
-      catalogRetries.set(providerName, row.info);
-      void getProviderInfo(provider, false)
-        .catch(() => {})
-        .finally(() => catalogRetries.delete(providerName));
+      if (!shouldRetryModelCatalog(row.info, row.readAt)) return row.info;
+      const retry = retryCatalog(provider, row);
+      if (
+        installRecheck === "await" &&
+        row.info.modelCatalog?.source === "fallback"
+      ) {
+        return retry;
+      }
+      void retry.catch(() => {});
       return row.info;
     }
     if (installRecheck === "background") {
@@ -250,8 +270,14 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
     providerInfoGenerations.set(providerName, admission);
     let requireForce = forceRefresh;
     const retrying = catalogRetries.get(providerName);
-    if (retrying && !forceRefresh && installRecheck === "background") {
-      return retrying;
+    if (
+      retrying &&
+      !forceRefresh &&
+      (installRecheck === "background" ||
+        retrying.info.modelCatalog?.source === "live") &&
+      retrying.catalogCacheKey === provider.getModelCatalogCacheKey?.()
+    ) {
+      return retrying.info;
     }
 
     for (;;) {

@@ -1079,4 +1079,79 @@ describe("useProviders", () => {
     });
     expect(mockGetProviders).toHaveBeenCalledTimes(2);
   });
+
+  describe("with a listed fallback catalog", () => {
+    const codex = (source: "fallback" | "live", id: string) => ({
+      name: "codex",
+      displayName: "Codex",
+      installed: true,
+      authenticated: true,
+      enabled: true,
+      models: [{ id, name: id }],
+      modelCatalog: { source, fetchedAt: "2027-01-02T00:00:00.000Z" },
+    });
+    const old = codex("fallback", "gpt-old");
+    const live = codex("live", "gpt-live");
+
+    it("keeps a named read's live models when a later list still has the fallback", async () => {
+      let answer: ((value: { provider: typeof live }) => void) | undefined;
+      mockGetProvider.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      mockGetProviders
+        .mockResolvedValueOnce({ providers: [old] })
+        .mockResolvedValue({ providers: [live] });
+      const named = renderHook(() => providersModule.useProviderRow("codex"));
+      await waitFor(() => expect(mockGetProvider).toHaveBeenCalledTimes(1));
+      const list = renderHook(() => providersModule.useProviders());
+      await waitFor(() =>
+        expect(list.result.current.providers[0]?.models?.[0]?.id).toBe(
+          "gpt-old",
+        ),
+      );
+
+      await act(async () => answer?.({ provider: live }));
+      await waitFor(() =>
+        expect(list.result.current.providers[0]?.models?.[0]?.id).toBe(
+          "gpt-live",
+        ),
+      );
+      expect(named.result.current.row?.models?.[0]?.id).toBe("gpt-live");
+    });
+
+    it("does not loop when the list keeps disagreeing with the named read", async () => {
+      mockGetProviders.mockResolvedValue({ providers: [old] });
+      mockGetProvider.mockResolvedValue({ provider: live });
+      renderHook(() => providersModule.useProviders());
+      await waitFor(() => expect(mockGetProviders).toHaveBeenCalledTimes(2));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(mockGetProviders).toHaveBeenCalledTimes(2);
+      expect(mockGetProvider).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks again when a picker reopens after a minute", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        mockGetProviders.mockResolvedValue({ providers: [old] });
+        mockGetProvider.mockResolvedValue({ provider: old });
+        const first = renderHook(() => providersModule.useProviders());
+        await waitFor(() => expect(mockGetProvider).toHaveBeenCalledTimes(1));
+        await act(async () => {});
+        first.unmount();
+
+        vi.advanceTimersByTime(61_000);
+        mockGetProviders.mockResolvedValue({ providers: [live] });
+        const reopened = renderHook(() => providersModule.useProviders());
+        await waitFor(() =>
+          expect(reopened.result.current.providers[0]?.models?.[0]?.id).toBe(
+            "gpt-live",
+          ),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 });

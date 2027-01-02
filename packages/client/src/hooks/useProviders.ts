@@ -38,6 +38,7 @@ function loadProviders(
   sourceKey: ClientSummarySourceKey,
   forceRefresh: boolean,
   bypassClientCache = false,
+  recheck = true,
 ) {
   const providers = acquireProviders(
     sourceKey,
@@ -45,6 +46,7 @@ function loadProviders(
     forceRefresh,
     bypassClientCache,
   );
+  if (!recheck) return providers;
   void providers.then(
     () => recheckUnsettledProviders(sourceKey),
     () => {},
@@ -77,7 +79,8 @@ async function recheckUnsettledProviders(sourceKey: ClientSummarySourceKey) {
       ),
   );
   if (rechecked.some((entry) => entry && !providerRowNeedsRecheck(entry.row))) {
-    await loadProviders(sourceKey, false, true).catch(() => {});
+    // Not rechecked again: a list that still disagrees must not loop.
+    await loadProviders(sourceKey, false, true, false).catch(() => {});
   }
 }
 

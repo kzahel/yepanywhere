@@ -1,5 +1,5 @@
 import type { ModelInfo, ProviderInfo } from "@yep-anywhere/shared";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createProvidersRoutes } from "../../src/routes/providers.js";
 import type {
   AgentProvider,
@@ -241,55 +241,97 @@ describe("Providers Routes", () => {
     expect(provider.getAvailableModels).toHaveBeenCalledTimes(2);
   });
 
-  it("retries a signed-in provider's fallback models without holding up the list", async () => {
-    const failedAt = (ageMs: number) => ({
-      source: "fallback" as const,
-      fetchedAt: new Date(Date.now() - ageMs).toISOString(),
-    });
-    let catalog: ProviderInfo["modelCatalog"] = failedAt(0);
-    let gate: Promise<void> | undefined;
-    const getAvailableModels = vi.fn(async () => {
-      await gate;
-      return [];
-    });
-    const provider = createProvider({
-      getAvailableModels,
-      getModelCatalogStatus: () => catalog,
-    });
-    const routes = createProvidersRoutes({ providers: [provider] });
-    const listed = async () =>
-      (
-        (await (await routes.request("/")).json()) as {
-          providers: ProviderInfo[];
-        }
-      ).providers[0]?.modelCatalog?.source;
-    const named = async () =>
-      (
-        (await (await routes.request("/claude")).json()) as {
-          provider: ProviderInfo;
-        }
-      ).provider.modelCatalog?.source;
+  describe("after a failed model read", () => {
+    beforeEach(() => vi.useFakeTimers({ toFake: ["Date"] }));
+    afterEach(() => vi.useRealTimers());
 
-    await listed();
-    await named();
-    // A failure this recent is not retried.
-    expect(getAvailableModels).toHaveBeenCalledTimes(1);
+    const setup = (initial: ProviderInfo["modelCatalog"]) => {
+      const state = {
+        catalog: initial,
+        key: "cli-1",
+        gate: undefined as Promise<void> | undefined,
+      };
+      const getAvailableModels = vi.fn(async () => {
+        await state.gate;
+        return [];
+      });
+      const routes = createProvidersRoutes({
+        providers: [
+          createProvider({
+            getAvailableModels,
+            getModelCatalogStatus: () => state.catalog,
+            getModelCatalogCacheKey: () => state.key,
+          }),
+        ],
+      });
+      const read = async (path: string) => {
+        const body = (await (await routes.request(path)).json()) as {
+          provider?: ProviderInfo;
+          providers?: ProviderInfo[];
+        };
+        return (body.provider ?? body.providers?.[0])?.modelCatalog;
+      };
+      return {
+        state,
+        getAvailableModels,
+        listed: () => read("/"),
+        named: () => read("/claude"),
+      };
+    };
+    const live = { source: "live" as const };
+    const fallback = { source: "fallback" as const };
 
-    catalog = failedAt(120_000);
-    await routes.request("/claude?refresh=1");
-    expect(getAvailableModels).toHaveBeenCalledTimes(2);
+    it.each(["list", "named"])(
+      "retries fallback models a minute later without holding up the list (%s read first)",
+      async (first) => {
+        const { state, getAvailableModels, listed, named } = setup(fallback);
+        await listed();
+        await named();
+        expect(getAvailableModels).toHaveBeenCalledTimes(1);
 
-    const held = deferred<void>();
-    gate = held.promise;
-    // Both lists answer from the retained row while one retry is pending.
-    expect(await listed()).toBe("fallback");
-    expect(await listed()).toBe("fallback");
-    const waiting = named();
-    catalog = { source: "live", fetchedAt: new Date().toISOString() };
-    held.resolve();
-    expect(await waiting).toBe("live");
-    await vi.waitFor(async () => expect(await listed()).toBe("live"));
-    expect(getAvailableModels).toHaveBeenCalledTimes(3);
+        vi.advanceTimersByTime(60_000);
+        const held = deferred<void>();
+        state.gate = held.promise;
+        if (first === "list") expect(await listed()).toEqual(fallback);
+        const waiting = named();
+        expect(await listed()).toEqual(fallback);
+        state.catalog = live;
+        held.resolve();
+        expect(await waiting).toEqual(live);
+        await vi.waitFor(async () => expect(await listed()).toEqual(live));
+        expect(getAvailableModels).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it("stops answering with the old row once the configuration changes", async () => {
+      const { state, listed, named } = setup(fallback);
+      await listed();
+      vi.advanceTimersByTime(60_000);
+      const held = deferred<void>();
+      state.gate = held.promise;
+      expect(await listed()).toEqual(fallback);
+
+      state.key = "cli-2";
+      state.gate = undefined;
+      state.catalog = live;
+      expect(await named()).toEqual(live);
+      expect(await listed()).toEqual(live);
+      held.resolve();
+    });
+
+    it("retries an older live list behind every read", async () => {
+      const failed = { ...live, error: "timed out" };
+      const { state, listed, named } = setup(failed);
+      await listed();
+      vi.advanceTimersByTime(60_000);
+      const held = deferred<void>();
+      state.gate = held.promise;
+      expect(await named()).toEqual(failed);
+      expect(await named()).toEqual(failed);
+      state.catalog = live;
+      held.resolve();
+      await vi.waitFor(async () => expect(await named()).toEqual(live));
+    });
   });
 
   it("shares retained results across clients without age or size eviction", async () => {

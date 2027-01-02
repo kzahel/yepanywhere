@@ -468,8 +468,10 @@ export function normalizeCodexModelList(
 
 function inferGpt6ContextWindow(modelId: string, cliVersion: string | null) {
   // The bundled 0.170.0 catalog raises GPT-6.1 Sol from 272K to 500K.
+  // Every catalog that lists GPT-6.1 Terra gives it 500K.
   if (
     modelId === "gpt-6.2-sol" ||
+    modelId === "gpt-6.1-terra" ||
     (modelId === "gpt-6.1-sol" &&
       cliVersion &&
       compareSemver(cliVersion, "0.170.0") >= 0)

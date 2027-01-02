@@ -4,20 +4,20 @@ import type { ModelCatalogStatus, ProviderInfo } from "@yep-anywhere/shared";
 export const MODEL_CATALOG_RETRY_MS = 60_000;
 
 /**
- * Whether a built-in list stands in for a signed-in provider's own, and the
- * failure behind it is old enough to try again.
+ * Whether a signed-in provider's last live read failed, leaving a built-in
+ * list or an older live one, long enough ago to try again.
  */
 export function shouldRetryModelCatalog(
   info: Pick<ProviderInfo, "installed" | "authenticated" | "modelCatalog">,
-  now = Date.now(),
+  readAt: number,
 ): boolean {
   const { installed, authenticated, modelCatalog } = info;
   return (
     installed &&
     authenticated &&
-    modelCatalog?.source === "fallback" &&
-    now - Date.parse(modelCatalog.fetchedAt ?? "1970-01-01") >=
-      MODEL_CATALOG_RETRY_MS
+    (modelCatalog?.source === "fallback" ||
+      (modelCatalog?.source === "live" && modelCatalog.error !== undefined)) &&
+    Date.now() - readAt >= MODEL_CATALOG_RETRY_MS
   );
 }
 

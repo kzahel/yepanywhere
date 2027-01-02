@@ -188,9 +188,12 @@ satisfies a named read from its own cached "not installed" row.
 A signed-in provider's `fallback` row follows the same split. Once its failed
 read is a minute old, the next read starts one forced discovery: the named
 read waits for it, while the list keeps answering with the retained row until
-it settles. The client follows such a row by name and reloads the list when
-live models arrive. So one slow or failed start costs at most the next visit,
-never the server's lifetime.
+it settles. The client trusts such a row for the same minute, follows it by
+name, and reloads the list once when live models arrive. A later list that
+still carries the fallback row does not displace that answer. A `live` row
+whose last refresh failed is retried on the same schedule, and no read waits
+for it. So one slow or failed start costs at most the next visit, never the
+server's lifetime.
 
 One source-versioned owner coordinates acquisition. Ordinary callers join current work, concurrent forced
 callers coalesce, forced work supersedes older ordinary work, and late old
@@ -204,10 +207,10 @@ built-in list because the live read failed or the provider is signed out, or
 `static` when the provider has no live list. An `error` records why the last
 live read failed. A provider that caches its own catalog discards that cache on
 `refresh=1`. Claude and Codex also re-probe after an hour and keep their last
-live list, with the error, when a re-probe fails. Codex model and
-usage probes allow 45 seconds, because a cold `codex app-server` first reads through its state and
-log databases (10 seconds for 200 MB on a loaded host, 2027-01-02). The field is optional: a client shows no
-provenance for a server that omits it and makes no additional request.
+live list, with the error, when a re-probe fails. Codex model and usage
+probes allow 45 seconds, because a cold `codex app-server` first reads
+through its state and log databases (10 seconds for 200 MB on a loaded host,
+2027-01-02). The field is optional: a client shows no provenance for a server that omits it and makes no additional request.
 
 Below the model picker, New Session shows a muted "Models updated Xm ago" line
 with Refresh for a live list, and a warning-toned line with Refresh for a
