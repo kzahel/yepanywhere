@@ -348,6 +348,8 @@ interface ActivityStreamRecord {
   unsubscribeVisibilityRestored: (() => void) | null;
   retainCount: number;
   connected: boolean;
+  connectedAt: number | null;
+  connectEpoch: number;
   hasConnected: boolean;
 }
 
@@ -378,6 +380,7 @@ class ActivityBus {
   private bridgeRetainCounts = new Map<SourceKey, number>();
   private streamsSuspended = false;
   private connectedListeners = new Set<() => void>();
+  private streamOpenListeners = new Map<SourceKey, Set<() => void>>();
   private lastNotifiedConnected = false;
   private recentEvents: RecentActivityEvent[] = [];
 
@@ -463,6 +466,42 @@ class ActivityBus {
     if (connected === this.lastNotifiedConnected) return;
     this.lastNotifiedConnected = connected;
     for (const listener of Array.from(this.connectedListeners)) {
+      listener();
+    }
+  }
+
+  /** When this source's activity stream last opened, if currently connected. */
+  getSourceStreamOpen(
+    sourceKey: SourceKey,
+  ): { epoch: number; openedAt: number } | null {
+    const record = this.streamRecords.get(sourceKey);
+    if (!record?.connected || record.connectedAt === null) return null;
+    return { epoch: record.connectEpoch, openedAt: record.connectedAt };
+  }
+
+  /** Observe each time this source's activity stream opens, including the first. */
+  subscribeSourceStreamOpen(
+    sourceKey: SourceKey,
+    listener: () => void,
+  ): () => void {
+    let set = this.streamOpenListeners.get(sourceKey);
+    if (!set) {
+      set = new Set();
+      this.streamOpenListeners.set(sourceKey, set);
+    }
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+      if (set.size === 0) {
+        this.streamOpenListeners.delete(sourceKey);
+      }
+    };
+  }
+
+  private notifySourceStreamOpen(sourceKey: SourceKey): void {
+    const set = this.streamOpenListeners.get(sourceKey);
+    if (!set) return;
+    for (const listener of Array.from(set)) {
       listener();
     }
   }
@@ -559,6 +598,8 @@ class ActivityBus {
       unsubscribeVisibilityRestored: null,
       retainCount: 0,
       connected: false,
+      connectedAt: null,
+      connectEpoch: 0,
       // A cold source can mount pages before its first socket is available.
       // Its first open must revalidate reads that failed during acquisition.
       hasConnected: transport.status.getSnapshot().state !== "ready",
@@ -609,6 +650,7 @@ class ActivityBus {
     record.stream?.close();
     record.stream = null;
     record.connected = false;
+    record.connectedAt = null;
     this.notifyConnectedChanged();
   }
 
@@ -658,7 +700,10 @@ class ActivityBus {
 
   private handleStreamOpen(record: ActivityStreamRecord): void {
     record.connected = true;
+    record.connectEpoch += 1;
+    record.connectedAt = Date.now();
     this.notifyConnectedChanged();
+    this.notifySourceStreamOpen(record.sourceKey);
     if (this.debugEnabled) {
       console.log(
         "[ActivityBus] Source activity stream opened",
@@ -674,6 +719,7 @@ class ActivityBus {
 
   private handleStreamError(record: ActivityStreamRecord, error: Error): void {
     record.connected = false;
+    record.connectedAt = null;
     this.notifyConnectedChanged();
     const isExpectedReconnectError =
       error.message === "Connection reconnecting";
@@ -689,6 +735,7 @@ class ActivityBus {
     error: Error | undefined,
   ): void {
     record.connected = false;
+    record.connectedAt = null;
     this.notifyConnectedChanged();
     if (this.debugEnabled) {
       console.log("[ActivityBus] Source activity stream closed", {
@@ -843,6 +890,7 @@ class ActivityBus {
     }
     this.listeners.clear();
     this.sourceListeners.clear();
+    this.streamOpenListeners.clear();
     this.bridgeRetainCounts.clear();
     this.streamsSuspended = false;
   }

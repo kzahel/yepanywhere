@@ -741,6 +741,15 @@ export function useProjectCollectionCatalog() {
   );
 }
 
+export function useProjectCollectionRequestStartedAt() {
+  const store = useCurrentClientSummaryStore();
+  return useStore(
+    store,
+    (state) =>
+      state.projects.queries.get(ALL_PROJECTS_QUERY_KEY)?.requestStartedAt,
+  );
+}
+
 export function useProjectQueueItemsByProject(
   projectIds: readonly string[],
 ): Record<string, readonly ProjectQueueItemSummary[]> {

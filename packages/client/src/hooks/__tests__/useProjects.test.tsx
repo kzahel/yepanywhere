@@ -8,6 +8,8 @@ import {
 
 const mocks = vi.hoisted(() => {
   const handlers = new Map<string, Set<(data: unknown) => void>>();
+  const streamOpenListeners = new Map<string, Set<() => void>>();
+  const streamOpens = new Map<string, { epoch: number; openedAt: number }>();
   return {
     getProject: vi.fn(),
     getProjects: vi.fn(),
@@ -30,8 +32,34 @@ const mocks = vi.hoisted(() => {
           handler(data);
         }
       },
+      getSourceStreamOpen(sourceKey: string) {
+        return streamOpens.get(sourceKey) ?? null;
+      },
+      subscribeSourceStreamOpen(sourceKey: string, listener: () => void) {
+        let set = streamOpenListeners.get(sourceKey);
+        if (!set) {
+          set = new Set();
+          streamOpenListeners.set(sourceKey, set);
+        }
+        set.add(listener);
+        return () => {
+          set.delete(listener);
+        };
+      },
+      openSourceStream(sourceKey: string, openedAt = Date.now()) {
+        const previous = streamOpens.get(sourceKey);
+        streamOpens.set(sourceKey, {
+          epoch: (previous?.epoch ?? 0) + 1,
+          openedAt,
+        });
+        for (const listener of streamOpenListeners.get(sourceKey) ?? []) {
+          listener();
+        }
+      },
       reset() {
         handlers.clear();
+        streamOpenListeners.clear();
+        streamOpens.clear();
       },
     },
   };
@@ -52,6 +80,10 @@ vi.mock("../../lib/activityBus", () => ({
       event: string,
       handler: (data: unknown) => void,
     ) => mocks.activityBus.on(event, handler),
+    getSourceStreamOpen: (sourceKey: string) =>
+      mocks.activityBus.getSourceStreamOpen(sourceKey),
+    subscribeSourceStreamOpen: (sourceKey: string, listener: () => void) =>
+      mocks.activityBus.subscribeSourceStreamOpen(sourceKey, listener),
     retainSourceStream: vi.fn(() => () => {}),
   },
 }));
@@ -202,6 +234,78 @@ describe("useProjects", () => {
     await settle();
     expect(first.result.current.loading).toBe(false);
     expect(second.result.current.projects[0]?.id).toBe("ready");
+    expect(mocks.getProjects).toHaveBeenCalledTimes(2);
+  });
+
+  it("revalidates an incomplete pre-connect projects snapshot once the activity stream opens", async () => {
+    vi.useFakeTimers();
+    resetVersionQueryForTests();
+    setVersion("0.9.4");
+    mocks.getProjects
+      .mockResolvedValueOnce({
+        projects: [],
+        catalog: { complete: false, refreshing: true },
+      })
+      .mockResolvedValueOnce({
+        projects: [],
+        catalog: { complete: true, refreshing: false },
+      });
+
+    const hook = renderHook(() => useProjects({ bootstrapTier: "route" }));
+    await settle();
+    expect(hook.result.current.complete).toBe(false);
+    expect(hook.result.current.loading).toBe(true);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+      mocks.activityBus.openSourceStream(LOCAL_CLIENT_SUMMARY_SOURCE_KEY);
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    await settle();
+    expect(hook.result.current.complete).toBe(true);
+    expect(hook.result.current.loading).toBe(false);
+    expect(mocks.getProjects).toHaveBeenCalledTimes(2);
+  });
+
+  it("revalidates when an in-flight pre-connect incomplete snapshot lands after the stream opens, without looping", async () => {
+    vi.useFakeTimers();
+    resetVersionQueryForTests();
+    setVersion("0.9.4");
+    let releaseFirst!: (value: unknown) => void;
+    mocks.getProjects
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            releaseFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        projects: [],
+        catalog: { complete: false, refreshing: true },
+      });
+
+    const hook = renderHook(() => useProjects({ bootstrapTier: "route" }));
+    await settle();
+    expect(mocks.getProjects).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+      mocks.activityBus.openSourceStream(LOCAL_CLIENT_SUMMARY_SOURCE_KEY);
+      releaseFirst({
+        projects: [],
+        catalog: { complete: false, refreshing: true },
+      });
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    await settle();
+    expect(mocks.getProjects).toHaveBeenCalledTimes(2);
+    expect(hook.result.current.complete).toBe(false);
+
+    // The post-connect refetch started after the stream opened, so it waits for
+    // `projects-changed` instead of scheduling another catch-up refetch.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
     expect(mocks.getProjects).toHaveBeenCalledTimes(2);
   });
 

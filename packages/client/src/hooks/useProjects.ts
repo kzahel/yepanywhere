@@ -5,7 +5,7 @@ import {
   pauseCollectionUpdates,
 } from "../lib/collectionUpdates";
 import type { ProjectsResponse } from "../api/projectsClient";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { api } from "../api/client";
 import { createProjectsApi } from "../api/projectsClient";
 import { catalogLoadState } from "../lib/clientSummaryCollections";
@@ -28,6 +28,7 @@ import {
   useProjectCollectionRecord,
   useProjectCollectionRecords,
   useProjectCollectionCatalog,
+  useProjectCollectionRequestStartedAt,
   LOCAL_CLIENT_SUMMARY_SOURCE_KEY,
 } from "../lib/clientSummaryStore";
 import { getSourceRuntimeRegistry } from "../lib/sourceRuntime";
@@ -199,23 +200,25 @@ export function useProjects({
   const query = useMemo(() => projectsQueryForRuntime(runtime), [runtime]);
   const projects = useProjectCollectionRecords();
   const catalog = useProjectCollectionCatalog();
+  const projectQueryRequestStartedAt = useProjectCollectionRequestStartedAt();
   const ready = useRemoteReady();
-  const { loading, error, refetch } = useRetainedClientQuery({
-    ...query,
-    bootstrapTier,
-    ready,
-    hasData: projects.length > 0,
-    revalidateOn: PROJECTS_REVALIDATE_EVENTS,
-    shouldRevalidateEvent: () => !collectionQueryIsLive(runtime, query.key),
-    fetcher: async (context) => {
-      const resume = pauseCollectionUpdates(runtime, query.key);
-      try {
-        return await query.fetcher(context);
-      } finally {
-        resume();
-      }
-    },
-  });
+  const { loading, error, refetch, scheduleRevalidation } =
+    useRetainedClientQuery({
+      ...query,
+      bootstrapTier,
+      ready,
+      hasData: projects.length > 0,
+      revalidateOn: PROJECTS_REVALIDATE_EVENTS,
+      shouldRevalidateEvent: () => !collectionQueryIsLive(runtime, query.key),
+      fetcher: async (context) => {
+        const resume = pauseCollectionUpdates(runtime, query.key);
+        try {
+          return await query.fetcher(context);
+        } finally {
+          resume();
+        }
+      },
+    });
   const live = useCollectionUpdates<ProjectsResponse>({
     runtime,
     key: query.key,
@@ -231,6 +234,46 @@ export function useProjects({
       void refetch({ force: true, background: true });
     },
   });
+
+  // A pre-connect retained read (such as route bootstrap) can return an
+  // incomplete catalog and miss the `projects-changed` event emitted before the
+  // activity stream subscribes. Revalidate once after the stream opens.
+  const catalogIncomplete = catalog?.complete === false;
+  const caughtUpOpenRef = useRef<{ sourceKey: string; epoch: number } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (live || !ready || !catalogIncomplete) return undefined;
+    const catchUp = () => {
+      const opened = activityBus.getSourceStreamOpen?.(runtime.sourceKey);
+      if (!opened) return;
+      if (
+        caughtUpOpenRef.current?.sourceKey === runtime.sourceKey &&
+        caughtUpOpenRef.current.epoch === opened.epoch
+      ) {
+        return;
+      }
+      if (
+        projectQueryRequestStartedAt === undefined ||
+        projectQueryRequestStartedAt <= opened.openedAt
+      ) {
+        caughtUpOpenRef.current = {
+          sourceKey: runtime.sourceKey,
+          epoch: opened.epoch,
+        };
+        scheduleRevalidation();
+      }
+    };
+    catchUp();
+    return activityBus.subscribeSourceStreamOpen?.(runtime.sourceKey, catchUp);
+  }, [
+    live,
+    ready,
+    catalogIncomplete,
+    projectQueryRequestStartedAt,
+    runtime.sourceKey,
+    scheduleRevalidation,
+  ]);
 
   const status = catalogLoadState(catalog, projects.length);
   return {
