@@ -261,9 +261,10 @@ export class ProjectScanner {
 
   /** Announce the projects a catalog publication changed. */
   private announceCatalog(): void {
+    // A worktree check can outlast disposal, and its stores may be closed.
+    if (this.disposed) return;
     const view = this.catalogProjects?.peek();
-    if (this.disposed || !view || this.published?.version === view.version)
-      return;
+    if (!view || this.published?.version === view.version) return;
     this.published = changedProjects(
       view,
       this.published ?? this.folded?.snapshot.projects ?? [],

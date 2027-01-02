@@ -2,13 +2,14 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { UrlProjectId } from "@yep-anywhere/shared";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   type CatalogProjectsView,
   CatalogProjectsProjection,
   catalogProjects,
 } from "../../src/projects/catalog-projects.js";
 import { ProjectScanner } from "../../src/projects/scanner.js";
+import { WorktreeProjectFolding } from "../../src/projects/worktree-project-folding.js";
 import {
   type SessionCatalogRow,
   sessionCatalogRowKey,
@@ -17,6 +18,7 @@ import { EventBus } from "../../src/watcher/EventBus.js";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const close of cleanup.splice(0)) await close();
 });
 
@@ -167,4 +169,45 @@ it("names only the projects whose facts changed in projects-changed", async () =
   view = { ...view, complete: true, version: "complete again" };
   announce();
   expect(published.slice(3)).toEqual([[], []]);
+});
+
+it("leaves the catalog alone when a worktree check outlasts the scanner", async () => {
+  const projectsDir = await mkdtemp(join(tmpdir(), "catalog-projects-"));
+  cleanup.push(() => rm(projectsDir, { recursive: true, force: true }));
+  let finishSweep!: () => void;
+  const swept = new Promise<void>((resolve) => {
+    finishSweep = resolve;
+  });
+  vi.spyOn(WorktreeProjectFolding.prototype, "needsSweep").mockReturnValue(
+    true,
+  );
+  const sweep = vi
+    .spyOn(WorktreeProjectFolding.prototype, "sweep")
+    .mockReturnValue(swept as never);
+  const eventBus = new EventBus();
+  const peek = vi.fn(() => catalogProjects([], [], []));
+  const scanner = new ProjectScanner({
+    projectsDir,
+    enableCodex: false,
+    eventBus,
+    worktreeLinks: {} as never,
+    catalogProjects: { read: async () => peek(), peek },
+  });
+  eventBus.emit({
+    type: "session-catalog-updated",
+    catalog: {
+      catalogEpoch: "e",
+      catalogGeneration: 1,
+      complete: true,
+      refreshing: false,
+    },
+    timestamp: new Date().toISOString(),
+  });
+  expect(sweep).toHaveBeenCalledOnce();
+
+  await scanner.dispose();
+  peek.mockClear();
+  finishSweep();
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(peek).not.toHaveBeenCalled();
 });
