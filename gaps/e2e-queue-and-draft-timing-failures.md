@@ -11,6 +11,8 @@
   need a fast machine. In those runs the transcript was at its bottom before
   the card opened and was pinned there again within 40 ms of the card taking
   84 px. The failing runs recorded no scroll positions; log them first.
+  On 2027-01-02 it failed at load 38 in the full suite and again at load 14,
+  so speed alone does not explain it.
 
 The first may be real: a draft that is not saved. Start from whether the save
 was dropped or only late. Not fixed here because neither is related to the
