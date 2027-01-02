@@ -185,6 +185,13 @@ client therefore follows each list response with a named read of every
 not-installed row, reloads the list when one has recovered, and never
 satisfies a named read from its own cached "not installed" row.
 
+A signed-in provider's `fallback` row follows the same split. Once its failed
+read is a minute old, the next read starts one forced discovery: the named
+read waits for it, while the list keeps answering with the retained row until
+it settles. The client follows such a row by name and reloads the list when
+live models arrive. So one slow or failed start costs at most the next visit,
+never the server's lifetime.
+
 One source-versioned owner coordinates acquisition. Ordinary callers join current work, concurrent forced
 callers coalesce, forced work supersedes older ordinary work, and late old
 success or failure cannot replace or delete the newer row. The provider's model
@@ -196,8 +203,10 @@ A provider row reports the provenance of its models as `modelCatalog`:
 built-in list because the live read failed or the provider is signed out, or
 `static` when the provider has no live list. An `error` records why the last
 live read failed. A provider that caches its own catalog discards that cache on
-`refresh=1`; Claude also re-probes after an hour and keeps its last live list,
-with the error, when a re-probe fails. The field is optional: a client shows no
+`refresh=1`. Claude and Codex also re-probe after an hour and keep their last
+live list, with the error, when a re-probe fails. Codex model and
+usage probes allow 45 seconds, because a cold `codex app-server` first reads through its state and
+log databases (10 seconds for 200 MB on a loaded host, 2027-01-02). The field is optional: a client shows no
 provenance for a server that omits it and makes no additional request.
 
 Below the model picker, New Session shows a muted "Models updated Xm ago" line

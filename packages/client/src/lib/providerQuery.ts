@@ -410,6 +410,18 @@ function providerRowKey(
   return `${sourceKey}\0${providerName}`;
 }
 
+/**
+ * Rows never trusted from cache, because only a named read makes the server
+ * look again: a CLI missing when last checked, and a built-in model list
+ * standing in for a signed-in provider's own.
+ */
+export function providerRowNeedsRecheck(row: ProviderInfo): boolean {
+  return (
+    !row.installed ||
+    (row.authenticated && row.modelCatalog?.source === "fallback")
+  );
+}
+
 /** A current row good enough to skip an ordinary single-provider request. */
 export function readCachedProviderRowEntry(
   sourceKey: ClientSummarySourceKey,
@@ -464,9 +476,7 @@ export async function acquireProviderRow(
   const key = providerRowKey(sourceKey, providerName);
   if (!forceRefresh) {
     const cached = readCachedProviderRowEntry(sourceKey, providerName);
-    // "Not installed" is never trusted from cache: the named read is what
-    // makes the server recheck a CLI installed outside YA.
-    if (cached?.row.installed) return cached;
+    if (cached && !providerRowNeedsRecheck(cached.row)) return cached;
   }
 
   const pending = providerRowRequests.get(key);

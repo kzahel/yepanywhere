@@ -10,6 +10,7 @@ import { Hono } from "hono";
 import { detectDesktopProviderApplication } from "../desktop/providerDetection.js";
 import { SourceVersionedSingleFlight } from "../lib/sourceVersionedSingleFlight.js";
 import { getAllProviders } from "../sdk/providers/index.js";
+import { shouldRetryModelCatalog } from "../sdk/providers/model-catalog-status.js";
 import type {
   AgentProvider,
   ProviderLoginLaunch,
@@ -77,6 +78,8 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
     ProviderInfoGeneration
   >();
   const installRechecks = new Map<ProviderName, Promise<boolean>>();
+  /** Fallback rows the list still answers with while their retry runs. */
+  const catalogRetries = new Map<ProviderName, ProviderInfo>();
   /**
    * A retained "not installed" row is never served unchecked: a CLI installed
    * or repaired outside YA changes no cache key. Providers answer a missing
@@ -186,15 +189,25 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
   };
 
   /**
-   * What a retained row still answers, or undefined once its missing CLI turns
-   * out to be installed and the provider must be discovered again.
+   * What a retained row still answers, or undefined when the provider must be
+   * discovered again: its missing CLI turns out to be installed, or its models
+   * are a stand-in for a live read that failed a while ago.
    */
   const retainedInfo = async (
     provider: AgentProvider,
     row: ProviderInfoCacheValue,
     installRecheck: "await" | "background",
   ): Promise<ProviderInfo | undefined> => {
-    if (row.info.installed) return row.info;
+    if (row.info.installed) {
+      if (!shouldRetryModelCatalog(row.info)) return row.info;
+      if (installRecheck === "await") return undefined;
+      const providerName = provider.name as ProviderName;
+      catalogRetries.set(providerName, row.info);
+      void getProviderInfo(provider, false)
+        .catch(() => {})
+        .finally(() => catalogRetries.delete(providerName));
+      return row.info;
+    }
     if (installRecheck === "background") {
       // The list must not wait on one missing CLI; a later read
       // sees what this recheck finds.
@@ -236,6 +249,10 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
     };
     providerInfoGenerations.set(providerName, admission);
     let requireForce = forceRefresh;
+    const retrying = catalogRetries.get(providerName);
+    if (retrying && !forceRefresh && installRecheck === "background") {
+      return retrying;
+    }
 
     for (;;) {
       const catalogCacheKey = provider.getModelCatalogCacheKey?.();

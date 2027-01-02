@@ -4,6 +4,8 @@ import {
   CODEX_CLI_GPT56_MIN_VERSION,
   CODEX_CLI_GPT56_REDUCED_CATALOG_MIN_VERSION,
   CODEX_CLI_GPT56_RESTORED_CATALOG_MIN_VERSION,
+  CODEX_CLI_GPT62_MIN_VERSION,
+  CODEX_CLI_GPT63_MIN_VERSION,
   compareSemver,
   getFallbackCodexModelsForCliVersion,
   normalizeCodexModelList,
@@ -75,10 +77,18 @@ describe("Codex model catalog", () => {
       "gpt-5.4",
       "gpt-5.4-mini",
     ]);
+    const defaults = (version: string | null) =>
+      getFallbackCodexModelsForCliVersion(version)
+        .filter((model) => model.isDefault)
+        .map((model) => model.id);
+    expect(defaults("0.170.0")).toEqual(["gpt-5.6-sol"]);
+    expect(defaults(CODEX_CLI_GPT62_MIN_VERSION)).toEqual(["gpt-6.2-sol"]);
+    expect(defaults(CODEX_CLI_GPT63_MIN_VERSION)).toEqual(["gpt-6.3-astra"]);
+    expect(defaults(null)).toEqual(["gpt-6.3-astra"]);
     expect(getFallbackCodexModelsForCliVersion(null)[0]).toMatchObject({
-      id: "gpt-5.6-sol",
-      isDefault: true,
+      id: "gpt-6.3-astra",
       defaultReasoningEffort: "low",
+      contextWindow: 272_000,
     });
   });
 

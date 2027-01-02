@@ -7,6 +7,7 @@ import {
   subscribeProviderRow,
   getInitialProviderState,
   getInitialProviderRowState,
+  providerRowNeedsRecheck,
   readCachedProviderRowEntry,
   type ProviderHookState,
   type ProviderRowHookState,
@@ -45,7 +46,7 @@ function loadProviders(
     bypassClientCache,
   );
   void providers.then(
-    () => recheckMissingProviders(sourceKey),
+    () => recheckUnsettledProviders(sourceKey),
     () => {},
   );
   return providers;
@@ -54,10 +55,11 @@ function loadProviders(
 const recheckedAggregates = new Map<ClientSummarySourceKey, number>();
 
 /**
- * The list answers at once with a missing CLI's retained row. Ask each such
- * row by name, which waits for the server's recheck, once per list response.
+ * The list answers at once with the retained row of a missing CLI or a failed
+ * model read. Ask each such row by name, which waits for the server's recheck,
+ * once per list response.
  */
-async function recheckMissingProviders(sourceKey: ClientSummarySourceKey) {
+async function recheckUnsettledProviders(sourceKey: ClientSummarySourceKey) {
   const list = getProviderCache(sourceKey);
   if (
     !list ||
@@ -69,12 +71,12 @@ async function recheckMissingProviders(sourceKey: ClientSummarySourceKey) {
   recheckedAggregates.set(sourceKey, list.requestSequence);
   const rechecked = await Promise.all(
     list.providers
-      .filter((row) => !row.installed)
+      .filter(providerRowNeedsRecheck)
       .map((row) =>
         loadProviderRow(sourceKey, row.name, false).catch(() => null),
       ),
   );
-  if (rechecked.some((entry) => entry?.row.installed)) {
+  if (rechecked.some((entry) => entry && !providerRowNeedsRecheck(entry.row))) {
     await loadProviders(sourceKey, false, true).catch(() => {});
   }
 }

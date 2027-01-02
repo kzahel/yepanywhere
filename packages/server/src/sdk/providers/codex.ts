@@ -61,6 +61,7 @@ import { normalizeCodexSubscriptionUsage } from "./provider-subscription-usage.j
 import {
   fallbackModelCatalog,
   liveModelCatalog,
+  MODEL_CATALOG_RETRY_MS,
   modelCatalogError,
 } from "./model-catalog-status.js";
 import {
@@ -78,11 +79,7 @@ import {
   type CodexOverloadRetryWait,
   waitForCodexOverloadRetry,
 } from "./codex-turn-consumer.js";
-import {
-  ACCOUNT_RATE_LIMITS_TIMEOUT_MS,
-  MODEL_LIST_TIMEOUT_MS,
-  withCodexTimeout,
-} from "./codex-session-state.js";
+import { withCodexTimeout } from "./codex-session-state.js";
 import type { CodexConfigSource } from "./codex-session-config.js";
 import type {
   AgentProvider,
@@ -98,6 +95,12 @@ import type {
 import type { JsonRpcResponse } from "./codex-json-rpc.js";
 
 const MODEL_CACHE_TTL_MS = 60 * 60 * 1000;
+/**
+ * For a probe that starts its own app-server. A cold one reads through its
+ * state and log databases before it answers `initialize`: about 10 s with
+ * 200 MB of them on a loaded host.
+ */
+const COLD_APP_SERVER_TIMEOUT_MS = 45_000;
 const APP_SERVER_INIT_REQUEST_ID = 1;
 const APP_SERVER_MODEL_LIST_REQUEST_ID = 2;
 
@@ -437,8 +440,8 @@ export class CodexProvider implements AgentProvider {
   ): Promise<ModelInfo[]> {
     const now = Date.now();
     const installationSourceVersion = this.getModelCatalogCacheKey();
-    if (forceRefresh) this.modelCache = null;
     if (
+      !forceRefresh &&
       this.modelCache &&
       this.modelCache.expiresAt > now &&
       this.modelCache.installationSourceVersion === installationSourceVersion
@@ -456,16 +459,27 @@ export class CodexProvider implements AgentProvider {
     }
 
     let status = liveModelCatalog();
+    let ttlMs = MODEL_CACHE_TTL_MS;
     if (models.length === 0) {
-      models = await this.getFallbackCodexModels();
-      status = fallbackModelCatalog(error);
+      ttlMs = MODEL_CATALOG_RETRY_MS;
+      const previous = this.modelCache;
+      if (
+        previous?.status.source === "live" &&
+        previous.installationSourceVersion === installationSourceVersion
+      ) {
+        models = previous.models;
+        status = { ...previous.status, error };
+      } else {
+        models = await this.getFallbackCodexModels();
+        status = fallbackModelCatalog(error);
+      }
     }
 
     if (readGeneration === this.modelCacheReadGeneration) {
       this.modelCache = {
         models,
         status,
-        expiresAt: Date.now() + MODEL_CACHE_TTL_MS,
+        expiresAt: Date.now() + ttlMs,
         installationSourceVersion,
       };
     }
@@ -617,7 +631,7 @@ export class CodexProvider implements AgentProvider {
             ),
           ),
         );
-      }, MODEL_LIST_TIMEOUT_MS);
+      }, COLD_APP_SERVER_TIMEOUT_MS);
 
       child.stdout.on("data", (chunk: Buffer) => {
         stdoutBuffer += chunk.toString("utf-8");
@@ -685,7 +699,7 @@ export class CodexProvider implements AgentProvider {
           appServer.notify("initialized");
           return await appServer.request<unknown>("account/rateLimits/read");
         })(),
-        ACCOUNT_RATE_LIMITS_TIMEOUT_MS,
+        COLD_APP_SERVER_TIMEOUT_MS,
         "Codex account rate-limit probe",
       );
     } finally {

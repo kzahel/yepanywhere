@@ -241,6 +241,57 @@ describe("Providers Routes", () => {
     expect(provider.getAvailableModels).toHaveBeenCalledTimes(2);
   });
 
+  it("retries a signed-in provider's fallback models without holding up the list", async () => {
+    const failedAt = (ageMs: number) => ({
+      source: "fallback" as const,
+      fetchedAt: new Date(Date.now() - ageMs).toISOString(),
+    });
+    let catalog: ProviderInfo["modelCatalog"] = failedAt(0);
+    let gate: Promise<void> | undefined;
+    const getAvailableModels = vi.fn(async () => {
+      await gate;
+      return [];
+    });
+    const provider = createProvider({
+      getAvailableModels,
+      getModelCatalogStatus: () => catalog,
+    });
+    const routes = createProvidersRoutes({ providers: [provider] });
+    const listed = async () =>
+      (
+        (await (await routes.request("/")).json()) as {
+          providers: ProviderInfo[];
+        }
+      ).providers[0]?.modelCatalog?.source;
+    const named = async () =>
+      (
+        (await (await routes.request("/claude")).json()) as {
+          provider: ProviderInfo;
+        }
+      ).provider.modelCatalog?.source;
+
+    await listed();
+    await named();
+    // A failure this recent is not retried.
+    expect(getAvailableModels).toHaveBeenCalledTimes(1);
+
+    catalog = failedAt(120_000);
+    await routes.request("/claude?refresh=1");
+    expect(getAvailableModels).toHaveBeenCalledTimes(2);
+
+    const held = deferred<void>();
+    gate = held.promise;
+    // Both lists answer from the retained row while one retry is pending.
+    expect(await listed()).toBe("fallback");
+    expect(await listed()).toBe("fallback");
+    const waiting = named();
+    catalog = { source: "live", fetchedAt: new Date().toISOString() };
+    held.resolve();
+    expect(await waiting).toBe("live");
+    await vi.waitFor(async () => expect(await listed()).toBe("live"));
+    expect(getAvailableModels).toHaveBeenCalledTimes(3);
+  });
+
   it("shares retained results across clients without age or size eviction", async () => {
     const provider = createProvider({
       getAvailableModels: vi.fn(async () => [

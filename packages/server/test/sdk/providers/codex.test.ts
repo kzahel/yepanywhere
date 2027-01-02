@@ -396,6 +396,41 @@ describe("CodexProvider", () => {
         error: "app-server exited",
       });
     });
+
+    it("retries a failed read after a minute, then keeps the live list through later failures", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const testProvider = new CodexProvider();
+        const read = vi
+          .fn<() => Promise<{ models: ModelInfo[]; error?: string }>>()
+          .mockResolvedValueOnce({ models: [], error: "timed out" })
+          .mockResolvedValueOnce({ models: [{ id: "gpt-live", name: "Live" }] })
+          .mockResolvedValueOnce({ models: [], error: "timed out" });
+        Object.assign(testProvider, {
+          isCodexCliInstalled: async () => true,
+          getModelsFromAppServer: read,
+          getFallbackCodexModels: async () => [
+            { id: "gpt-fallback", name: "Fallback" },
+          ],
+        });
+        const firstId = async (forceRefresh = false) =>
+          (await testProvider.getAvailableModels({ forceRefresh }))[0]?.id;
+
+        expect(await firstId()).toBe("gpt-fallback");
+        expect(await firstId()).toBe("gpt-fallback");
+        expect(read).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(60_000);
+        expect(await firstId()).toBe("gpt-live");
+        expect(await firstId(true)).toBe("gpt-live");
+        expect(read).toHaveBeenCalledTimes(3);
+        expect(testProvider.getModelCatalogStatus()).toMatchObject({
+          source: "live",
+          error: "timed out",
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe("provider properties", () => {

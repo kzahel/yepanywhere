@@ -11,6 +11,10 @@ export const CODEX_CLI_GPT55_MIN_VERSION = "0.124.0";
 export const CODEX_CLI_GPT56_MIN_VERSION = "0.144.0";
 export const CODEX_CLI_GPT56_REDUCED_CATALOG_MIN_VERSION = "0.144.6";
 export const CODEX_CLI_GPT56_RESTORED_CATALOG_MIN_VERSION = "0.145.0";
+// The first audited releases whose `model/list` defaults to each model
+// (topics/provider-refresh.md); the release that added it may be earlier.
+export const CODEX_CLI_GPT62_MIN_VERSION = "0.171.0";
+export const CODEX_CLI_GPT63_MIN_VERSION = "0.177.4";
 
 // Withdrawn models (`CODEX_WITHDRAWN_MODEL_IDS`) are absent here and from
 // every fallback list below, and are dropped from the live catalog.
@@ -210,6 +214,88 @@ const FALLBACK_CODEX_MODELS: ModelInfo[] = [
   ...GPT54_FALLBACK_CODEX_MODELS,
 ];
 
+const GPT62_SOL_FALLBACK_CODEX_MODEL = gpt6FallbackModel(
+  "gpt-6.2-sol",
+  "GPT-6.2-Sol",
+  "Fast, go-to model for coding and everyday work.",
+);
+
+const GPT62_AND_OLDER_FALLBACK_CODEX_MODELS: ModelInfo[] = [
+  gpt6FallbackModel(
+    "gpt-6.2-astra",
+    "GPT-6.2-Astra",
+    "Previous generation model for complex coding and professional work.",
+  ),
+  gpt6FallbackModel(
+    "gpt-6.1-sol",
+    "GPT-6.1-Sol",
+    "Previous generation model for coding and everyday work.",
+  ),
+  gpt6FallbackModel(
+    "gpt-6-astra",
+    "GPT-6-Astra",
+    "Previous generation model for complex coding and professional work.",
+  ),
+  gpt6FallbackModel(
+    "gpt-6.1-terra",
+    "GPT-6.1 Terra",
+    "Efficient model that excels at visual understanding and computer use.",
+  ),
+  {
+    ...gpt6FallbackModel(
+      "gpt-6-luna",
+      "GPT-6-Luna",
+      "Fast and affordable model for easier tasks.",
+    ),
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: GPT56_REASONING_EFFORTS,
+  },
+  { ...GPT56_SOL_FALLBACK_CODEX_MODEL, isDefault: false },
+  GPT56_TERRA_FALLBACK_CODEX_MODEL,
+  GPT56_LUNA_FALLBACK_CODEX_MODEL,
+];
+
+const GPT62_FALLBACK_CODEX_MODELS: ModelInfo[] = [
+  { ...GPT62_SOL_FALLBACK_CODEX_MODEL, isDefault: true },
+  ...GPT62_AND_OLDER_FALLBACK_CODEX_MODELS,
+];
+
+const GPT63_FALLBACK_CODEX_MODELS: ModelInfo[] = [
+  {
+    ...gpt6FallbackModel(
+      "gpt-6.3-astra",
+      "GPT-6.3-Astra",
+      "Our most capable and intuitive model.",
+    ),
+    isDefault: true,
+  },
+  GPT62_SOL_FALLBACK_CODEX_MODEL,
+  ...GPT62_AND_OLDER_FALLBACK_CODEX_MODELS,
+];
+
+function gpt6FallbackModel(
+  id: string,
+  name: string,
+  description: string,
+): ModelInfo {
+  return {
+    id,
+    name,
+    description,
+    defaultReasoningEffort: "low",
+    supportedReasoningEfforts: [
+      ...GPT56_REASONING_EFFORTS,
+      GPT56_ULTRA_REASONING_EFFORT,
+    ],
+    inputModalities: ["text", "image"],
+    contextWindow: inferGpt6ContextWindow(id, CODEX_CLI_GPT62_MIN_VERSION),
+    supportsPersonality: false,
+    serviceTiers: [
+      { id: "priority", name: "Fast", description: "Faster, increased usage" },
+    ],
+  };
+}
+
 const LEGACY_FALLBACK_CODEX_MODELS: ModelInfo[] = [
   { id: "gpt-5.3-codex", name: "GPT-5.3-Codex" },
   { id: "gpt-5.2-codex", name: "GPT-5.2-Codex" },
@@ -301,7 +387,13 @@ export function getFallbackCodexModelsForCliVersion(
   ) {
     return GPT56_REDUCED_FALLBACK_CODEX_MODELS;
   }
-  return FALLBACK_CODEX_MODELS;
+  if (version && compareSemver(version, CODEX_CLI_GPT62_MIN_VERSION) < 0) {
+    return FALLBACK_CODEX_MODELS;
+  }
+  if (version && compareSemver(version, CODEX_CLI_GPT63_MIN_VERSION) < 0) {
+    return GPT62_FALLBACK_CODEX_MODELS;
+  }
+  return GPT63_FALLBACK_CODEX_MODELS;
 }
 
 export function normalizeCodexModelList(

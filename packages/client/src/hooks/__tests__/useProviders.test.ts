@@ -1052,4 +1052,31 @@ describe("useProviders", () => {
     // The recovered list is not rechecked again.
     expect(mockGetProviders).toHaveBeenCalledTimes(2);
   });
+
+  it("asks for a listed fallback catalog by name and adopts the live models", async () => {
+    const codex = (source: "fallback" | "live", id: string) => ({
+      name: "codex",
+      displayName: "Codex",
+      installed: true,
+      authenticated: true,
+      enabled: true,
+      models: [{ id, name: id }],
+      modelCatalog: { source, fetchedAt: "2027-01-02T00:00:00.000Z" },
+    });
+    const live = codex("live", "gpt-live");
+    mockGetProviders
+      .mockResolvedValueOnce({ providers: [codex("fallback", "gpt-old")] })
+      .mockResolvedValue({ providers: [live] });
+    mockGetProvider.mockResolvedValue({ provider: live });
+
+    const { result } = renderHook(() => providersModule.useProviders());
+
+    await waitFor(() =>
+      expect(result.current.providers[0]?.models?.[0]?.id).toBe("gpt-live"),
+    );
+    expect(mockGetProvider).toHaveBeenCalledExactlyOnceWith("codex", {
+      refresh: false,
+    });
+    expect(mockGetProviders).toHaveBeenCalledTimes(2);
+  });
 });
