@@ -606,6 +606,7 @@ describe("ProjectGlossarySubscriptionManager", () => {
     await writeFile(join(projectPath, "docs/GLOSSARY.md"), "docs");
     observePath("GLOSSARY.md");
 
+    const realSetTimeout = globalThis.setTimeout;
     vi.useFakeTimers({ toFake: ["setInterval", "setTimeout"] });
     let first: ReturnType<typeof manager.subscribe> | null = null;
     let second: ReturnType<typeof manager.subscribe> | null = null;
@@ -628,13 +629,25 @@ describe("ProjectGlossarySubscriptionManager", () => {
       third = manager.subscribe(projectId, (event) => {
         thirdEvents.push(event);
       });
+      // `subscribe` resolves the project path via libuv before inserting into
+      // `state.subscribers`, so wait on wall-clock time rather than event-loop
+      // turns while fake timers are active.
+      const attachDeadline = Date.now() + 5_000;
       for (
         let attempts = 0;
         manager.diagnostics().subscribers < 3;
         attempts += 1
       ) {
-        if (attempts >= 1_000) throw new Error("Subscribers did not attach");
-        await new Promise<void>((resolve) => setImmediate(resolve));
+        if (Date.now() >= attachDeadline) {
+          throw new Error("Subscribers did not attach");
+        }
+        await new Promise<void>((resolve) => {
+          if (attempts < 4) {
+            setImmediate(resolve);
+          } else {
+            realSetTimeout(resolve, 5);
+          }
+        });
       }
 
       releaseOlderRefresh.resolve(undefined);
